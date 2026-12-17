@@ -98,7 +98,7 @@ const ListView = ({ members, theme, teamStats, scoreMetrics, onMemberClick, onDa
       member.status === 'offline' ? 3 : 4;
 
     // Tracked against the daily hours band over this member's working days
-    const hoursInfo = memberHoursBand(member, member.workingDays || dateRangeInfo?.workingDays || 1);
+    const hoursInfo = memberHoursBand(member, member.workingDays ?? dateRangeInfo?.workingDays ?? 1);
     const trackedPercent = hoursInfo.percentOfMax;
 
     return {
@@ -190,7 +190,7 @@ const ListView = ({ members, theme, teamStats, scoreMetrics, onMemberClick, onDa
             theme={theme}
             value={teamStats?.tracked.value || '0h'}
             subValue={teamStats?.tracked.sub || '/ 0h'}
-            label={(dateRangeInfo?.workingDays || 1) > 1 ? `Team Tracked (${dateRangeInfo.workingDays} days)` : 'Team Tracked'}
+            label={(dateRangeInfo?.workingDays ?? 1) > 1 ? `Team Tracked (${dateRangeInfo.workingDays} days)` : 'Team Tracked'}
             progress={teamStats?.tracked.progress || 0}
             color="var(--color-working)"
             onClick={() => onDashboardCardClick?.('time')}

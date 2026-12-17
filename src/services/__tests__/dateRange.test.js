@@ -29,11 +29,10 @@ describe('Date Range and Working Days', () => {
       expect(calculateWorkingDays(startDate, endDate)).toBe(5);
     });
 
-    it('calculates 0 working days for Friday-Saturday only, returns minimum 1', () => {
+    it('returns 0 working days for Friday-Saturday only (A-015)', () => {
       const startDate = new Date('2026-02-20T00:00:00'); // Friday
       const endDate = new Date('2026-02-21T23:59:59');   // Saturday
-      // Should return 1 (minimum) even though no working days
-      expect(calculateWorkingDays(startDate, endDate)).toBe(1);
+      expect(calculateWorkingDays(startDate, endDate)).toBe(0);
     });
 
     it('handles multi-week ranges correctly', () => {
@@ -44,10 +43,10 @@ describe('Date Range and Working Days', () => {
       expect(calculateWorkingDays(startDate, endDate)).toBe(20);
     });
 
-    it('returns 1 for single Friday (minimum)', () => {
+    it('returns 0 for a single Friday (A-015)', () => {
       const startDate = new Date('2026-02-20T00:00:00'); // Friday
       const endDate = new Date('2026-02-20T23:59:59');
-      expect(calculateWorkingDays(startDate, endDate)).toBe(1);
+      expect(calculateWorkingDays(startDate, endDate)).toBe(0);
     });
   });
 

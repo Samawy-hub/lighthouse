@@ -19,7 +19,7 @@ import { calculateMemberScore } from '../scoreCalculation';
 // ---------------------------------------------------------------------------
 function computeMemberWorkingDays(teamWorkingDays, memberLeaves, startDate, endDate, settings) {
   const leaveDays = countLeaveDaysInRange(memberLeaves, startDate, endDate, settings);
-  return Math.max(teamWorkingDays - leaveDays, 1);
+  return Math.max(teamWorkingDays - leaveDays, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -29,7 +29,7 @@ function computeMemberWorkingDays(teamWorkingDays, memberLeaves, startDate, endD
 function computeTeamTotalTarget(members, teamWorkingDays) {
   return members.reduce((sum, m) => {
     const dailyTarget = m.target || 6.5;
-    const mWorkingDays = m.workingDays || teamWorkingDays;
+    const mWorkingDays = m.workingDays ?? teamWorkingDays;
     return sum + (dailyTarget * mWorkingDays);
   }, 0);
 }
@@ -56,11 +56,11 @@ describe('calculateWorkingDays', () => {
     expect(calculateWorkingDays(start, end, stdSettings)).toBe(5);
   });
 
-  it('returns 1 minimum even for a weekend-only range', () => {
-    // Fri-Sat with Sun-Thu workdays → 0 working days, but clamped to 1
+  it('returns 0 for a weekend-only range (A-015)', () => {
+    // Fri-Sat with Sun-Thu workdays → 0 working days, no target
     const start = new Date('2026-02-20T00:00:00'); // Friday
     const end   = new Date('2026-02-21T00:00:00'); // Saturday
-    expect(calculateWorkingDays(start, end, stdSettings)).toBe(1);
+    expect(calculateWorkingDays(start, end, stdSettings)).toBe(0);
   });
 
   it('excludes public holidays from working day count', () => {
@@ -123,12 +123,12 @@ describe('leave deduction from working days', () => {
     expect(result).toBe(3);
   });
 
-  it('member with entire week on leave gets minimum 1 working day', () => {
+  it('member with entire week on leave has 0 working days (A-013)', () => {
     const leaves = [
       { startDate: '2026-02-15', endDate: '2026-02-19', status: 'approved' }, // full week
     ];
     const result = computeMemberWorkingDays(5, leaves, rangeStart, rangeEnd, stdSettings);
-    expect(result).toBe(1); // clamped to minimum 1
+    expect(result).toBe(0); // no target for the range
   });
 
   it('pending leave is NOT deducted', () => {
@@ -325,7 +325,7 @@ describe('end-to-end: leave records → correct displayed target', () => {
     ];
     const teamWorkingDays = calculateWorkingDays(rangeStart, rangeEnd, stdSettings); // 5
     const leaveDays = countLeaveDaysInRange(memberLeaves, rangeStart, rangeEnd, stdSettings); // 2
-    const memberWorkingDays = Math.max(teamWorkingDays - leaveDays, 1); // 3
+    const memberWorkingDays = Math.max(teamWorkingDays - leaveDays, 0); // 3
 
     const member = { target: 6.5, workingDays: memberWorkingDays };
     const displayedTarget = computeCardShellEffectiveTarget(member, teamWorkingDays);
@@ -358,5 +358,48 @@ describe('end-to-end: leave records → correct displayed target', () => {
     expect(memberBDays).toBe(3);
     expect(teamTotal).toBe(52); // (6.5×5) + (6.5×3) = 32.5 + 19.5 = 52
     expect(teamTotal).not.toBe(65); // old wrong value: 2 × 6.5 × 5 = 65
+  });
+});
+
+
+describe('half-day leave and zero working days (A-013 / A-014)', () => {
+  const settings = { schedule: { workDays: [0, 1, 2, 3, 4], publicHolidays: [] } };
+  const day = new Date('2026-02-16T00:00:00'); // Monday
+  const dayEnd = new Date('2026-02-16T23:59:59');
+
+  it('a half-day leave counts 0.5', () => {
+    const leaves = [{ startDate: '2026-02-16', endDate: '2026-02-16', status: 'approved', dayFraction: 0.5 }];
+    expect(countLeaveDaysInRange(leaves, day, dayEnd, settings)).toBe(0.5);
+    expect(computeMemberWorkingDays(1, leaves, day, dayEnd, settings)).toBe(0.5);
+  });
+
+  it('a full day wins over an overlapping half day', () => {
+    const leaves = [
+      { startDate: '2026-02-16', endDate: '2026-02-16', status: 'approved', dayFraction: 0.5 },
+      { startDate: '2026-02-16', endDate: '2026-02-16', status: 'approved' },
+    ];
+    expect(countLeaveDaysInRange(leaves, day, dayEnd, settings)).toBe(1);
+  });
+
+  it('a full-day leave on a one-day view leaves no target', () => {
+    const leaves = [{ startDate: '2026-02-16', endDate: '2026-02-16', status: 'approved' }];
+    expect(computeMemberWorkingDays(1, leaves, day, dayEnd, settings)).toBe(0);
+  });
+
+  it('the score never becomes NaN with 0 working days', () => {
+    const idle = calculateMemberScore({ tracked: 0, tasks: 0, done: 0, workingDays: 0 });
+    expect(idle.total).toBe(0);
+    const worked = calculateMemberScore({ tracked: 2, tasks: 1, done: 1, complianceHours: 2, workingDays: 0 });
+    expect(Number.isFinite(worked.total)).toBe(true);
+    expect(worked.breakdown.tracked.ratio).toBe(100);
+  });
+
+  it('a half-day target is half of a full day', () => {
+    const half = calculateMemberScore({ tracked: 3.25, tasks: 0, done: 0, workingDays: 0.5 });
+    expect(half.breakdown.tracked.ratio).toBe(100);
+  });
+
+  it('0 working days count as 0 in team targets, not as the team default', () => {
+    expect(computeTeamTotalTarget([{ target: 6.5, workingDays: 0 }, { target: 6.5, workingDays: 1 }], 1)).toBe(6.5);
   });
 });

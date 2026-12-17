@@ -944,8 +944,8 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
   const isMobile = window.innerWidth < 768;
 
   // Calculate progress for header — use per-member leave-deducted workingDays if available
-  const teamWorkingDays = dateRangeInfo?.workingDays || 1;
-  const memberWorkingDays = member.workingDays || teamWorkingDays;
+  const teamWorkingDays = dateRangeInfo?.workingDays ?? 1;
+  const memberWorkingDays = member.workingDays ?? teamWorkingDays;
   const headerHours = memberHoursBand(member, memberWorkingDays);
   const progressPercent = Math.round(headerHours.percentOfMax);
   const headerBandColor = hoursBandColor(headerHours.state);
@@ -1076,7 +1076,7 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
                 <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
                   {(!globalDateRange || globalDateRange.preset === 'today' || !globalDateRange.startDate)
                     ? "Today's Progress"
-                    : (dateRangeInfo?.workingDays || 1) > 1
+                    : (dateRangeInfo?.workingDays ?? 1) > 1
                       ? `${dateRangeInfo.workingDays}-Day Progress`
                       : 'Progress'}
                 </span>
@@ -1343,7 +1343,7 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
             }
 
             // Use real data from member object and fetched performance data
-            const perfWorkingDays = member.workingDays || memberWorkingDays;
+            const perfWorkingDays = member.workingDays ?? memberWorkingDays;
             const perfHours = memberHoursBand(member, perfWorkingDays);
             const targetHours = perfHours.maxTarget;
             const trackedHours = member.tracked || 0;

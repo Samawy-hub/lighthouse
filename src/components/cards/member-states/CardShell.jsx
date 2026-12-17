@@ -23,7 +23,7 @@ const CardShell = ({
   const { name, status, profilePicture, clickUpColor, tracked, tasks, done, breaks, score } = member;
 
   // Use per-member leave-deducted workingDays if available, else fall back to team-level prop
-  const memberWorkingDays = member.workingDays || workingDays;
+  const memberWorkingDays = member.workingDays ?? workingDays;
   // Hours band (min..max per day) over this member's working days
   const hours = memberHoursBand(member, memberWorkingDays);
   const progressPercent = hours.percentOfMax;
@@ -131,7 +131,9 @@ const CardShell = ({
                     : `${formatHoursToHM(hours.minTarget)}–${formatHoursToHM(hours.maxTarget)}`}
                 </span>{' '}
                 <span data-testid="hours-band" data-band={hours.state} style={{ color: bandColor }}>
-                  {hours.state === 'over' ? hoursBandLabel('over') : `${Math.round(progressPercent)}%`}
+                  {hours.state === 'over' || hours.state === 'none'
+                    ? hoursBandLabel(hours.state)
+                    : `${Math.round(progressPercent)}%`}
                 </span>
               </span>
             </div>

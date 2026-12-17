@@ -23,15 +23,15 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
   const timeData = useMemo(() => {
     if (!members || members.length === 0) return null;
 
-    const workingDays = dateRangeInfo?.workingDays || 1;
+    const workingDays = dateRangeInfo?.workingDays ?? 1;
     const totalTracked = members.reduce((sum, m) => {
       const t = (typeof m.tracked === 'number' && isFinite(m.tracked)) ? m.tracked : 0;
       return sum + t;
     }, 0);
     const totalTarget = members.reduce(
-      (sum, m) => sum + memberHoursBand(m, m.workingDays || workingDays).maxTarget, 0);
+      (sum, m) => sum + memberHoursBand(m, m.workingDays ?? workingDays).maxTarget, 0);
     const totalMinTarget = members.reduce(
-      (sum, m) => sum + memberHoursBand(m, m.workingDays || workingDays).minTarget, 0);
+      (sum, m) => sum + memberHoursBand(m, m.workingDays ?? workingDays).minTarget, 0);
     const progress = totalTarget > 0 ? Math.min((totalTracked / totalTarget) * 100, 100) : 0;
 
     const totalDoneForAvg = members.reduce((s, m) => s + (m.done || 0), 0);
@@ -41,7 +41,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
 
     const memberBreakdown = members.map(m => {
       const tracked = (typeof m.tracked === 'number' && isFinite(m.tracked)) ? m.tracked : 0;
-      const hours = memberHoursBand({ ...m, tracked }, m.workingDays || workingDays);
+      const hours = memberHoursBand({ ...m, tracked }, m.workingDays ?? workingDays);
       const memberTarget = hours.maxTarget;
       return {
         id: m.id,
@@ -73,7 +73,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
   const tasksData = useMemo(() => {
     if (!members || members.length === 0) return null;
 
-    const workingDays = dateRangeInfo?.workingDays || 1;
+    const workingDays = dateRangeInfo?.workingDays ?? 1;
 
     const memberBreakdown = members.map(m => ({
       name: m.name,
@@ -85,7 +85,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
     const totalDone = memberBreakdown.reduce((sum, m) => sum + m.done, 0);
     const totalTasks = memberBreakdown.reduce((sum, m) => sum + m.total, 0);
     const progress = totalTasks > 0 ? Math.min((totalDone / totalTasks) * 100, 100) : 0;
-    const avgTasksPerMember = members.length > 0 ? (totalTasks / members.length / workingDays) : 0;
+    const avgTasksPerMember = members.length > 0 && workingDays > 0 ? (totalTasks / members.length / workingDays) : 0;
 
     return { totalDone, totalTasks, progress, memberBreakdown, inProgress: totalTasks - totalDone, avgTasksPerMember, workingDays };
   }, [members, dateRangeInfo]);

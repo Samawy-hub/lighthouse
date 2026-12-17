@@ -199,12 +199,12 @@ function App() {
       return { displayTeamStats: null, displayScoreMetrics: null, teamScore: 0 };
     }
 
-    const workingDays = dateRangeInfo?.workingDays || 1;
+    const workingDays = dateRangeInfo?.workingDays ?? 1;
     const totalTracked = filteredMembers.reduce((sum, m) => sum + (m.tracked || 0), 0);
     const totalTarget = filteredMembers.reduce(
-      (sum, m) => sum + memberHoursBand(m, m.workingDays || workingDays).maxTarget, 0);
+      (sum, m) => sum + memberHoursBand(m, m.workingDays ?? workingDays).maxTarget, 0);
     const totalMinTarget = filteredMembers.reduce(
-      (sum, m) => sum + memberHoursBand(m, m.workingDays || workingDays).minTarget, 0);
+      (sum, m) => sum + memberHoursBand(m, m.workingDays ?? workingDays).minTarget, 0);
     const totalTasksDone = filteredMembers.reduce((sum, m) => sum + (m.done || 0), 0);
     const totalTasks = filteredMembers.reduce((sum, m) => sum + (m.tasks || 0), 0);
     const totalComplianceHours = filteredMembers.reduce((sum, m) => sum + (m.complianceHours ?? (m.tracked || 0) * 0.85), 0);
@@ -340,7 +340,7 @@ function App() {
                         theme={theme}
                         value={displayTeamStats?.tracked.value || '0h'}
                         subValue={displayTeamStats?.tracked.sub || '/ 0h'}
-                        label={(dateRangeInfo?.workingDays || 1) > 1 ? `Team Tracked (${dateRangeInfo.workingDays} days)` : 'Team Tracked'}
+                        label={(dateRangeInfo?.workingDays ?? 1) > 1 ? `Team Tracked (${dateRangeInfo.workingDays} days)` : 'Team Tracked'}
                         progress={displayTeamStats?.tracked.progress || 0}
                         color={theme.working}
                         onClick={() => handleDashboardCardClick('time')}
@@ -384,7 +384,7 @@ function App() {
                         <div className="text-xs mt-1 opacity-70">Try selecting a different status filter</div>
                       </div>
                     ) : (
-                      <TeamStatusCard members={filteredMembers} theme={theme} onMemberClick={handleMemberClick} workingDays={dateRangeInfo?.workingDays || 1} />
+                      <TeamStatusCard members={filteredMembers} theme={theme} onMemberClick={handleMemberClick} workingDays={dateRangeInfo?.workingDays ?? 1} />
                     )}
                   </div>
 

@@ -171,14 +171,14 @@ export const useAppStore = create(devtools((set, get) => ({
     }
 
     // Get working days from date range info (default 1 for "today")
-    const workingDays = dateRangeInfo?.workingDays || 1;
+    const workingDays = dateRangeInfo?.workingDays ?? 1;
 
     // ===== RAW DATA =====
     const totalTracked = members.reduce((sum, m) => sum + (m.tracked || 0), 0);
     // DYNAMIC TARGET: sum of per-member targets × per-member working days (deducts leave days per member)
     const totalTarget = members.reduce((sum, m) => {
       const dailyTarget = m.target || 6.5;
-      const mWorkingDays = m.workingDays || workingDays;
+      const mWorkingDays = m.workingDays ?? workingDays;
       return sum + (dailyTarget * mWorkingDays);
     }, 0);
     const totalTasksDone = members.reduce((sum, m) => sum + (m.done || 0), 0);
@@ -296,7 +296,7 @@ export const useAppStore = create(devtools((set, get) => ({
         avgTasksBaseline: teamBaseline,
         weights: settingsWeights,
         targetHours: m.target, // same daily target the sync used (AUDIT A-017)
-        workingDays: m.workingDays || workingDays,
+        workingDays: m.workingDays ?? workingDays,
       });
       return { ...m, score: memberScore.total };
     });
@@ -311,7 +311,7 @@ export const useAppStore = create(devtools((set, get) => ({
    */
   batchSyncUpdate: ({ members: rawMembers, projectBreakdown, dateRangeInfo, lastSync, syncError, requestCount, isSyncing }) => {
     const { teamBaseline, scoreWeights } = get();
-    const workingDays = dateRangeInfo?.workingDays || 1;
+    const workingDays = dateRangeInfo?.workingDays ?? 1;
 
     // --- Recalculate member scores (same logic as updateStats) ---
     const storedWeights = scoreWeights;
@@ -333,7 +333,7 @@ export const useAppStore = create(devtools((set, get) => ({
         complianceHours: m.complianceHours ?? (m.tracked || 0) * 0.85,
         avgTasksBaseline: teamBaseline, weights: settingsWeights,
         targetHours: m.target, // same daily target the sync used (AUDIT A-017)
-        workingDays: m.workingDays || workingDays,
+        workingDays: m.workingDays ?? workingDays,
       });
       return { ...m, score: memberScore.total };
     });
@@ -342,7 +342,7 @@ export const useAppStore = create(devtools((set, get) => ({
     const totalTracked = members.reduce((sum, m) => sum + (m.tracked || 0), 0);
     const totalTarget = members.reduce((sum, m) => {
       const dailyTarget = m.target || 6.5;
-      const mWorkingDays = m.workingDays || workingDays;
+      const mWorkingDays = m.workingDays ?? workingDays;
       return sum + (dailyTarget * mWorkingDays);
     }, 0);
     const totalTasksDone = members.reduce((sum, m) => sum + (m.done || 0), 0);

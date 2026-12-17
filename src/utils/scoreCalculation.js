@@ -61,9 +61,13 @@ export function calculateMemberScore({
   const effectiveTarget = TARGET_HOURS * workingDays;
   const effectiveTaskBaseline = avgTasksBaseline * workingDays;
 
+  // A range with no working day for this member (full leave, weekend) has a zero target:
+  // any work then counts in full, no work counts as zero, never NaN (AUDIT A-013 / A-015).
+  const ratioOf = (value, target) => (target > 0 ? Math.min(value / target, 1) : value > 0 ? 1 : 0);
+
   // 1. Tracked Time Score (40%)
   // min(tracked / (6.5 × workingDays), 1) × 40
-  const trackedRatio = Math.min(tracked / effectiveTarget, 1);
+  const trackedRatio = ratioOf(tracked, effectiveTarget);
   const trackedScore = trackedRatio * (TRACKED_TIME * 100);
 
   // 2. Tasks Worked Score (20%)
@@ -82,7 +86,7 @@ export function calculateMemberScore({
 
   // 4. Compliance Score (10%)
   // min(complianceHours / (6.5 × workingDays), 1) × 10
-  const complianceRatio = Math.min(complianceHours / effectiveTarget, 1);
+  const complianceRatio = ratioOf(complianceHours, effectiveTarget);
   const complianceScore = complianceRatio * (COMPLIANCE * 100);
 
   // Total score (max 100 — capped even if weights sum to more than 100%)

@@ -76,7 +76,7 @@ const WorkingCard = ({ member, theme, onClick, workingDays = 1 }) => {
 
   // Overtime: live tracked time above the daily maximum x working days
   const isOverworking =
-    memberHoursBand({ ...member, tracked: liveTracked }, member.workingDays || workingDays).state === 'over';
+    memberHoursBand({ ...member, tracked: liveTracked }, member.workingDays ?? workingDays).state === 'over';
 
   return (
     <>

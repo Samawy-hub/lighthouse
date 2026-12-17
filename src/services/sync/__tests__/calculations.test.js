@@ -312,10 +312,10 @@ describe('calculateWorkingDays()', () => {
     expect(calculateWorkingDays(d, d)).toBe(1);
   });
 
-  it('returns 1 (minimum enforced) for same start and end date that is a Saturday (weekend)', () => {
+  it('returns 0 for a single Saturday (weekend, A-015)', () => {
     // 2026-02-21 is a Saturday
     const d = new Date('2026-02-21T00:00:00');
-    expect(calculateWorkingDays(d, d)).toBe(1);
+    expect(calculateWorkingDays(d, d)).toBe(0);
   });
 
   it('respects custom workDays [0,1,2,3,4] (Sun-Thu Egyptian work week)', () => {

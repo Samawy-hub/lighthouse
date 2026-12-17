@@ -10,7 +10,7 @@ const RANK_COLORS = ['#fbbf24', '#9ca3af', '#d97706'];
 
 const RankingTable = ({ members, theme, onMemberClick, dateRangeInfo }) => {
   const { isMobile } = useWindowSize();
-  const workingDays = dateRangeInfo?.workingDays || 1;
+  const workingDays = dateRangeInfo?.workingDays ?? 1;
   const lightMode = theme.type !== 'dark';
   const [sortBy, setSortBy] = useState('score');
   const [sortOrder, setSortOrder] = useState('desc');
@@ -99,9 +99,11 @@ const RankingTable = ({ members, theme, onMemberClick, dateRangeInfo }) => {
   const formatComplianceDisplay = (member) => {
     const compliance = member.complianceHours || 0;
     const dailyTarget = member.target || 6.5;
-    const mWorkingDays = member.workingDays || workingDays;
+    const mWorkingDays = member.workingDays ?? workingDays;
     const totalTarget = dailyTarget * mWorkingDays;
-    const pct = Math.min(Math.round((compliance / totalTarget) * 100), 100);
+    const pct = totalTarget > 0
+      ? Math.min(Math.round((compliance / totalTarget) * 100), 100)
+      : (compliance > 0 ? 100 : 0);
     return { pct, label: `${pct}%` };
   };
 
