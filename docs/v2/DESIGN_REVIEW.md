@@ -96,3 +96,20 @@ Direction B, Night watch: dark first, a side rail, and each person's day drawn a
 Weekly report (A-130): journey of five steps (open, check, explain, share, manager reads), a five-screen flow, and an A4 page: headline sentence, four figures, hours by person per day, tasks that need a word, what moves to next week, and the team lead's notes. Notes stay in Lighthouse and never go to ClickUp.
 
 Waiting on Islam: pick A or B (or a mix).
+
+## New direction after review (18 Dec 2026)
+
+Islam turned down both directions above. Reasons, in his words summarised: the desktop sidebar is too traditional, the colours feel washed out while the green in the bars is too loud, each person's start time must be visible, the status summary needs avatars, and the Leaves and person screens needed real work. Directions A and B are kept above only as history.
+
+A design research pass (sources on product craft, presence UI, time tracking, leave tools, OKLCH colour and Arabic type) set these rules for v2:
+
+- **Navigation:** a slim top bar with Today, Week, Leaves and Report on desktop (keys 1 to 4), Settings behind a gear. A four-item bottom bar with labels on Android. No sidebar.
+- **Colour:** tinted blue-grey neutrals. Chroma is capped by area: large fills stay near neutral, status colour appears only in dots, rings and thin marks. Actual hours are a dark neutral bar; the 6h to 6h 30m band is the one green mark; hatched magenta only past 6h 30m. Light and dark tokens are in the prototype's CSS.
+- **Type:** IBM Plex Sans with IBM Plex Sans Arabic, tabular figures, task names in `<bdi>`.
+- **Today:** a status summary of avatars grouped by Working, Break, Offline and On leave, each with its start time; one row per person with status, "Started 09:12", current task, a day lane on a shared 08:00 to 18:00 axis with a now line, and today's total against the band.
+- **Leaves:** off today and next week as chips, a two-week wall chart with Fridays and Saturdays folded, holidays shaded, overlaps counted in the header; balances under the chart. Phone gets an agenda list.
+- **Person:** a drawer on desktop, a full page on phone: status and start, today against the band with the day lane, the week as five tiles, sessions with breaks, tasks this week, leave balances, and ten weeks as discrete labelled states. No percentages and no ranking.
+- **Weekly report:** a headline sentence, a "Needs attention" list, the week grid, next week's leave and holidays, an "as of" footer.
+- **Not used:** KPI tiles, coloured card borders, emoji, gradients, glow, decorative sparklines, rings and percentages.
+
+The clickable prototype of all screens, in light and dark, desktop and phone, uses made-up names only. Its source is kept outside the repo until Islam approves it; then the screens are built in the app and this section becomes the spec.
