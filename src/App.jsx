@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import { useTheme } from './hooks/useTheme';
+import { memberHoursBand } from './utils/hoursBand';
 import { useAppStore } from './stores/useAppStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -200,10 +201,10 @@ function App() {
 
     const workingDays = dateRangeInfo?.workingDays || 1;
     const totalTracked = filteredMembers.reduce((sum, m) => sum + (m.tracked || 0), 0);
-    const totalTarget = filteredMembers.reduce((sum, m) => {
-      const mWorkingDays = m.workingDays || workingDays;
-      return sum + (m.target || 6.5) * mWorkingDays;
-    }, 0);
+    const totalTarget = filteredMembers.reduce(
+      (sum, m) => sum + memberHoursBand(m, m.workingDays || workingDays).maxTarget, 0);
+    const totalMinTarget = filteredMembers.reduce(
+      (sum, m) => sum + memberHoursBand(m, m.workingDays || workingDays).minTarget, 0);
     const totalTasksDone = filteredMembers.reduce((sum, m) => sum + (m.done || 0), 0);
     const totalTasks = filteredMembers.reduce((sum, m) => sum + (m.tasks || 0), 0);
     const totalComplianceHours = filteredMembers.reduce((sum, m) => sum + (m.complianceHours ?? (m.tracked || 0) * 0.85), 0);
@@ -230,7 +231,9 @@ function App() {
       displayTeamStats: {
         tracked: {
           value: formatHoursToHM(totalTracked),
-          sub: `/ ${formatHoursToHM(totalTarget)}`,
+          sub: totalMinTarget === totalTarget
+            ? `/ ${formatHoursToHM(totalTarget)}`
+            : `/ ${formatHoursToHM(totalMinTarget)}–${formatHoursToHM(totalTarget)}`,
           progress: timeRatio
         },
         tasks: {

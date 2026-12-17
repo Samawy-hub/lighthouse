@@ -15,6 +15,7 @@ import { db } from '../../db';
 import { hexToRgba } from '../../utils/colorHelpers';
 import { useAppStore } from '../../stores/useAppStore';
 import { lockScroll, unlockScroll } from '../../utils/scrollLock';
+import { memberHoursBand, hoursBandColor, hoursBandLabel } from '../../utils/hoursBand';
 
 // ClickUp status colors
 const statusColors = {
@@ -945,16 +946,12 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
   // Calculate progress for header — use per-member leave-deducted workingDays if available
   const teamWorkingDays = dateRangeInfo?.workingDays || 1;
   const memberWorkingDays = member.workingDays || teamWorkingDays;
-  const effectiveTarget = (member.target || 6.5) * memberWorkingDays;
-  const progressPercent = effectiveTarget > 0
-    ? Math.round((member.tracked / effectiveTarget) * 100)
-    : 0;
-
-  const getProgressColor = (percent) => {
-    if (percent >= 80) return 'var(--color-success)';
-    if (percent >= 60) return 'var(--color-warning)';
-    return 'var(--color-danger)';
-  };
+  const headerHours = memberHoursBand(member, memberWorkingDays);
+  const progressPercent = Math.round(headerHours.percentOfMax);
+  const headerBandColor = hoursBandColor(headerHours.state);
+  const headerBandText = headerHours.minTarget === headerHours.maxTarget
+    ? formatHoursToHM(headerHours.maxTarget)
+    : `${formatHoursToHM(headerHours.minTarget)}–${formatHoursToHM(headerHours.maxTarget)}`;
 
   return (
     <div
@@ -1087,11 +1084,11 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
                   style={{
                     fontSize: '12px',
                     fontWeight: '600',
-                    color: getProgressColor(progressPercent),
+                    color: headerBandColor,
                     ...tabularNumberStyle,
                   }}
                 >
-                  {formatHoursToHM(member.tracked || 0)} / {formatHoursToHM(effectiveTarget)} ({progressPercent}%)
+                  {formatHoursToHM(member.tracked || 0)} / {headerBandText} ({headerHours.state === 'over' ? hoursBandLabel('over') : `${progressPercent}%`})
                 </span>
               </div>
               <div
@@ -1107,7 +1104,7 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
                   style={{
                     width: `${Math.min(progressPercent, 100)}%`,
                     height: '100%',
-                    background: getProgressColor(progressPercent),
+                    background: headerBandColor,
                     borderRadius: '3px',
                     transition: 'width 0.3s ease',
                   }}
@@ -1346,9 +1343,9 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
             }
 
             // Use real data from member object and fetched performance data
-            const dailyTarget = member.target || 6.5;
             const perfWorkingDays = member.workingDays || memberWorkingDays;
-            const targetHours = dailyTarget * perfWorkingDays;
+            const perfHours = memberHoursBand(member, perfWorkingDays);
+            const targetHours = perfHours.maxTarget;
             const trackedHours = member.tracked || 0;
             const totalTasks = member.tasks || 0;
             const completedTasks = member.done || 0;
@@ -1379,6 +1376,10 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
 
             const perfData = {
               timePercent,
+              hoursState: perfHours.state,
+              hoursBandText: perfHours.minTarget === perfHours.maxTarget
+                ? formatHoursToHM(perfHours.maxTarget)
+                : `${formatHoursToHM(perfHours.minTarget)}–${formatHoursToHM(perfHours.maxTarget)}`,
               tasksPercent,
               compliancePercent,
               score: member.score != null ? Math.round(member.score) : 0,
@@ -1460,9 +1461,9 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
                       icon: '⏱️',
                       label: 'Time',
                       value: formatHoursToHM(perfData.tracked.current),
-                      sub: `/ ${formatHoursToHM(perfData.tracked.target)}`,
+                      sub: `/ ${perfData.hoursBandText}`,
                       percent: perfData.timePercent,
-                      color: perfData.timePercent >= 90 ? 'var(--color-success)' : 'var(--color-warning)',
+                      color: hoursBandColor(perfData.hoursState),
                     },
                     {
                       icon: '✅',
@@ -1648,14 +1649,19 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
                     <span style={{ background: 'var(--color-card-bg)', padding: '4px 8px', borderRadius: '4px', fontFamily: getFontFamily('english') }}>
                       {performanceData?.totalTasks || totalTasks} tasks worked this week
                     </span>
-                    {perfData.timePercent >= 90 && (
+                    {perfData.hoursState === 'onTarget' && (
                       <span style={{ background: 'var(--color-success-subtle)', color: 'var(--color-success)', padding: '4px 8px', borderRadius: '4px', fontFamily: getFontFamily('english') }}>
-                        On track! ⭐
+                        On target
                       </span>
                     )}
-                    {perfData.timePercent < 70 && perfData.timePercent > 0 && (
+                    {perfData.hoursState === 'over' && (
+                      <span style={{ background: 'color-mix(in srgb, var(--color-overtime) 12%, transparent)', color: 'var(--color-overtime)', padding: '4px 8px', borderRadius: '4px', fontFamily: getFontFamily('english') }}>
+                        {hoursBandLabel('over')}
+                      </span>
+                    )}
+                    {perfData.hoursState === 'under' && perfData.tracked.current > 0 && (
                       <span style={{ background: 'var(--color-warning-subtle)', color: 'var(--color-warning)', padding: '4px 8px', borderRadius: '4px', fontFamily: getFontFamily('english') }}>
-                        Below target
+                        {hoursBandLabel('under')}
                       </span>
                     )}
                   </div>

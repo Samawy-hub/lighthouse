@@ -11,6 +11,7 @@ import { useWindowSize } from '../../hooks/useWindowSize';
 import { getTextFontStyle, tabularNumberStyle, getFontFamily } from '../../utils/typography';
 import { formatHoursToHM, formatMinutesToHM } from '../../utils/timeFormat';
 import { getMetricColor } from '../../utils/metricColor';
+import { memberHoursBand, hoursBandColor, hoursBandLabel } from '../../utils/hoursBand';
 
 // Utility to detect RTL text (Arabic)
 const isRTL = (text) => /[\u0600-\u06FF]/.test(text);
@@ -75,13 +76,6 @@ const ListView = ({ members, theme, teamStats, scoreMetrics, onMemberClick, onDa
     Completed: { bg: 'rgba(100, 116, 139, 0.2)', color: '#94a3b8' },
   };
 
-  // Get progress color based on percentage
-  const getProgressColor = (percent) => {
-    if (percent >= 80) return 'var(--color-success)';
-    if (percent >= 50) return 'var(--color-warning)';
-    return 'var(--color-danger)';
-  };
-
   // Use pre-calculated score from member data (global score formula)
   const membersWithScore = members.map((member) => {
     // Convert start time to comparable number (for sorting)
@@ -103,8 +97,9 @@ const ListView = ({ members, theme, teamStats, scoreMetrics, onMemberClick, onDa
       member.status === 'break' ? 2 :
       member.status === 'offline' ? 3 : 4;
 
-    // Calculate tracked percentage
-    const trackedPercent = (member.tracked / member.target) * 100;
+    // Tracked against the daily hours band over this member's working days
+    const hoursInfo = memberHoursBand(member, member.workingDays || dateRangeInfo?.workingDays || 1);
+    const trackedPercent = hoursInfo.percentOfMax;
 
     return {
       ...member,
@@ -115,6 +110,7 @@ const ListView = ({ members, theme, teamStats, scoreMetrics, onMemberClick, onDa
       statusPriority,
       endTime: displayEndTime,
       trackedPercent,
+      hoursState: hoursInfo.state,
     };
   });
 
@@ -417,14 +413,14 @@ const ListView = ({ members, theme, teamStats, scoreMetrics, onMemberClick, onDa
                         marginTop: '2px',
                         padding: '1px 4px',
                         borderRadius: '3px',
-                        background: getProgressColor(member.trackedPercent) + '20',
-                        color: getProgressColor(member.trackedPercent),
+                        background: `color-mix(in srgb, ${hoursBandColor(member.hoursState)} 15%, transparent)`,
+                        color: hoursBandColor(member.hoursState),
                         fontWeight: '700',
                         fontSize: '9px',
                         display: 'inline-block',
                       }}
                     >
-                      {Math.round(member.trackedPercent)}%
+                      {member.hoursState === 'over' ? hoursBandLabel('over') : `${Math.round(member.trackedPercent)}%`}
                     </div>
                   </div>
 
@@ -1017,14 +1013,14 @@ const ListView = ({ members, theme, teamStats, scoreMetrics, onMemberClick, onDa
                           style={{
                             padding: '2px 5px',
                             borderRadius: '4px',
-                            background: getMetricColor(member.trackedPercent, { lightMode }) + '18',
-                            color: getMetricColor(member.trackedPercent, { lightMode }),
+                            background: `color-mix(in srgb, ${hoursBandColor(member.hoursState)} 12%, transparent)`,
+                            color: hoursBandColor(member.hoursState),
                             fontWeight: '600',
                             fontSize: '10px',
                             ...tabularNumberStyle,
                           }}
                         >
-                          {Math.round(member.trackedPercent)}%
+                          {member.hoursState === 'over' ? hoursBandLabel('over') : `${Math.round(member.trackedPercent)}%`}
                         </span>
                       </div>
                     </td>
