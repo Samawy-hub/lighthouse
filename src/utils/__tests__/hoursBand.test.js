@@ -73,3 +73,19 @@ describe('helpers', () => {
     expect(hoursBandLabel('onTarget')).toBe('On target');
   });
 });
+
+import { memberHoursBand } from '../hoursBand';
+
+describe('memberHoursBand', () => {
+  it('reads min and max from the member', () => {
+    const r = memberHoursBand({ tracked: 12.5, minTarget: 6, target: 6.5 }, 2);
+    expect(r.state).toBe('onTarget');
+    expect(r.minTarget).toBe(12);
+    expect(r.maxTarget).toBe(13);
+    expect(Math.round(r.percentOfMax)).toBe(96);
+  });
+  it('works for an old cached member with only target', () => {
+    expect(memberHoursBand({ tracked: 7, target: 6.5 }).state).toBe('over');
+    expect(memberHoursBand({ tracked: 5, target: 6.5 }).state).toBe('under');
+  });
+});

@@ -96,3 +96,20 @@ export function formatBand(band, days = 1) {
   const fmt = (h) => `${Math.round(h * 100) / 100}h`;
   return minTarget === maxTarget ? fmt(maxTarget) : `${fmt(minTarget)}-${fmt(maxTarget)}`;
 }
+
+/**
+ * Band state for a synced member over `days` working days.
+ * Works with members cached before the band existed (target only).
+ */
+export function memberHoursBand(member = {}, days = 1) {
+  const band = getHoursBand({ minDailyHours: member.minTarget, maxDailyHours: member.target });
+  const tracked = Number.isFinite(member.tracked) ? member.tracked : 0;
+  const { minTarget, maxTarget } = bandTargets(band, days);
+  return {
+    band,
+    state: classifyHours(tracked, band, days),
+    minTarget,
+    maxTarget,
+    percentOfMax: maxTarget > 0 ? (tracked / maxTarget) * 100 : 0,
+  };
+}

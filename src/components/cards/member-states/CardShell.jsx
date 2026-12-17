@@ -3,6 +3,7 @@ import Avatar from '../../ui/Avatar';
 import StatusBadge from '../../ui/StatusBadge';
 import { getTextFontStyle, tabularNumberStyle } from '../../../utils/typography';
 import { formatHoursToHM, formatMinutesToHM } from '../../../utils/timeFormat';
+import { memberHoursBand, hoursBandColor, hoursBandLabel } from '../../../utils/hoursBand';
 
 /**
  * CardShell - Shared wrapper for all member card states
@@ -19,13 +20,15 @@ const CardShell = ({
   hideFooter = false,
   workingDays = 1, // Number of working days for multi-day ranges
 }) => {
-  const { name, status, profilePicture, clickUpColor, tracked, target, tasks, done, breaks, score } = member;
+  const { name, status, profilePicture, clickUpColor, tracked, tasks, done, breaks, score } = member;
 
   // Use per-member leave-deducted workingDays if available, else fall back to team-level prop
   const memberWorkingDays = member.workingDays || workingDays;
-  // Calculate effective target and progress for multi-day ranges
-  const effectiveTarget = (target || 6.5) * memberWorkingDays;
-  const progressPercent = effectiveTarget > 0 ? ((tracked || 0) / effectiveTarget) * 100 : 0;
+  // Hours band (min..max per day) over this member's working days
+  const hours = memberHoursBand(member, memberWorkingDays);
+  const progressPercent = hours.percentOfMax;
+  const bandColor = hoursBandColor(hours.state);
+  const minMarkerPercent = hours.maxTarget > 0 ? (hours.minTarget / hours.maxTarget) * 100 : 0;
 
   // Get score color based on percentage
   const getScoreColor = (percent) => {
@@ -122,19 +125,13 @@ const CardShell = ({
               </span>
               <span className="text-[11px] font-bold" style={tabularNumberStyle}>
                 <span style={{ color: 'var(--color-text)' }}>{formatHoursToHM(tracked)}</span>{' '}
-                <span style={{ color: 'var(--color-text-muted)' }}>/ {formatHoursToHM(effectiveTarget)}</span>{' '}
-                <span
-                  style={{
-                    color: progressPercent >= 100
-                      ? 'var(--color-success)'
-                      : progressPercent >= 80
-                        ? 'var(--color-working)'
-                        : progressPercent >= 50
-                          ? 'var(--color-warning)'
-                          : 'var(--color-danger)'
-                  }}
-                >
-                  {Math.round(progressPercent)}%
+                <span style={{ color: 'var(--color-text-muted)' }}>
+                  / {hours.minTarget === hours.maxTarget
+                    ? formatHoursToHM(hours.maxTarget)
+                    : `${formatHoursToHM(hours.minTarget)}–${formatHoursToHM(hours.maxTarget)}`}
+                </span>{' '}
+                <span data-testid="hours-band" data-band={hours.state} style={{ color: bandColor }}>
+                  {hours.state === 'over' ? hoursBandLabel('over') : `${Math.round(progressPercent)}%`}
                 </span>
               </span>
             </div>
@@ -151,9 +148,16 @@ const CardShell = ({
                 className="h-full rounded transition-all duration-500"
                 style={{
                   width: `${Math.min(progressPercent, 100)}%`,
-                  background: progressPercent >= 100 ? 'var(--color-success)' : progressPercent >= 80 ? 'var(--color-working)' : progressPercent >= 50 ? 'var(--color-warning)' : 'var(--color-text-muted)',
+                  background: bandColor,
                 }}
               />
+              {minMarkerPercent > 0 && minMarkerPercent < 100 && (
+                <div
+                  aria-hidden="true"
+                  className="absolute top-0 h-full"
+                  style={{ left: `${minMarkerPercent}%`, width: '1px', background: 'var(--color-text-muted)', opacity: 0.6 }}
+                />
+              )}
             </div>
 
             {/* Target Time */}

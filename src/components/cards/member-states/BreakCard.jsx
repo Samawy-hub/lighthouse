@@ -47,7 +47,6 @@ const BreakCard = ({ member, theme, onClick, workingDays = 1 }) => {
     location: rawLocation,
     project: rawProject,
     tracked,
-    target,
     tasks,
     done,
     breaks,
@@ -70,7 +69,6 @@ const BreakCard = ({ member, theme, onClick, workingDays = 1 }) => {
   const publisher = safeText(rawPublisher);
   const genre = safeText(rawGenre);
 
-  const progressPercent = (tracked / target) * 100;
 
   // Hardcoded hex constants — avoids theme.breakLight/break/breakDark/breakGlow hex suffix pattern
   const timerStyle = {

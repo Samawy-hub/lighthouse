@@ -5,6 +5,7 @@ import { PriorityBadge } from '../../ui/PriorityFlag';
 import { getTextFontStyle, tabularNumberStyle, safeText } from '../../../utils/typography';
 import { formatHoursToHM, formatMinutesToHM } from '../../../utils/timeFormat';
 import { logger } from '../../../utils/logger';
+import { memberHoursBand, hoursBandColor, hoursBandLabel } from '../../../utils/hoursBand';
 
 // Utility to detect RTL text (Arabic)
 const isRTL = (text) => /[\u0600-\u06FF]/.test(text);
@@ -28,7 +29,6 @@ const WorkingCard = ({ member, theme, onClick, workingDays = 1 }) => {
     tags = [],
     timer,
     tracked,
-    target,
     tasks,
     done,
     breaks,
@@ -74,10 +74,9 @@ const WorkingCard = ({ member, theme, onClick, workingDays = 1 }) => {
     };
   }, [name]);
 
-  const progressPercent = (liveTracked / target) * 100;
-
-  // Check if member is overworking (>100% of target)
-  const isOverworking = progressPercent > 100;
+  // Overtime: live tracked time above the daily maximum x working days
+  const isOverworking =
+    memberHoursBand({ ...member, tracked: liveTracked }, member.workingDays || workingDays).state === 'over';
 
   return (
     <>
@@ -101,8 +100,8 @@ const WorkingCard = ({ member, theme, onClick, workingDays = 1 }) => {
               <div className="flex items-center gap-2">
                 {timer && <LiveTimer seconds={timer} theme={theme} status="working" />}
                 {isOverworking && (
-                  <span className="text-xs font-semibold" style={{ color: 'var(--color-warning)' }}>
-                    ⚠ Over target
+                  <span className="text-xs font-semibold" style={{ color: hoursBandColor('over') }}>
+                    {hoursBandLabel('over')}
                   </span>
                 )}
               </div>
