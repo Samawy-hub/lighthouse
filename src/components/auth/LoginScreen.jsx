@@ -1,12 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { db } from '../../db';
+import { isProxyMode } from '../../services/apiTransport';
 
 const LoginScreen = () => {
   const { login, isAuthenticating, authError } = useAuth();
   const [apiKey, setApiKey] = useState('');
   const [teamId, setTeamId] = useState('');
   const [showKey, setShowKey] = useState(false);
+  // Proxy mode: the ClickUp key lives on the Lighthouse server; the app asks for an access token
+  // and the server says which workspace it serves, so there is no Team ID field.
+  const proxy = isProxyMode();
+  const canSubmit = Boolean(apiKey.trim() && (proxy || teamId.trim()));
 
   // Auto-fill from env vars in dev mode
   useEffect(() => {
@@ -34,8 +39,8 @@ const LoginScreen = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!apiKey.trim() || !teamId.trim()) return;
-    await login(apiKey.trim(), teamId.trim());
+    if (!canSubmit) return;
+    await login(apiKey.trim(), proxy ? null : teamId.trim());
   };
 
   return (
@@ -94,14 +99,15 @@ const LoginScreen = () => {
               marginBottom: '6px',
               letterSpacing: '0.5px',
             }}>
-              API Key
+              {proxy ? 'Access token' : 'API Key'}
             </label>
             <div style={{ position: 'relative' }}>
               <input
                 type={showKey ? 'text' : 'password'}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder="pk_..."
+                placeholder={proxy ? 'lh_...' : 'pk_...'}
+                data-testid="login-credential"
                 style={{
                   width: '100%',
                   padding: '12px 50px 12px 14px',
@@ -147,7 +153,8 @@ const LoginScreen = () => {
             </div>
           </div>
 
-          {/* Team ID Field */}
+          {/* Team ID Field (direct mode only) */}
+          {!proxy && (
           <div style={{ marginBottom: '24px' }}>
             <label style={{
               display: 'block',
@@ -196,6 +203,7 @@ const LoginScreen = () => {
               Found in your ClickUp workspace URL: app.clickup.com/{'{team_id}'}/...
             </div>
           </div>
+          )}
 
           {/* Error Message */}
           {authError && (
@@ -216,7 +224,7 @@ const LoginScreen = () => {
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={isAuthenticating || !apiKey.trim() || !teamId.trim()}
+            disabled={isAuthenticating || !canSubmit}
             style={{
               width: '100%',
               padding: '13px',
@@ -229,7 +237,7 @@ const LoginScreen = () => {
               cursor: isAuthenticating ? 'not-allowed' : 'pointer',
               transition: 'all 0.2s',
               fontFamily: "'Inter', sans-serif",
-              opacity: (!apiKey.trim() || !teamId.trim()) ? 0.4 : 1,
+              opacity: canSubmit ? 1 : 0.4,
               touchAction: 'manipulation',
             }}
           >

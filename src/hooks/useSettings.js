@@ -23,7 +23,12 @@ function loadSettings() {
     const stored = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (stored) {
       const parsed = JSON.parse(stored);
-      return sanitizeSettings(parsed, DEFAULT_SETTINGS);
+      const sanitized = sanitizeSettings(parsed, DEFAULT_SETTINGS);
+      // Rewrite at once when an old copy of the ClickUp key was stored with the settings (A-076).
+      if (parsed?.clickup && ('apiKey' in parsed.clickup || 'teamId' in parsed.clickup)) {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(sanitized));
+      }
+      return sanitized;
     }
   } catch (error) {
     logger.error('Error loading settings from localStorage:', error);

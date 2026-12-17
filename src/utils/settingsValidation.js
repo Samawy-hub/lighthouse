@@ -192,6 +192,13 @@ export function sanitizeSettings(settings, defaults) {
     sanitized.score = { ...sanitized.score, mode: normalizeScoreMode(sanitized.score.mode) };
   }
 
+  // Settings once kept a second copy of the ClickUp key and workspace ID in localStorage (A-076).
+  // The session holds them now, so drop any old copy.
+  if (sanitized.clickup) {
+    const { apiKey: _key, teamId: _team, ...clickupRest } = sanitized.clickup;
+    sanitized.clickup = clickupRest;
+  }
+
   if (defaults.risk) {
     sanitized.risk = getRiskSettings(sanitized.risk);
   }

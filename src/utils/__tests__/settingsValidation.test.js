@@ -253,3 +253,20 @@ describe('sanitizeSettings - at-risk settings (Phase 4)', () => {
     expect(result.risk.parkedStatuses).toEqual(['processing']);
   });
 });
+
+describe('sanitizeSettings - no ClickUp key in settings (A-076)', () => {
+  it('drops an old copy of the key and workspace ID and keeps the rest', () => {
+    const result = sanitizeSettings(
+      { clickup: { apiKey: 'pk_YOUR_KEY', teamId: '20000001', leaveListId: '123' } },
+      DEFAULT_SETTINGS,
+    );
+    expect(result.clickup).not.toHaveProperty('apiKey');
+    expect(result.clickup).not.toHaveProperty('teamId');
+    expect(result.clickup.leaveListId).toBe('123');
+  });
+
+  it('defaults carry no key field', () => {
+    expect(DEFAULT_SETTINGS.clickup).not.toHaveProperty('apiKey');
+    expect(DEFAULT_SETTINGS.clickup).not.toHaveProperty('teamId');
+  });
+});
