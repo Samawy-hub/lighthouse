@@ -4,6 +4,7 @@ import StatusBadge from '../../ui/StatusBadge';
 import { getTextFontStyle, tabularNumberStyle } from '../../../utils/typography';
 import { formatHoursToHM, formatMinutesToHM } from '../../../utils/timeFormat';
 import { memberHoursBand, hoursBandColor, hoursBandLabel } from '../../../utils/hoursBand';
+import MemberRiskBadge from '../../risk/MemberRiskBadge';
 
 // '08:00' -> '8:00 AM' (Settings store the work window in 24 h format)
 const formatClock = (hhmm) => {
@@ -105,6 +106,7 @@ const CardShell = ({
               {statusTime}
             </div>
           )}
+          <MemberRiskBadge clickUpId={member.clickUpId} theme={theme} />
         </div>
 
         <StatusBadge status={status} theme={theme} size="small" />

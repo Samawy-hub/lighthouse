@@ -3,6 +3,24 @@ import { getFontFamily, getAdaptiveFontFamily, tabularNumberStyle } from '../../
 import { formatMinutesToHM } from '../../utils/timeFormat';
 import PriorityFlag, { PRIORITIES } from '../ui/PriorityFlag';
 import ModalShell, { ModalSection, EmptyState } from './ModalShell';
+import { useAppStore } from '../../stores/useAppStore';
+import { RISK_LEVEL_STYLE } from '../risk/riskStyle';
+
+// Small at-risk mark beside a task name (Phase 4); the title lists the reasons
+const RiskMark = ({ item }) => {
+  if (!item) return null;
+  const style = RISK_LEVEL_STYLE[item.level] || RISK_LEVEL_STYLE.low;
+  return (
+    <span
+      data-testid="task-risk-mark"
+      className="shrink-0 text-[9px] font-bold uppercase px-[6px] py-[1px] rounded-full"
+      style={{ color: style.color, background: style.bg }}
+      title={item.reasons.map((r) => r.text).join('\n')}
+    >
+      {style.label} risk
+    </span>
+  );
+};
 
 // Pagination constants
 const TASKS_PER_PAGE = 20;
@@ -65,18 +83,25 @@ const TaskListModal = ({ isOpen, onClose, project, status, tasks, theme }) => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [riskOnly, setRiskOnly] = useState(false);
+
+  // At-risk tasks by id (Phase 4)
+  const riskItems = useAppStore((s) => s.atRisk.items);
+  const riskById = useMemo(() => new Map(riskItems.map((i) => [String(i.id), i])), [riskItems]);
+  const riskInList = useMemo(() => tasks.filter((t) => riskById.has(String(t.id))).length, [tasks, riskById]);
 
   const filteredTasks = useMemo(() => {
-    if (!searchQuery.trim()) return tasks;
+    const base = riskOnly ? tasks.filter((t) => riskById.has(String(t.id))) : tasks;
+    if (!searchQuery.trim()) return base;
     const query = searchQuery.toLowerCase();
-    return tasks.filter(task =>
+    return base.filter(task =>
       task.name?.toLowerCase().includes(query) ||
       task.assignee?.name?.toLowerCase().includes(query) ||
       task.publisher?.toLowerCase().includes(query) ||
       task.genre?.toLowerCase().includes(query) ||
       task.tags?.some(tag => tag.toLowerCase().includes(query))
     );
-  }, [tasks, searchQuery]);
+  }, [tasks, searchQuery, riskOnly, riskById]);
 
   const totalPages = Math.ceil(filteredTasks.length / TASKS_PER_PAGE);
   const paginatedTasks = useMemo(() => {
@@ -84,8 +109,8 @@ const TaskListModal = ({ isOpen, onClose, project, status, tasks, theme }) => {
     return filteredTasks.slice(start, start + TASKS_PER_PAGE);
   }, [filteredTasks, currentPage]);
 
-  React.useEffect(() => { setCurrentPage(1); }, [searchQuery]);
-  React.useEffect(() => { if (!isOpen) { setSearchQuery(''); setCurrentPage(1); } }, [isOpen]);
+  React.useEffect(() => { setCurrentPage(1); }, [searchQuery, riskOnly]);
+  React.useEffect(() => { if (!isOpen) { setSearchQuery(''); setCurrentPage(1); setRiskOnly(false); } }, [isOpen]);
 
   const statusColor = useMemo(() => {
     if (tasks.length > 0 && tasks[0].statusColor) return tasks[0].statusColor;
@@ -238,6 +263,23 @@ const TaskListModal = ({ isOpen, onClose, project, status, tasks, theme }) => {
                   ✕
                 </button>
               )}
+              {riskInList > 0 && (
+                <button
+                  type="button"
+                  data-testid="task-risk-filter"
+                  aria-pressed={riskOnly}
+                  onClick={() => setRiskOnly(!riskOnly)}
+                  className="shrink-0 cursor-pointer rounded-full px-[10px] py-[3px] text-[11px] font-semibold border"
+                  style={{
+                    color: 'var(--color-warning)',
+                    background: riskOnly ? 'var(--color-warning-subtle)' : 'transparent',
+                    borderColor: riskOnly ? 'var(--color-warning)' : 'var(--color-border)',
+                    fontFamily: getFontFamily('english'),
+                  }}
+                >
+                  ⚠ At risk ({riskInList})
+                </button>
+              )}
             </div>
             {searchQuery && (
               <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
@@ -299,6 +341,7 @@ const TaskListModal = ({ isOpen, onClose, project, status, tasks, theme }) => {
                           >
                             {task.name}
                           </a>
+                          <RiskMark item={riskById.get(String(task.id))} />
                         </div>
 
                         {/* Assignee */}
@@ -381,6 +424,7 @@ const TaskListModal = ({ isOpen, onClose, project, status, tasks, theme }) => {
                           >
                             {task.name}
                           </span>
+                          <RiskMark item={riskById.get(String(task.id))} />
                         </div>
 
                         {/* Mobile grid */}
