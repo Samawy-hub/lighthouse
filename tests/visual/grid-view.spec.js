@@ -49,48 +49,48 @@ test.describe('GROUP 1 — Overview Cards', () => {
 // ─── GROUP 2 — Member Presence ────────────────────────────────────────────────
 
 test.describe('GROUP 2 — Member Presence (all 8 names in DOM)', () => {
-  test('Working members appear in DOM — Dina Ibrahim, Alaa Soliman, Samar Magdy', async ({ mockPage: page }) => {
+  test('Working members appear in DOM — Dalia Ismail, Amira Samir, Sara Mahmoud', async ({ mockPage: page }) => {
     test.setTimeout(60000);
     // Use .first() to handle names appearing in both member card and ranking table
-    await expect(page.getByText('Dina Ibrahim').first()).toBeVisible();
-    await expect(page.getByText('Alaa Soliman').first()).toBeVisible();
-    await expect(page.getByText('Samar Magdy').first()).toBeVisible();
+    await expect(page.getByText('Dalia Ismail').first()).toBeVisible();
+    await expect(page.getByText('Amira Samir').first()).toBeVisible();
+    await expect(page.getByText('Sara Mahmoud').first()).toBeVisible();
   });
 
-  test('Break member appears in DOM — Nada Meshref', async ({ mockPage: page }) => {
+  test('Break member appears in DOM — Noha Mostafa', async ({ mockPage: page }) => {
     test.setTimeout(60000);
-    await expect(page.getByText('Nada Meshref').first()).toBeVisible();
+    await expect(page.getByText('Noha Mostafa').first()).toBeVisible();
   });
 
-  test('Offline members appear in DOM — Nada Amr, Merit Fouad', async ({ mockPage: page }) => {
+  test('Offline members appear in DOM — Nour Adel, Mai Farid', async ({ mockPage: page }) => {
     test.setTimeout(60000);
-    await expect(page.getByText('Nada Amr').first()).toBeVisible();
-    await expect(page.getByText('Merit Fouad').first()).toBeVisible();
+    await expect(page.getByText('Nour Adel').first()).toBeVisible();
+    await expect(page.getByText('Mai Farid').first()).toBeVisible();
   });
 
-  test('Leave member appears in DOM — Riham', async ({ mockPage: page }) => {
+  test('Leave member appears in DOM — Rima', async ({ mockPage: page }) => {
     test.setTimeout(60000);
-    // "Riham" appears in both member card and ranking table — use .first()
-    await expect(page.getByText('Riham').first()).toBeVisible();
+    // "Rima" appears in both member card and ranking table — use .first()
+    await expect(page.getByText('Rima').first()).toBeVisible();
   });
 
-  test('NoActivity member appears in DOM — Islam Othman', async ({ mockPage: page }) => {
+  test('NoActivity member appears in DOM — Ihab Omar', async ({ mockPage: page }) => {
     test.setTimeout(60000);
-    // "Islam Othman" appears in both card and ranking table — use .first()
-    await expect(page.getByText('Islam Othman').first()).toBeVisible();
+    // "Ihab Omar" appears in both card and ranking table — use .first()
+    await expect(page.getByText('Ihab Omar').first()).toBeVisible();
   });
 
   test('All 8 member names found in DOM', async ({ mockPage: page }) => {
     test.setTimeout(60000);
     const names = [
-      'Dina Ibrahim',
-      'Alaa Soliman',
-      'Nada Meshref',
-      'Nada Amr',
-      'Islam Othman',
-      'Riham',
-      'Samar Magdy',
-      'Merit Fouad',
+      'Dalia Ismail',
+      'Amira Samir',
+      'Noha Mostafa',
+      'Nour Adel',
+      'Ihab Omar',
+      'Rima',
+      'Sara Mahmoud',
+      'Mai Farid',
     ];
 
     for (const name of names) {
@@ -104,7 +104,7 @@ test.describe('GROUP 2 — Member Presence (all 8 names in DOM)', () => {
     // TeamStatusCard renders noActivity + leave members as CompactMemberRow (no data-testid).
     // Only working (3) + break (1) + offline (2) members render through CardShell →
     // data-testid="member-card". Total = 6 full cards.
-    // noActivity (Islam Othman) and leave (Riham) appear as compact rows (no testid).
+    // noActivity (Ihab Omar) and leave (Rima) appear as compact rows (no testid).
     await expect(page.locator('[data-testid="member-card"]')).toHaveCount(6, { timeout: 10000 });
   });
 });
@@ -124,7 +124,7 @@ test.describe('GROUP 3 — Status Counts (TeamStatusOverview)', () => {
     await expect(page.getByText('No Activity').first()).toBeVisible();
   });
 
-  test('Working count is 3 (Dina, Alaa, Samar)', async ({ mockPage: page }) => {
+  test('Working count is 3 (Dalia, Amira, Sara)', async ({ mockPage: page }) => {
     test.setTimeout(60000);
     // TeamStatusOverview renders: <span>Working</span> ... <span>3</span>
     // Body text contains "3" for the working group count
@@ -132,13 +132,13 @@ test.describe('GROUP 3 — Status Counts (TeamStatusOverview)', () => {
     expect(body).toContain('3');
   });
 
-  test('Break count is 1 (Nada Meshref)', async ({ mockPage: page }) => {
+  test('Break count is 1 (Noha Mostafa)', async ({ mockPage: page }) => {
     test.setTimeout(60000);
     const body = await page.locator('body').textContent();
     expect(body).toContain('1');
   });
 
-  test('Offline count is 2 (Nada Amr, Merit Fouad)', async ({ mockPage: page }) => {
+  test('Offline count is 2 (Nour Adel, Mai Farid)', async ({ mockPage: page }) => {
     test.setTimeout(60000);
     const body = await page.locator('body').textContent();
     expect(body).toContain('2');

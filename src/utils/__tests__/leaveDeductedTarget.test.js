@@ -96,7 +96,7 @@ describe('leave deduction from working days', () => {
   });
 
   it('3 leave days + 1 WFH: only 3 deducted → memberWorkingDays = 2 (not 1)', () => {
-    // Exact Samar scenario: 3 approved leaves + 1 WFH in a 5-day week
+    // Exact Sara scenario: 3 approved leaves + 1 WFH in a 5-day week
     const leaves = [
       { startDate: '2026-02-15', endDate: '2026-02-15', status: 'approved', type: 'annual' },
       { startDate: '2026-02-16', endDate: '2026-02-16', status: 'approved', type: 'annual' },

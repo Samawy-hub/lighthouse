@@ -64,5 +64,10 @@ export default defineConfig({
     include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
     exclude: ['tests/**', 'node_modules/**'],
     globals: true,
+    // Business logic runs on Cairo time; pin it so tests pass on any machine.
+    env: { TZ: 'Africa/Cairo' },
+    setupFiles: ['./src/test/setupTimezone.js'],
+    // TZ changes only take effect in a child process, not in a worker thread.
+    pool: 'forks',
   },
 })

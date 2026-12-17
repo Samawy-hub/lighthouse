@@ -1,0 +1,98 @@
+# Lighthouse v2 — Progress
+
+Plan: [PLAN.md](PLAN.md) · Decisions: [DECISIONS.md](DECISIONS.md)
+
+Branches: integration `v2` (from `main` @ `5765ff9`); one branch per phase named `v2-phase-N-<slug>` (D-001).
+
+## Baseline (before any change, `main` @ `5765ff9`)
+
+- Unit: 261/264 on a UTC machine (3 `dateRange` failures, F2), 264/264 with `TZ=Africa/Cairo`.
+- Build: OK. Main chunk about 597 KB (Vite warns above 500 KB).
+- E2E (`tests/e2e`): 5/6. The "Yesterday" test looked for a button that is now a `<select>` option.
+- `npm audit`: lodash high (transitive) plus dev-only issues.
+
+## Phase 0 — Safety & clean baseline (`v2-phase-0-safety`)
+
+- [x] 0.1 Branch `v2` from `main`, phase branch, this file and `DECISIONS.md`
+- [x] 0.2 Removed `claude_desktop_config_fixed.json` (no history rewrite); `.gitignore` covers secrets and local files
+- [x] 0.3 `scripts/scan-secrets.mjs` + `npm run scan:secrets` (checked: catches a fake key, passes on the repo)
+- [x] 0.4 Tests pinned to Africa/Cairo (Vitest setup file + `pool: 'forks'`, Playwright `timezoneId`); 264/264 on UTC, New York, Tokyo, Cairo
+- [x] 0.5 `npm audit fix` (non-breaking). Production deps: 0 vulnerabilities. Dev-only leftovers logged in D-005
+- [x] 0.6 Clutter: old plans to `docs/archive/`; removed debug specs, trace, scratch pages, duplicate fonts, local editor settings; untracked e2e storage state; icon generator moved under `scripts/`
+- [x] 0.7 `CLAUDE.md` rewritten as a product guide (v2 rules, 40/20/30/10, 6h–6.5h band, no personal data); deploy workflow no longer injects an API key at build time
+- [x] Extra (fixed while running the baseline): e2e Yesterday test uses the Quick Select dropdown; e2e global setup no longer calls live ClickUp unless `LIGHTHOUSE_E2E_PREWARM=1`
+- [x] Extra (Islam, 2026-12-17): real team names replaced with fictional ones in tests, fixtures and comments; `README.md` added
+- [x] Phase Gate (unit 264/264, build OK, e2e 6/6) + self-review + merge into `v2`
+
+Phase 0 self-review:
+- The only runtime code touched is a comment change in `defaults.js`, `authService.js`, `orchestrator.js`, `useAppStore.js`; behavior is unchanged.
+- Real ClickUp user IDs (numbers, no names) are still in `defaults.js`, `authService.js` (admin ID) and test fixtures. They keep the app working at the new address until Phase 3.4 makes members fully settings-driven (D-009).
+- Wider Playwright suites (`tests/visual`, `qa-*`, `verify-*`) are not in the gate. Grid and Leaves visual suites were run after the rename: 27/27.
+- Build still warns that the main chunk is over 500 KB (Phase 1.4).
+
+## Phase 1 — Full audit (`v2-phase-1-audit`)
+
+- [ ] 1.0 First trace: members flicker to "No activity" for 2–3 seconds, repeatedly (reported by Islam 2026-12-17)
+- [ ] 1.1 Data correctness
+- [ ] 1.2 Score formula analysis (`docs/SCORE_ANALYSIS.md`)
+- [ ] 1.3 Sync & API
+- [ ] 1.4 Performance
+- [ ] 1.5 Security & privacy
+- [ ] 1.6 UX/UI screens
+- [ ] 1.7 PWA
+- [ ] 1.8 Code health
+- [ ] 1.9 Hosting decision
+- [ ] 1.10 Ranked fix list; Gate; merge
+
+## Phase 2 — Fix confirmed bugs (`v2-phase-2-fixes`)
+
+- [ ] "No activity" flicker fixed with a test
+- [ ] Critical/High/Medium findings, test first, one per commit
+- [ ] F8 single task cache
+- [ ] Update `AUDIT_V2.md` status; Gate; merge
+
+## Phase 3 — Numbers that match reality (`v2-phase-3-accuracy`)
+
+- [ ] 3.1 Hours band 6h–6.5h
+- [ ] 3.2 Tracked projects from Settings
+- [ ] 3.3 Score mode (classic default)
+- [ ] 3.4 Members from Settings (no IDs needed in code)
+- [ ] 3.5 Docs; Gate; merge
+
+## Phase 4 — At-risk tasks (`v2-phase-4-at-risk`)
+
+- [ ] `src/services/risk/atRisk.js` with tests
+- [ ] Attention panel, task list filter, card badge
+- [ ] Gate; merge
+
+## Phase 5 — Small backend & key safety (`v2-phase-5-backend`)
+
+- [ ] 5.1 ClickUp proxy (GET allow-list)
+- [ ] 5.2 Single-user auth
+- [ ] 5.3 `VITE_API_MODE` direct/proxy
+- [ ] 5.4 Configurable `base`
+- [ ] 5.5 `docs/DEPLOY.md` in Arabic
+- [ ] Gate; merge
+
+## Phase 6 — AI analysis of team chat (`v2-phase-6-chat`)
+
+- [ ] 6.0 `docs/CHAT_ANALYSIS_DECISION.md`
+- [ ] Blockers and unanswered questions job + Team Pulse tab
+- [ ] Gate; merge
+
+## Phase 7 — UI/UX polish (`v2-phase-7-ux`)
+
+- [ ] Fixes from 1.6, highest impact first
+- [ ] Gate; merge
+
+## Phase 8 — Final verification & handoff (`v2-phase-8-handoff`)
+
+- [ ] Full checks on `v2`
+- [ ] `docs/HANDOFF_AR.md`
+- [ ] PR `v2 → main` (not merged)
+
+## Session log
+
+| Date (Cairo) | Session | Done | Next |
+|---|---|---|---|
+| 2026-12-17 | 1 | Repo moved to Samawy-hub; Phase 0 done and merged into `v2` | Phase 1 audit, starting with the No activity flicker |

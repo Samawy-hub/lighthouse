@@ -29,8 +29,8 @@ import { test, expect } from '@playwright/test';
 // ─── Auth seed data ───────────────────────────────────────────────────────────
 const MOCK_AUTH_USER = {
   user_id: '87650455',
-  user_name: 'islamothman',
-  email: 'islam@test.com',
+  user_name: 'ihab.omar',
+  email: 'admin@test.com',
   apiKey: 'pk_test_mock_key_for_e2e_tests',
   teamId: '9011234567',
   role: 'admin',
@@ -40,14 +40,14 @@ const MOCK_AUTH_USER = {
 
 // ─── Member seed data ─────────────────────────────────────────────────────────
 const MOCK_MEMBERS = [
-  { id: 1, clickUpId: '87657591', name: 'Dina Ibrahim',  initials: 'DI', color: '#6366f1', status: 'working',    tracked: 3.5, target: 6.5, score: 72, tasks: 4, done: 2, complianceHours: 3.5 },
-  { id: 2, clickUpId: '93604849', name: 'Alaa Soliman',  initials: 'AS', color: '#8b5cf6', status: 'break',      tracked: 5.0, target: 6.5, score: 85, tasks: 6, done: 5, complianceHours: 5.0 },
-  { id: 3, clickUpId: '93604850', name: 'Nada Meshref',  initials: 'NM', color: '#ec4899', status: 'offline',    tracked: 6.5, target: 6.5, score: 90, tasks: 7, done: 6, complianceHours: 6.5 },
-  { id: 4, clickUpId: '93604848', name: 'Nada Amr',      initials: 'NA', color: '#f59e0b', status: 'offline',    tracked: 4.2, target: 6.5, score: 65, tasks: 5, done: 3, complianceHours: 4.0 },
-  { id: 5, clickUpId: '87650455', name: 'Islam Othman',  initials: 'IO', color: '#10b981', status: 'working',    tracked: 2.0, target: 6.5, score: 48, tasks: 3, done: 1, complianceHours: 2.0 },
-  { id: 6, clickUpId: '87657592', name: 'Riham',         initials: 'RI', color: '#3b82f6', status: 'noActivity', tracked: 0,   target: 6.5, score: 0,  tasks: 0, done: 0, complianceHours: 0   },
-  { id: 7, clickUpId: '87657593', name: 'Samar Magdy',   initials: 'SA', color: '#ef4444', status: 'offline',    tracked: 5.8, target: 6.5, score: 82, tasks: 6, done: 5, complianceHours: 5.5 },
-  { id: 8, clickUpId: '87708246', name: 'Merit Fouad',   initials: 'MF', color: '#14b8a6', status: 'noActivity', tracked: 0,   target: 6.5, score: 0,  tasks: 0, done: 0, complianceHours: 0   },
+  { id: 1, clickUpId: '87657591', name: 'Dalia Ismail',  initials: 'DI', color: '#6366f1', status: 'working',    tracked: 3.5, target: 6.5, score: 72, tasks: 4, done: 2, complianceHours: 3.5 },
+  { id: 2, clickUpId: '93604849', name: 'Amira Samir',  initials: 'AS', color: '#8b5cf6', status: 'break',      tracked: 5.0, target: 6.5, score: 85, tasks: 6, done: 5, complianceHours: 5.0 },
+  { id: 3, clickUpId: '93604850', name: 'Noha Mostafa',  initials: 'NM', color: '#ec4899', status: 'offline',    tracked: 6.5, target: 6.5, score: 90, tasks: 7, done: 6, complianceHours: 6.5 },
+  { id: 4, clickUpId: '93604848', name: 'Nour Adel',      initials: 'NA', color: '#f59e0b', status: 'offline',    tracked: 4.2, target: 6.5, score: 65, tasks: 5, done: 3, complianceHours: 4.0 },
+  { id: 5, clickUpId: '87650455', name: 'Ihab Omar',  initials: 'IO', color: '#10b981', status: 'working',    tracked: 2.0, target: 6.5, score: 48, tasks: 3, done: 1, complianceHours: 2.0 },
+  { id: 6, clickUpId: '87657592', name: 'Rima',         initials: 'RI', color: '#3b82f6', status: 'noActivity', tracked: 0,   target: 6.5, score: 0,  tasks: 0, done: 0, complianceHours: 0   },
+  { id: 7, clickUpId: '87657593', name: 'Sara Mahmoud',   initials: 'SA', color: '#ef4444', status: 'offline',    tracked: 5.8, target: 6.5, score: 82, tasks: 6, done: 5, complianceHours: 5.5 },
+  { id: 8, clickUpId: '87708246', name: 'Mai Farid',   initials: 'MF', color: '#14b8a6', status: 'noActivity', tracked: 0,   target: 6.5, score: 0,  tasks: 0, done: 0, complianceHours: 0   },
 ];
 
 // ─── Bootstrap: intercept indexedDB.open to inject seeds ─────────────────────
@@ -146,7 +146,7 @@ async function mockClickUpAPI(page) {
     if (url.includes('/user')) {
       return route.fulfill({
         status: 200, contentType: 'application/json',
-        body: JSON.stringify({ user: { id: 87650455, username: 'islamothman', email: 'islam@test.com', profilePicture: null } }),
+        body: JSON.stringify({ user: { id: 87650455, username: 'ihab.omar', email: 'admin@test.com', profilePicture: null } }),
       });
     }
     if (url.includes('/time_entries')) {
@@ -162,7 +162,7 @@ async function mockClickUpAPI(page) {
   await page.route('https://api.clickup.com/**', (route) => {
     const url = route.request().url();
     if (url.includes('/user')) {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: { id: 87650455, username: 'islamothman', email: 'islam@test.com', profilePicture: null } }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: { id: 87650455, username: 'ihab.omar', email: 'admin@test.com', profilePicture: null } }) });
     }
     if (url.includes('/time_entries')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
@@ -255,9 +255,10 @@ test.describe('Core Flow — Dashboard', () => {
     await dateBtn.click();
     await page.waitForTimeout(400);
 
-    const yesterdayBtn = page.locator('button').filter({ hasText: 'Yesterday' }).first();
-    await expect(yesterdayBtn).toBeVisible({ timeout: 3000 });
-    await yesterdayBtn.click();
+    // Presets live in the "Quick Select" dropdown (a native <select>).
+    const presetSelect = page.locator('select').filter({ has: page.locator('option[value="yesterday"]') }).first();
+    await expect(presetSelect).toBeVisible({ timeout: 3000 });
+    await presetSelect.selectOption('yesterday');
     await page.waitForTimeout(200);
 
     const applyBtn = page.locator('button').filter({ hasText: 'Apply' }).first();
@@ -295,7 +296,7 @@ test.describe('Core Flow — Dashboard', () => {
 
     if (!clicked) {
       // Last resort: click any element with a member name
-      const dinaEl = page.getByText('Dina Ibrahim').first();
+      const dinaEl = page.getByText('Dalia Ismail').first();
       if (await dinaEl.isVisible({ timeout: 1000 }).catch(() => false)) {
         await dinaEl.click();
         clicked = true;

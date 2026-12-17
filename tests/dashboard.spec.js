@@ -132,7 +132,7 @@ test.describe('Dashboard - Data Loading', () => {
     await page.waitForTimeout(3000);
 
     // Check that member data is loaded (member names should appear)
-    const memberNames = ['Dina', 'Alaa', 'Nada', 'Islam', 'Riham', 'Samar', 'Merit'];
+    const memberNames = ['Dalia', 'Amira', 'Noha', 'Ihab', 'Rima', 'Sara', 'Mai'];
     let foundMember = false;
 
     for (const name of memberNames) {

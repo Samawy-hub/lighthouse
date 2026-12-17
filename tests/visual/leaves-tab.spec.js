@@ -14,7 +14,7 @@
  * Known facts:
  *   - test.setTimeout(60000) required
  *   - No data-testid on any leaves component — navigate by text
- *   - MOCK_LEAVES seeds: Riham=approved leave, Dina=upcoming leave, Islam=WFH
+ *   - MOCK_LEAVES seeds: Rima=approved leave, Dalia=upcoming leave, Ihab=WFH
  *   - Sync with empty API doesn't affect db.leaves (leaves are synced separately)
  *   - setupMockApp seeds leaves via the `leaves` option
  */
@@ -114,7 +114,7 @@ test.describe('GROUP 2 — Overview Content', () => {
     // Member quota cards should include seeded member names
     const pageText = await page.locator('body').textContent();
     // Any of the 8 seeded member names should appear
-    const memberNames = ['Dina', 'Alaa', 'Nada', 'Islam', 'Riham', 'Samar', 'Merit'];
+    const memberNames = ['Dalia', 'Amira', 'Noha', 'Ihab', 'Rima', 'Sara', 'Mai'];
     const hasAnyMember = memberNames.some(name => pageText.includes(name));
     expect(hasAnyMember).toBe(true);
   });

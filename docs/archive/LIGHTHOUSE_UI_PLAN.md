@@ -699,7 +699,7 @@ For any failures:
 - List each failed test name and failure reason (text only)
 - Categorize: is it a real bug or a test issue?
 
-Generate the HTML report for Islam to review:
+Generate the HTML report for Ihab to review:
 npx playwright show-report
 
 Update PROGRESS.md with final summary:

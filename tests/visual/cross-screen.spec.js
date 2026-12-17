@@ -138,7 +138,7 @@ test.describe('GROUP 2 — List View → Modal consistency', () => {
     const rowText = await firstRow.textContent();
 
     // Extract member name from row (first non-numeric, non-symbol text)
-    // Row format: "1 AS Alaa Soliman 0m 0 0 0% 0%"
+    // Row format: "1 AS Amira Samir 0m 0 0 0% 0%"
     const nameMatch = rowText.match(/[A-Z][a-z]+ [A-Z][a-z]+/);
     const memberName = nameMatch ? nameMatch[0] : null;
 

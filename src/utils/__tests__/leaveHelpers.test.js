@@ -431,7 +431,7 @@ describe('countLeaveDaysInRange', () => {
   });
 
   it('3 leave days + 1 WFH day = only 3 deducted (not 4)', () => {
-    // Simulates Samar's scenario: 3 real leaves + 1 WFH in same week
+    // Simulates Sara's scenario: 3 real leaves + 1 WFH in same week
     const leaves = [
       { startDate: '2026-02-15', endDate: '2026-02-15', status: 'approved', type: 'annual' }, // Sun
       { startDate: '2026-02-16', endDate: '2026-02-16', status: 'approved', type: 'annual' }, // Mon

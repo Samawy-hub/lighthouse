@@ -51,14 +51,14 @@ At 30s interval: 26 requests/minute (74% under limit)
 Pre-configured the 8 core team members in default settings:
 ```javascript
 membersToMonitor: [
-  '87657591', // Dina Ibrahim
-  '93604849', // Alaa Soliman
-  '93604850', // Nada Meshref
-  '93604848', // Nada Amr
-  '87650455', // Islam Othman
-  '87657592', // Riham
-  '87657593', // Samar Magdy
-  '87708246', // Merit Fouad
+  '87657591', // Dalia Ismail
+  '93604849', // Amira Samir
+  '93604850', // Noha Mostafa
+  '93604848', // Nour Adel
+  '87650455', // Ihab Omar
+  '87657592', // Rima
+  '87657593', // Sara Mahmoud
+  '87708246', // Mai Farid
 ]
 ```
 

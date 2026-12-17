@@ -319,10 +319,10 @@ test.describe('GROUP 4 — Member Filter via Settings Injection', () => {
   // Extra long timeout: global-setup takes 120s + app boot ~25s = 145s needed
   test.setTimeout(180000);
 
-  test('3-member filter: dashboard shows ≤3 member cards (Dina, Alaa, Nada M)', async ({ page }) => {
+  test('3-member filter: dashboard shows ≤3 member cards (Dalia, Amira, Noha M)', async ({ page }) => {
     const getErrors = collectConsoleErrors(page);
 
-    // Dina=87657591 (working), Alaa=93604849 (working), Nada M=93604850 (break)
+    // Dalia=87657591 (working), Amira=93604849 (working), Noha M=93604850 (break)
     // Expected: at most 3 full member cards visible (may be fewer if sync clears data)
     await setupWithMemberFilter(page, ['87657591', '93604849', '93604850']);
 
@@ -359,10 +359,10 @@ test.describe('GROUP 4 — Member Filter via Settings Injection', () => {
     expect(getErrors()).toHaveLength(0);
   });
 
-  test('single noActivity member filter (Islam Othman): at most 1 member element visible', async ({ page }) => {
+  test('single noActivity member filter (Ihab Omar): at most 1 member element visible', async ({ page }) => {
     const getErrors = collectConsoleErrors(page);
 
-    // Islam Othman (87650455) = noActivity in MOCK_MEMBERS → renders as CompactMemberRow
+    // Ihab Omar (87650455) = noActivity in MOCK_MEMBERS → renders as CompactMemberRow
     await setupWithMemberFilter(page, ['87650455']);
 
     // Full member cards should be 0 (noActivity renders as compact row)

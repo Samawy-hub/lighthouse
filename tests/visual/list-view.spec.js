@@ -93,8 +93,8 @@ test.describe('GROUP 2 — Table Content', () => {
 
     await switchView(page, 'list');
 
-    // Dina Ibrahim should be in the table
-    await expect(page.getByText('Dina Ibrahim').first()).toBeVisible();
+    // Dalia Ismail should be in the table
+    await expect(page.getByText('Dalia Ismail').first()).toBeVisible();
 
     // "Team Members List" table header has a "Tracked" column
     await expect(page.getByText('Tracked').first()).toBeVisible();

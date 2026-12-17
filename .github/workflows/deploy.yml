@@ -29,11 +29,9 @@ jobs:
         run: npm ci
 
       - name: Build
+        # No ClickUp key is passed to the build: the key is entered on the
+        # login screen and never bundled into the public site.
         run: npm run build
-        env:
-          VITE_CLICKUP_API_KEY: ${{ secrets.VITE_CLICKUP_API_KEY }}
-          VITE_CLICKUP_TEAM_ID: ${{ secrets.VITE_CLICKUP_TEAM_ID }}
-          VITE_USE_CLICKUP_API: ${{ secrets.VITE_USE_CLICKUP_API }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

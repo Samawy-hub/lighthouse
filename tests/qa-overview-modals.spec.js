@@ -45,8 +45,8 @@ async function waitForDashboard(page) {
   await page.waitForTimeout(2000);
 }
 
-// 8 team members, 7 unique first names (both "Nada Meshref" and "Nada Amr" match "Nada")
-const MEMBER_NAMES = ['Dina', 'Alaa', 'Nada', 'Islam', 'Riham', 'Samar', 'Merit'];
+// 8 team members, 7 unique first names (both "Noha Mostafa" and "Nour Adel" match "Noha")
+const MEMBER_NAMES = ['Dalia', 'Amira', 'Noha', 'Ihab', 'Rima', 'Sara', 'Mai'];
 
 // ─── TIME Modal ──────────────────────────────────────────────────────────────
 test.describe('Time Detail Modal', () => {

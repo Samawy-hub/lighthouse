@@ -58,14 +58,14 @@ if (!API_KEY || !TEAM_ID) {
 
 // ─── Monitored Members ───────────────────────────────────────────────────────
 const MONITORED_MEMBERS = [
-  { id: '87657591', name: 'Dina Ibrahim',  initials: 'DI' },
-  { id: '93604849', name: 'Alaa Soliman',  initials: 'AS' },
-  { id: '93604850', name: 'Nada Meshref',  initials: 'NM' },
-  { id: '93604848', name: 'Nada Amr',      initials: 'NA' },
-  { id: '87650455', name: 'Islam Othman',  initials: 'IO' },
-  { id: '87657592', name: 'Riham',         initials: 'RI' },
-  { id: '87657593', name: 'Samar Magdy',   initials: 'SA' },
-  { id: '87708246', name: 'Merit Fouad',   initials: 'MF' },
+  { id: '87657591', name: 'Dalia Ismail',  initials: 'DI' },
+  { id: '93604849', name: 'Amira Samir',  initials: 'AS' },
+  { id: '93604850', name: 'Noha Mostafa',  initials: 'NM' },
+  { id: '93604848', name: 'Nour Adel',      initials: 'NA' },
+  { id: '87650455', name: 'Ihab Omar',  initials: 'IO' },
+  { id: '87657592', name: 'Rima',         initials: 'RI' },
+  { id: '87657593', name: 'Sara Mahmoud',   initials: 'SA' },
+  { id: '87708246', name: 'Mai Farid',   initials: 'MF' },
 ];
 
 // Work window for compliance: 08:00–18:00
