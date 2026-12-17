@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Generates PWA icons from icon.jpg source image.
- * Run: node generate-icons.cjs
+ * Generates PWA icons from scripts/assets/icon-source.jpg source image.
+ * Run: node scripts/generate-icons.cjs
  *
  * Uses sharp for high-quality resizing from the source image.
- * The source image (icon.jpg) has the lighthouse on a green background
+ * The source image has the lighthouse on a green background
  * designed to crop cleanly at all sizes.
  */
 
@@ -13,10 +13,10 @@ const sharp    = require('sharp');
 const path     = require('path');
 const fs       = require('fs');
 
-const SOURCE = path.join(__dirname, 'icon.jpg');
-const OUT    = path.join(__dirname, 'public');
+const SOURCE = path.join(__dirname, 'assets', 'icon-source.jpg');
+const OUT    = path.join(__dirname, '..', 'public');
 
-// Crop region from icon.jpg: zero-padding crop
+// Crop region from scripts/assets/icon-source.jpg: zero-padding crop
 // Left/right = beam tips (X 175–562), bottom = tower base (Y 742), square = 388px
 // Top is derived: 742 - 388 + 1 = 355 (gives spire breathing room above)
 const CROP = { left: 175, top: 355, width: 388, height: 388 };
@@ -98,7 +98,7 @@ async function generate() {
   const icoStat = fs.statSync(path.join(OUT, 'favicon.ico'));
   console.log(`✓  ${'favicon.ico'.padEnd(30)} 16+32+48px  ${(icoStat.size / 1024).toFixed(1)} KB`);
 
-  console.log('\nDone. All icons generated from icon.jpg');
+  console.log('\nDone. All icons generated from scripts/assets/icon-source.jpg');
 }
 
 generate().catch(err => {
