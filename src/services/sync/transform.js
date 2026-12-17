@@ -3,7 +3,8 @@
  * Transforms ClickUp API data into Lighthouse member schema
  */
 
-import { calculateMemberScore, calculateComplianceHours, calculateAverageWorkTimes } from '../../utils/scoreCalculation';
+import { calculateComplianceHours, calculateAverageWorkTimes } from '../../utils/scoreCalculation';
+import { scoreMember } from '../../utils/teamScore';
 import {
   deriveStatus,
   calculateTimer,
@@ -117,18 +118,20 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
 
   // Calculate member score using formula with custom weights from settings
   // Score uses completionDenominator (excludes stopped/hold/help) for completion ratio
-  const scoreResult = calculateMemberScore({
-    tracked,
-    tasks: totalTasks,
-    done: completedTasks,
-    completionDenominator, // tasks minus excluded ones (team completion uses it, AUDIT A-019)
-    completionDenominator,
-    complianceHours,
-    avgTasksBaseline,
-    weights: settings?.score?.weights,
-    targetHours: getHoursBand(settings?.schedule).max,
-    workingDays, // Normalize score by working days for multi-day ranges
-  });
+  const scoreBand = getHoursBand(settings?.schedule);
+  const scoreResult = scoreMember(
+    {
+      tracked,
+      tasks: totalTasks,
+      done: completedTasks,
+      completionDenominator, // tasks minus excluded ones (team completion uses it, AUDIT A-019)
+      complianceHours,
+      target: scoreBand.max,
+      minTarget: scoreBand.min,
+      workingDays, // Normalize score by working days for multi-day ranges
+    },
+    { mode: settings?.score?.mode, weights: settings?.score?.weights, baseline: avgTasksBaseline }
+  );
 
   // Daily hours band (min..max per day) scaled by this member's working days.
   // Overtime = tracked above max x workingDays (A-012: multi-day ranges compare

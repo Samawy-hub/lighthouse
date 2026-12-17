@@ -5,6 +5,7 @@
  */
 
 import { normalizeTrackedProjects } from './trackedProjects';
+import { normalizeScoreMode } from './teamScore';
 
 /**
  * Validate ClickUp API key by calling the /user endpoint
@@ -189,6 +190,10 @@ export function sanitizeSettings(settings, defaults) {
       ...sanitized.clickup,
       projectsToTrack: normalizeTrackedProjects(sanitized.clickup.projectsToTrack),
     };
+  }
+
+  if (sanitized.score) {
+    sanitized.score = { ...sanitized.score, mode: normalizeScoreMode(sanitized.score.mode) };
   }
 
   return sanitized;

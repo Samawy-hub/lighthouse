@@ -673,6 +673,7 @@ const SummaryMetrics = ({ tasks, breaks, member, theme }) => {
 const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
   const { settings } = useSettings();
   const storeMembers = useAppStore(state => state.members);
+  const scoreMode = useAppStore(state => state.scoreMode);
   const globalDateRange = useAppStore(state => state.dateRange);
   const dateRangeInfo = useAppStore(state => state.dateRangeInfo);
   const [activeTab, setActiveTab] = useState('timeline');
@@ -1423,13 +1424,13 @@ const MemberDetailModal = ({ isOpen, onClose, member, theme }) => {
                   }}
                 >
                   <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginBottom: '8px', fontFamily: getFontFamily('english') }}>
-                    🏆 Performance Score
+                    {scoreMode === 'indicators' ? '⏱️ Hours vs daily minimum' : '🏆 Performance Score'}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', marginBottom: '8px' }}>
                     <div style={{ fontSize: '36px', fontWeight: '700', color: 'var(--color-text)', ...tabularNumberStyle }}>
                       {perfData.score}
                     </div>
-                    <div style={{ fontSize: '18px', color: 'var(--color-text-muted)', ...tabularNumberStyle }}>/100</div>
+                    <div style={{ fontSize: '18px', color: 'var(--color-text-muted)', ...tabularNumberStyle }}>{scoreMode === 'indicators' ? '%' : '/100'}</div>
                     {scoreDiff !== 0 && (
                       <div
                         style={{

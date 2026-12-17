@@ -96,11 +96,20 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
     if (!members || members.length === 0 || !scoreMetrics) return null;
 
     const totalScore = scoreMetrics.total || 0;
+    // Weights come from the score mode (classic uses Settings weights). Indicators mode has no
+    // combined score, so its points column is left empty.
+    const W = scoreMetrics.weights || { TIME: 0.4, WORKLOAD: 0.2, COMPLETION: 0.3, COMPLIANCE: 0.1 };
+    const isIndicators = scoreMetrics.mode === 'indicators';
+    const item = (icon, label, weight, ratio) => ({
+      icon, label, ratio,
+      weight: isIndicators ? null : Math.round(weight * 100),
+      points: isIndicators ? null : ratio * weight,
+    });
     const breakdown = [
-      { icon: '⏱️', label: 'Time Tracked', weight: 40, ratio: scoreMetrics.time || 0, points: (scoreMetrics.time || 0) * 0.4 },
-      { icon: '📋', label: 'Workload', weight: 20, ratio: scoreMetrics.workload || 0, points: (scoreMetrics.workload || 0) * 0.2 },
-      { icon: '✅', label: 'Completion', weight: 30, ratio: scoreMetrics.tasks || 0, points: (scoreMetrics.tasks || 0) * 0.3 },
-      { icon: '🎯', label: 'Compliance', weight: 10, ratio: scoreMetrics.compliance || 0, points: (scoreMetrics.compliance || 0) * 0.1 }
+      item('⏱️', 'Time Tracked', W.TIME, scoreMetrics.time || 0),
+      item('📋', 'Workload', W.WORKLOAD, scoreMetrics.workload || 0),
+      item('✅', 'Completion', W.COMPLETION, scoreMetrics.tasks || 0),
+      item('🎯', 'Compliance', W.COMPLIANCE, scoreMetrics.compliance || 0),
     ];
     const rankings = members
       .map(m => ({ name: m.name, score: m.score || 0 }))
@@ -108,7 +117,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
       .map((m, i) => ({ ...m, rank: i + 1 }));
     const grade = totalScore >= 90 ? 'A' : totalScore >= 80 ? 'B' : totalScore >= 70 ? 'C' : totalScore >= 60 ? 'D' : 'F';
 
-    return { totalScore, breakdown, rankings, grade };
+    return { totalScore, breakdown, rankings, grade, isIndicators };
   }, [members, scoreMetrics]);
 
   const getModalInfo = () => {
@@ -326,7 +335,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
           <>
             <ModalHero
               theme={theme}
-              label="Team Score"
+              label={scoreMetrics?.mode === 'indicators' ? 'Team Hours' : 'Team Score'}
               value={Math.round(scoreData.totalScore)}
               subValue={`/ 100 · Grade: ${scoreData.grade}`}
               progress={scoreData.totalScore}
@@ -356,12 +365,20 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
                   <div className="text-sm mb-[3px]">{item.icon}</div>
                   <div className="font-bold font-mono" style={{ fontSize: isMobile ? '14px' : '16px', color: getPerformanceColor(item.ratio) }}>{Math.round(item.ratio)}%</div>
                   <div className="text-[10px] text-[var(--color-text-muted)] mt-[2px]">{item.label}</div>
-                  <div className="text-[9px] text-[var(--color-text-muted)] mt-[1px]">weight {item.weight}%</div>
+                  {item.weight != null && <div className="text-[9px] text-[var(--color-text-muted)] mt-[1px]">weight {item.weight}%</div>}
                 </div>
               ))}
             </div>
 
             {/* Score Breakdown */}
+            {scoreData.isIndicators ? (
+              <ModalSection theme={theme} title="Indicators" icon="📊">
+                <div className="text-xs text-[var(--color-text-muted)]">
+                  The indicators mode shows hours, workload, completion and compliance on their own, with no combined score.
+                  The headline number is team hours against the daily minimum.
+                </div>
+              </ModalSection>
+            ) : (
             <ModalSection theme={theme} title="Score Formula Breakdown" icon="📊">
               {scoreData.breakdown.map((item, i) => (
                 <div key={i} style={{ marginBottom: i < scoreData.breakdown.length - 1 ? '14px' : '0' }}>
@@ -384,6 +401,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
                 </span>
               </div>
             </ModalSection>
+            )}
 
             {/* Member Rankings */}
             <ModalSection theme={theme} title="Member Rankings" icon="🏅" noPadding>

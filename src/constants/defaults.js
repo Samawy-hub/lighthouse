@@ -43,6 +43,9 @@ export const DEFAULT_SETTINGS = {
 
   // Score Configuration
   score: {
+    // Score formula: 'classic' (weights below, vs daily max) | 'v2' (40/15/35/10, vs daily min)
+    // | 'indicators' (no combined score). See docs/SCORE_ANALYSIS.md.
+    mode: 'classic',
     weights: {
       trackedTime: SCORE_WEIGHTS.TRACKED_TIME, // 0.40 (40%)
       tasksWorked: SCORE_WEIGHTS.TASKS_WORKED, // 0.20 (20%)

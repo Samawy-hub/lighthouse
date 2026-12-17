@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import { useTheme } from './hooks/useTheme';
-import { memberHoursBand } from './utils/hoursBand';
-import { teamCompletion } from './utils/teamCompletion';
+import { calculateTeamScore } from './utils/teamScore';
 import { useAppStore } from './stores/useAppStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -68,6 +67,7 @@ function App() {
   const updateProjectBreakdown = useAppStore(state => state.updateProjectBreakdown);
   const yesterdaySnapshot = useAppStore(state => state.yesterdaySnapshot);
   const scoreWeights = useAppStore(state => state.scoreWeights);
+  const scoreMode = useAppStore(state => state.scoreMode);
 
   // Filter/Sort state from Zustand
   const memberFilter = useAppStore(state => state.memberFilter);
@@ -200,33 +200,14 @@ function App() {
       return { displayTeamStats: null, displayScoreMetrics: null, teamScore: 0 };
     }
 
-    const workingDays = dateRangeInfo?.workingDays ?? 1;
-    const totalTracked = filteredMembers.reduce((sum, m) => sum + (m.tracked || 0), 0);
-    const totalTarget = filteredMembers.reduce(
-      (sum, m) => sum + memberHoursBand(m, m.workingDays ?? workingDays).maxTarget, 0);
-    const totalMinTarget = filteredMembers.reduce(
-      (sum, m) => sum + memberHoursBand(m, m.workingDays ?? workingDays).minTarget, 0);
-    const totalTasksDone = filteredMembers.reduce((sum, m) => sum + (m.done || 0), 0);
-    const totalTasks = filteredMembers.reduce((sum, m) => sum + (m.tasks || 0), 0);
-    const totalComplianceHours = filteredMembers.reduce((sum, m) => sum + (m.complianceHours ?? (m.tracked || 0) * 0.85), 0);
-
-    const timeRatio = totalTarget > 0 ? Math.min((totalTracked / totalTarget) * 100, 100) : 0;
-    const taskBaseline = filteredMembers.length * (teamBaseline || 3) * workingDays;
-    const workloadRatio = taskBaseline > 0 ? Math.min((totalTasks / taskBaseline) * 100, 100) : 0;
-    const completionRatio = teamCompletion(filteredMembers).ratio; // AUDIT A-019
-    const complianceRatio = totalTarget > 0 ? Math.min((totalComplianceHours / totalTarget) * 100, 100) : 0;
-
-    const W = scoreWeights ? {
-      TIME: (scoreWeights.trackedTime ?? 0.40) * 100,
-      WORKLOAD: (scoreWeights.tasksWorked ?? 0.20) * 100,
-      COMPLETION: (scoreWeights.tasksDone ?? 0.30) * 100,
-      COMPLIANCE: (scoreWeights.compliance ?? 0.10) * 100,
-    } : { TIME: 40, WORKLOAD: 20, COMPLETION: 30, COMPLIANCE: 10 };
-    const timeScore = (timeRatio / 100) * W.TIME;
-    const workloadScore = (workloadRatio / 100) * W.WORKLOAD;
-    const completionScore = (completionRatio / 100) * W.COMPLETION;
-    const complianceScore = (complianceRatio / 100) * W.COMPLIANCE;
-    const total = Math.round(timeScore + workloadScore + completionScore + complianceScore);
+    const { teamStats, scoreMetrics } = calculateTeamScore(filteredMembers, {
+      mode: scoreMode,
+      weights: scoreWeights,
+      baseline: teamBaseline || 3,
+      workingDays: dateRangeInfo?.workingDays ?? 1,
+    });
+    const { value: totalTracked, target: totalTarget, minTarget: totalMinTarget, progress: timeRatio } = teamStats.tracked;
+    const { done: totalTasksDone, total: totalTasks, progress: completionRatio } = teamStats.tasks;
 
     return {
       displayTeamStats: {
@@ -243,16 +224,10 @@ function App() {
           progress: completionRatio
         }
       },
-      displayScoreMetrics: {
-        time: Math.round(timeRatio),
-        tasks: Math.round(completionRatio),
-        workload: Math.round(workloadRatio),
-        compliance: Math.round(complianceRatio),
-        total
-      },
-      teamScore: total
+      displayScoreMetrics: scoreMetrics,
+      teamScore: scoreMetrics.total
     };
-  }, [filteredMembers, dateRangeInfo, teamBaseline, scoreWeights]);
+  }, [filteredMembers, dateRangeInfo, teamBaseline, scoreWeights, scoreMode]);
 
   // Show skeleton loading state while database initializes
   const isInitialLoad = !members || members.length === 0;

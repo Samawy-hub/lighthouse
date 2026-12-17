@@ -721,6 +721,34 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
           {/* ========== SCORE TAB ========== */}
           {activeTab === 'score' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+              {/* Score formula mode (PLAN 3.3, docs/SCORE_ANALYSIS.md) */}
+              <div data-testid="score-mode">
+                <FieldLabel theme={theme}>Score formula</FieldLabel>
+                <div role="radiogroup" aria-label="Score formula" style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}>
+                  {[
+                    { value: 'classic', label: 'Classic', hint: 'The weights below. Time and compliance are measured against the daily maximum.' },
+                    { value: 'v2', label: 'v2 (recommended)', hint: 'Fixed weights 40 / 15 / 35 / 10. A day inside the hours band gets full time credit; extra hours earn nothing more.' },
+                    { value: 'indicators', label: 'Indicators', hint: 'No combined score. Hours, workload, completion and compliance are shown on their own; ranking uses hours.' },
+                  ].map((opt) => {
+                    const selected = (settings.score?.mode || 'classic') === opt.value;
+                    return (
+                      <label key={opt.value} style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', padding: '10px 12px', borderRadius: '8px', cursor: 'pointer', border: '1px solid var(--color-border)', background: selected ? 'var(--color-accent-subtle-sm)' : 'var(--color-inner-bg)' }}>
+                        <input type="radio" name="score-mode" value={opt.value} checked={selected}
+                          onChange={() => updateSettings({ score: { ...settings.score, mode: opt.value } })}
+                          style={{ marginTop: '3px', cursor: 'pointer' }} />
+                        <span>
+                          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text)' }}>{opt.label}</span>
+                          <span style={{ display: 'block', fontSize: '12px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>{opt.hint}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {(settings.score?.mode || 'classic') !== 'classic' && (
+                  <FieldHint theme={theme}>The weights below apply to the classic formula only.</FieldHint>
+                )}
+              </div>
+
               {/* Formula preview */}
               <div style={{ padding: '16px', background: 'var(--color-inner-bg)', borderRadius: '10px', border: `1px solid var(--color-border)` }}>
                 <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--color-text-muted)', textTransform: 'uppercase', marginBottom: '10px' }}>Score Formula</div>

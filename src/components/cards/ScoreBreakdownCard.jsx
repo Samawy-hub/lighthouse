@@ -12,6 +12,8 @@ const getScoreColor = (score) => {
 
 const ScoreBreakdownCard = ({ theme, teamScore, metrics, yesterdayScore, onClick }) => {
   const scoreColor = getScoreColor(teamScore);
+  const mode = metrics?.mode || 'classic';
+  const title = mode === 'indicators' ? 'Team Hours' : mode === 'v2' ? 'Team Score (v2)' : 'Team Score';
 
   const dailyDelta = (yesterdayScore != null && teamScore != null)
     ? Math.round(teamScore - yesterdayScore)
@@ -21,6 +23,7 @@ const ScoreBreakdownCard = ({ theme, teamScore, metrics, yesterdayScore, onClick
     <div
       onClick={onClick}
       data-testid="overview-card-team-score"
+      data-score-mode={mode}
       className="rounded-[16px] p-5 border transition-all duration-200"
       style={{
         background: 'var(--color-card-bg)',
@@ -55,7 +58,7 @@ const ScoreBreakdownCard = ({ theme, teamScore, metrics, yesterdayScore, onClick
 
         <div>
           <div className="text-sm font-semibold mb-0.5" style={{ color: 'var(--color-text)', fontFamily: getFontFamily('english') }}>
-            Team Score
+            {title}
           </div>
           {dailyDelta !== null ? (
             <div
