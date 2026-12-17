@@ -956,3 +956,24 @@ describe('BUG-018: totalTarget must use member.target sum, not hardcoded 6.5', (
     expect(teamStats.tracked.target).toBeCloseTo(5);
   });
 });
+
+describe('store re-scoring uses the member target (A-017)', () => {
+  it('batchSyncUpdate scores against the member’s daily target, not a fixed 6.5h', () => {
+    useAppStore.setState({ teamBaseline: 3, scoreWeights: null });
+    useAppStore.getState().batchSyncUpdate({
+      members: [{ id: '1', tracked: 6, tasks: 3, done: 3, complianceHours: 6, target: 6 }],
+      dateRangeInfo: { workingDays: 1, totalTimeEntries: 0, uniqueTasks: 0 },
+    });
+    expect(useAppStore.getState().members[0].score).toBe(100);
+  });
+
+  it('updateStats scores against the member’s daily target too', () => {
+    useAppStore.setState({
+      teamBaseline: 3,
+      scoreWeights: null,
+      members: [{ id: '1', tracked: 6, tasks: 3, done: 3, complianceHours: 6, target: 6 }],
+    });
+    useAppStore.getState().updateStats();
+    expect(useAppStore.getState().members[0].score).toBe(100);
+  });
+});
