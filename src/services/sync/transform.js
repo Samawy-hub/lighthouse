@@ -107,7 +107,7 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
     : [];
 
   // Calculate tasks and done from time entries (no cache needed!)
-  const { tasks: totalTasks, done: completedTasks, completionDenominator } = calculateTasksAndDone(timeEntries);
+  const { tasks: totalTasks, done: completedTasks, completionDenominator } = calculateTasksAndDone(timeEntries, settings?.clickup?.statusRules);
 
   // Calculate compliance hours (time within work hours window from settings)
   const complianceHours = calculateComplianceHours(timeEntries, settings?.schedule);

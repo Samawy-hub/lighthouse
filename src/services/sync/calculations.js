@@ -4,6 +4,7 @@
  */
 
 import { clickup } from '../clickup';
+import { classifyStatus } from '../../utils/taskStatus';
 import { extractCustomFields, extractPriority, extractStatus, extractStatusColor } from '../../utils/clickupTask';
 
 /**
@@ -204,9 +205,10 @@ export function calculateBreaks(timeEntries, settings = null) {
  * Excludes stopped/hold/help/blocked tasks (outside member's control)
  *
  * @param {Array} timeEntries - Time entries for the date range (today by default)
+ * @param {Object} [statusRules] - settings.clickup.statusRules (done / in progress / excluded mapping)
  * @returns {Object} { tasks: number, done: number }
  */
-export function calculateTasksAndDone(timeEntries) {
+export function calculateTasksAndDone(timeEntries, statusRules = null) {
   if (!timeEntries || timeEntries.length === 0) {
     return { tasks: 0, done: 0, completionDenominator: 0 };
   }
@@ -220,22 +222,9 @@ export function calculateTasksAndDone(timeEntries) {
 
       // Only process each task once
       if (!taskStatusMap.has(taskId)) {
-        const statusType = entry.task?.status?.type || '';
-        const statusName = (entry.task?.status?.status || '').toLowerCase();
-
-        // Excluded from completion ratio: stopped, hold, help, blocked (outside member's control)
-        const isExcluded = statusName.includes('stop') ||
-                           statusName.includes('hold') ||
-                           statusName.includes('help') ||
-                           statusName.includes('block');
-
-        // Ready: completed/done tasks
-        const isReady = statusType === 'closed' ||
-                        statusName.includes('complete') ||
-                        statusName.includes('done') ||
-                        statusName.includes('ready');
-
-        taskStatusMap.set(taskId, { isReady, isExcluded });
+        // Done / in progress / excluded by ClickUp status type and the Settings mapping (AUDIT A-010)
+        const cls = classifyStatus(entry.task?.status, statusRules);
+        taskStatusMap.set(taskId, { isReady: cls === 'done', isExcluded: cls === 'excluded' });
       }
     }
   });

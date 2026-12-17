@@ -36,6 +36,9 @@ export const DEFAULT_SETTINGS = {
     leaveListId: '', // ClickUp list for leave tracking
     wfhListId: '', // ClickUp list for WFH tracking
     customFields: {}, // { "list_id": ["Publisher", "Genre"], ... }
+    // How task statuses count (AUDIT A-010). doneTypes: ClickUp status types that mean done.
+    // statuses: per-status choice by lower-case name: 'done' | 'progress' | 'excluded'.
+    statusRules: { doneTypes: ['closed', 'done'], statuses: {} },
   },
 
   // Score Configuration

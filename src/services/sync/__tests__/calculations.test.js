@@ -226,12 +226,23 @@ describe('calculateTasksAndDone()', () => {
     expect(result.completionDenominator).toBe(2);
   });
 
-  it('identifies "ready" tasks — status name includes "ready"', () => {
+  it('a custom-type "ready for review" is in progress unless Settings maps it (A-010)', () => {
     const entries = [
       { task: { id: 'task-1', status: { type: 'custom', status: 'ready for review' } } },
     ];
+    expect(calculateTasksAndDone(entries).done).toBe(0);
+    const rules = { statuses: { 'ready for review': 'done' } };
+    expect(calculateTasksAndDone(entries, rules).done).toBe(1);
+  });
+
+  it('counts ClickUp "done"-type review steps as done (A-010)', () => {
+    const entries = [
+      { task: { id: 'task-1', status: { type: 'done', status: 'author review' } } },
+      { task: { id: 'task-2', status: { type: 'custom', status: 'processing' } } },
+    ];
     const result = calculateTasksAndDone(entries);
     expect(result.done).toBe(1);
+    expect(result.completionDenominator).toBe(2);
   });
 
   it('identifies "ready" tasks — status name includes "complete"', () => {
