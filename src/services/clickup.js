@@ -109,9 +109,11 @@ class ClickUpService {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(
+        const error = new Error(
           `ClickUp API error: ${response.status} - ${errorData.err || response.statusText}`
         );
+        error.status = response.status;
+        throw error;
       }
 
       return await response.json();
@@ -129,7 +131,8 @@ class ClickUpService {
    * Example: duration = -1702900000000 (negative timestamp)
    *
    * @param {string} userId - ClickUp user ID
-   * @returns {Promise<Object|null>} Running timer data or null
+   * @returns {Promise<Object|null>} Running timer data, or null when no timer runs
+   * @throws when the request fails
    */
   async getRunningTimer(userId) {
     try {
@@ -140,8 +143,9 @@ class ClickUpService {
       // ClickUp returns { data: { ... } } or { data: null }
       return data.data || null;
     } catch (error) {
+      // Re-throw: "request failed" is not the same as "no timer running" (AUDIT A-001)
       logger.error(`Failed to get running timer for user ${userId}:`, error);
-      return null;
+      throw error;
     }
   }
 
@@ -197,6 +201,7 @@ class ClickUpService {
    * @param {number} endDate - End timestamp in SECONDS (Unix timestamp)
    * @param {Array<number>} assigneeIds - Array of ClickUp user IDs to fetch entries for
    * @returns {Promise<Array>} Array of time entries
+   * @throws when the request fails
    */
   async getTimeEntries(startDate, endDate, assigneeIds = []) {
     // Build assignee parameter (comma-separated IDs)
@@ -213,8 +218,9 @@ class ClickUpService {
 
       return data.data || [];
     } catch (error) {
+      // Re-throw: "request failed" is not the same as "nobody tracked time" (AUDIT A-001)
       logger.error('Failed to get time entries:', error);
-      return [];
+      throw error;
     }
   }
 
