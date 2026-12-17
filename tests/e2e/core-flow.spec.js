@@ -391,4 +391,32 @@ test.describe('Core Flow — Dashboard', () => {
       console.log(`Note: bg unchanged after theme toggle (${bgAfter}) — headless CSS var may not render`);
     }
   });
+
+  // ── Test 7: Hours band on member cards ───────────────────────────────────
+  test('7. Member cards show the daily hours band', async ({ page }) => {
+    await waitForDashboard(page);
+    const bands = page.locator('[data-testid="hours-band"]');
+    await expect(bands.first()).toBeVisible({ timeout: 5000 });
+    const states = await bands.evaluateAll(els => els.map(e => e.getAttribute('data-band')));
+    expect(states.every(s => ['under', 'onTarget', 'over', 'none'].includes(s))).toBe(true);
+  });
+
+  // ── Test 8: Settings hold the hours band and the status mapping ─────────
+  test('8. Settings show the hours band and task status mapping', async ({ page }) => {
+    await waitForDashboard(page);
+    const btn = page.locator('[data-testid="settings-button"], button[title*="Settings" i], button[aria-label*="Settings" i]').first();
+    if (!(await btn.isVisible({ timeout: 1500 }).catch(() => false))) {
+      console.log('Settings button not found — skipping');
+      return;
+    }
+    await btn.click();
+    // The header button may open the profile menu first
+    const menuItem = page.getByRole('button', { name: /⚙️ Settings/ });
+    if (await menuItem.isVisible({ timeout: 800 }).catch(() => false)) await menuItem.click();
+    await page.getByRole('button', { name: /📅 Calendar/ }).first().click();
+    await expect(page.getByLabel('Minimum daily hours')).toHaveValue('6');
+    await expect(page.getByLabel('Maximum daily hours')).toHaveValue('6.5');
+    await page.getByRole('button', { name: /📊 Score/ }).first().click();
+    await expect(page.locator('[data-testid="status-rules-editor"]')).toBeVisible();
+  });
 });
