@@ -20,6 +20,7 @@ import {
   extractPriority
 } from './calculations';
 import { logger } from '../../utils/logger';
+import { getHoursBand, classifyHours } from '../../utils/hoursBand';
 
 /**
  * Transform ClickUp data to Lighthouse member schema
@@ -124,14 +125,17 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
     complianceHours,
     avgTasksBaseline,
     weights: settings?.score?.weights,
-    targetHours: settings?.schedule?.dailyTargetHours,
+    targetHours: getHoursBand(settings?.schedule).max,
     workingDays, // Normalize score by working days for multi-day ranges
   });
 
-  // Detect overwork (tracked exceeds target)
-  const target = member.target || settings?.schedule?.dailyTargetHours || 6.5;
-  const isOverworking = tracked > target;
-  const overtimeMinutes = isOverworking ? Math.round((tracked - target) * 60) : 0;
+  // Daily hours band (min..max per day) scaled by this member's working days.
+  // Overtime = tracked above max x workingDays (A-012: multi-day ranges compare
+  // against the whole range, not one day).
+  const band = getHoursBand(settings?.schedule);
+  const hoursBand = classifyHours(tracked, band, workingDays);
+  const isOverworking = hoursBand === 'over';
+  const overtimeMinutes = isOverworking ? Math.round((tracked - band.max * workingDays) * 60) : 0;
 
   return {
     // Preserve only essential member identity fields
@@ -141,7 +145,9 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
     clickUpId: member.clickUpId,
     profilePicture: member.profilePicture || null,
     clickUpColor: member.clickUpColor || null,
-    target: settings?.schedule?.dailyTargetHours || member.target || 6.5,
+    target: band.max, // daily maximum (legacy name)
+    minTarget: band.min, // daily minimum
+    hoursBand, // 'under' | 'onTarget' | 'over' | 'none' for the whole range
     workingDays, // leave-deducted working days for this member's date range
     // Reset all synced fields to prevent stale data
     status,
