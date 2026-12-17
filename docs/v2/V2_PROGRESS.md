@@ -58,10 +58,22 @@ Phase 1 gate (2026-12-17): unit 264/264 (TZ=Africa/Cairo), build OK, e2e 6/6, se
 
 ## Phase 2 — Fix confirmed bugs (`v2-phase-2-fixes`)
 
-- [ ] "No activity" flicker fixed with a test
-- [ ] Critical/High/Medium findings, test first, one per commit
-- [ ] F8 single task cache
-- [ ] Update `AUDIT_V2.md` status; Gate; merge
+- [x] "No activity" flicker fixed with a test (A-001)
+- [x] Critical/High/Medium findings, test first, one per commit (A-030, A-040, A-011, A-017, A-018, A-002, baseline)
+- [x] F8 single task cache (A-041: helpers moved to `utils/clickupTask.js`, old cache and `clickupSync.js` removed)
+- [x] Update `AUDIT_V2.md` status; Gate; merge
+
+Phase 2 self-review:
+- Each fix has a test that failed before the change, except A-002 (reconnect) and A-043 (duplicate style key): the hook
+  has no test harness (no React Testing Library in the project), and A-043 has no behaviour to test. Both are one-line
+  changes checked by build and e2e.
+- No change to ClickUp access other than reading; a new test fails if a write method or write HTTP call is added.
+- Failed requests now fail the whole poll on purpose. The cost: when one member's timer call fails, everyone keeps the
+  previous poll's state for 30 s. That is better than showing a wrong state for one member.
+- Data in IndexedDB keeps the old `syncQueue` table so existing installs open without a migration.
+- Findings left for later phases are listed in `AUDIT_V2.md` 1.10.
+
+Phase 2 gate (2026-12-17): unit 292/292 (TZ=Africa/Cairo), build OK, e2e 6/6, secret scan passed.
 
 ## Phase 3 — Numbers that match reality (`v2-phase-3-accuracy`)
 
@@ -109,3 +121,4 @@ Phase 1 gate (2026-12-17): unit 264/264 (TZ=Africa/Cairo), build OK, e2e 6/6, se
 |---|---|---|---|
 | 2026-12-17 | 1 | Repo moved to Samawy-hub; Phase 0 done and merged into `v2` | Phase 1 audit, starting with the No activity flicker |
 | 2026-12-17 | 1 | Phase 1 audit written; flicker root cause found | Phase 2: flicker fix with a test first |
+| 2026-12-17 | 1 | Phase 2 fixes merged (flicker, rate limits, read-only guard, midnight split, score inputs) | Phase 3: hours band, Settings-driven projects and members, score modes |

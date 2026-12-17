@@ -23,7 +23,8 @@ db.version(16).stores({
 
 /**
  * Database Schema v17 - Fixed syncQueue indexes
- * v17: Added 'status' index to syncQueue (used by syncQueue.js service)
+ * v17: Added 'status' index to syncQueue. The table is no longer used (the app is read-only toward
+ *      ClickUp); it stays in the schema so existing installs keep opening without a migration.
  */
 db.version(17).stores({
   members: '++id, name, status, project, clickUpId',
@@ -197,50 +198,6 @@ export async function bulkUpdateMembers(members) {
     await db.members.bulkPut(updatedMembers);
   } catch (error) {
     logger.error('Error bulk updating members:', error);
-  }
-}
-
-/**
- * Adds a failed API call to the sync queue
- */
-export async function queueSync(action, entity, data) {
-  try {
-    await db.syncQueue.add({
-      action,
-      entity,
-      data,
-      timestamp: Date.now(),
-      retryCount: 0
-    });
-    logger.debug('Queued sync:', { action, entity });
-  } catch (error) {
-    logger.error('Error queuing sync:', error);
-  }
-}
-
-/**
- * Gets pending items from the sync queue
- */
-export async function getPendingSyncs() {
-  try {
-    return await db.syncQueue
-      .where('retryCount')
-      .below(3)
-      .toArray();
-  } catch (error) {
-    logger.error('Error getting pending syncs:', error);
-    return [];
-  }
-}
-
-/**
- * Removes a completed sync from the queue
- */
-export async function removeSync(id) {
-  try {
-    await db.syncQueue.delete(id);
-  } catch (error) {
-    logger.error('Error removing sync:', error);
   }
 }
 

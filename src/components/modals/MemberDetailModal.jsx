@@ -8,7 +8,7 @@ import { getFontFamily, getAdaptiveFontFamily, tabularNumberStyle } from '../../
 import { formatHoursToHM, formatMinutesToHM } from '../../utils/timeFormat';
 import { clickup } from '../../services/clickup';
 import { taskCacheV2 } from '../../services/taskCacheV2';
-import { extractCustomFields } from '../../services/taskCache';
+import { extractCustomFields } from '../../utils/clickupTask';
 import { useSettings } from '../../hooks/useSettings';
 import { DEFAULT_MEMBER_QUOTAS } from '../../constants/defaults';
 import { db } from '../../db';

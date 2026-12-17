@@ -195,8 +195,9 @@ Captures: 5 screens × mobile / tablet / desktop × 2 themes, made by `tests/aud
 - **A-060 — The first screen does not answer "who needs attention?" — High → Phase 7.** The project breakdown fills the
   top of the dashboard; on mobile about a third of the page comes before the first member card
   (`mobile-*-01-dashboard-grid.png`).
-- **A-061 — Contradicting numbers on cards — Medium → Phase 2/7.** A card can show "0 active tasks" next to
-  "IN PROGRESS 1" and 0 % progress (`desktop-trueBlack-01-dashboard-grid.png`).
+- **A-061 — "0 active tasks" next to "IN PROGRESS 1" — Low, not confirmed → Phase 7.** Seen only in the mocked
+  captures: the test seed for the project breakdown has no `totalTasks`, so the card computes 0. Re-check against real
+  data in Phase 7; the project card and the member cards also use two different "done" rules (see A-010).
 - **A-062 — Mobile page is ~6 500 px long — Medium → Phase 7.** Collapse the project breakdown, keep members first.
 - **A-063 — Arabic task names** render right-to-left correctly. No action.
 
@@ -251,6 +252,10 @@ with the backend. Firebase Cloud Functions need the paid Blaze plan, which the p
 
 ## 1.10 Ranked fix list
 
+Status after Phase 2: fixed with tests — A-001, A-030, A-040, A-011, A-017, A-018, A-002, A-041, A-043, plus the
+baseline fixes found while fixing A-001 (a failed history fetch no longer replaces the stored baseline; the baseline
+groups work by local day, not UTC day). The rest is scheduled in Phases 3, 5 and 7 as listed.
+
 | # | Finding | Severity | Phase |
 | --- | --- | --- | --- |
 | 1 | A-001 failures shown as "No activity" | Critical | 2 |
@@ -265,5 +270,5 @@ with the backend. Firebase Cloud Functions need the paid Blaze plan, which the p
 | 10 | A-012 overwork on multi-day ranges, 6–6.5 h band | Medium | 3 |
 | 11 | A-073 / A-020 IDs from Settings, truth checker by ID | Medium | 3 |
 | 12 | A-070 / A-071 / A-031 key to backend, CSP, single poller | High | 5 |
-| 13 | A-060 / A-061 / A-062 first screen and mobile layout | High/Medium | 7 |
+| 13 | A-060 / A-061 / A-062 first screen and mobile layout | High/Low | 7 |
 | 14 | A-050 / A-051 / A-052 code splitting, font precache, update banner | Medium/Low | 7 |

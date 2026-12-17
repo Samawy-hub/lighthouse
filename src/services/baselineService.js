@@ -12,6 +12,7 @@
 import { db } from '../db';
 import { clickup } from './clickup';
 import { logger } from '../utils/logger';
+import { toLocalDateStr } from '../utils/timeFormat.js';
 
 // Cache duration: 24 hours
 const BASELINE_CACHE_DURATION = 24 * 60 * 60 * 1000;
@@ -110,8 +111,9 @@ async function fetch3MonthTimeEntries(assigneeIds) {
     logger.info(`Received ${allTimeEntries.length} time entries for baseline calculation (3 chunks)`);
     return allTimeEntries;
   } catch (error) {
+    // Re-throw: an empty history would be saved as the baseline for a whole day
     logger.error('Failed to fetch 3-month time entries:', error);
-    return [];
+    throw error;
   }
 }
 
@@ -136,7 +138,7 @@ function calculateAvgTasksPerMember(timeEntries, memberCount) {
     if (!memberId || !taskId) return;
 
     // Get date string (YYYY-MM-DD)
-    const entryDate = new Date(parseInt(entry.start)).toISOString().split('T')[0];
+    const entryDate = toLocalDateStr(new Date(parseInt(entry.start))); // local day, not UTC
 
     if (!memberDayTasks[memberId]) {
       memberDayTasks[memberId] = {};
@@ -194,8 +196,10 @@ export async function refreshBaseline(assigneeIds) {
     logger.info(`Baseline refreshed: avgTasksPerMember = ${avgTasks.toFixed(2)}`);
     return avgTasks;
   } catch (error) {
+    // Keep the last stored baseline and do not mark it fresh, so the next sync retries
     logger.error('Failed to refresh baseline:', error);
-    return DEFAULT_AVG_TASKS;
+    const previous = await getBaseline('avgTasksPerMember');
+    return previous ?? DEFAULT_AVG_TASKS;
   }
 }
 

@@ -40,7 +40,6 @@ const LoginScreen = () => {
 
   return (
     <div style={{
-      minHeight: '100vh',
       minHeight: '100dvh',
       background: '#0A0A0A',
       display: 'flex',

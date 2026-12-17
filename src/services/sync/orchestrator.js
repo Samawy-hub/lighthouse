@@ -244,7 +244,10 @@ async function syncSingleMember(member, todayTimeEntries, avgTasksBaseline = 3, 
     }
 
     // Transform and return updated member data
-    return transformMember(member, runningEntry, taskDetails, memberTimeEntries, taskDetailsCache, avgTasksBaseline, settings, memberWorkingDays);
+    const range = startDate && endDate
+      ? { startMs: new Date(startDate).getTime(), endMs: new Date(endDate).getTime() }
+      : null;
+    return transformMember(member, runningEntry, taskDetails, memberTimeEntries, taskDetailsCache, avgTasksBaseline, settings, memberWorkingDays, range);
   } catch (error) {
     logger.error(`Failed to sync member ${member.name}:`, error);
     // Return member unchanged on error
@@ -261,14 +264,11 @@ async function fetchAllRunningTimers(members) {
   const membersWithClickUpId = members.filter(m => m.clickUpId);
 
   // Fetch all running timers in parallel
+  // A failed timer request must fail the sync. Treating it as "no timer"
+  // would flip a working member to Break/Offline for one poll (AUDIT A-001).
   const timerPromises = membersWithClickUpId.map(async (member) => {
-    try {
-      const runningEntry = await clickup.getRunningTimer(member.clickUpId);
-      return { clickUpId: member.clickUpId, runningEntry };
-    } catch (error) {
-      logger.warn(`Failed to get running timer for ${member.name}:`, error.message);
-      return { clickUpId: member.clickUpId, runningEntry: null };
-    }
+    const runningEntry = await clickup.getRunningTimer(member.clickUpId);
+    return { clickUpId: member.clickUpId, runningEntry };
   });
 
   const results = await Promise.all(timerPromises);
@@ -710,8 +710,9 @@ export async function syncMemberData(members, avgTasksBaseline = 3, settings = n
       throw error; // Re-throw so caller can handle
     }
     logger.error(`[${syncId}] Sync failed:`, error);
-    // Return members unchanged on error
-    return { members, projectBreakdown: {}, dateRangeInfo: { workingDays: 1 } };
+    // Re-throw: the caller keeps the last known state and shows the error.
+    // Returning data here would be saved as a successful sync (AUDIT A-001).
+    throw error;
   } finally {
     // Always release the lock
     syncLock.inProgress = false;

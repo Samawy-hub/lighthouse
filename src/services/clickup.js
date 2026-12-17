@@ -28,6 +28,10 @@ class ClickUpService {
     this.requestCount = 0;        // Requests in current 60-second window
     this.requestWindow = Date.now();
     this.syncRequestCount = 0;    // Requests in current sync cycle (reset per sync)
+    this.recentRequests = [];     // Timestamps of requests sent in the last 60 seconds
+    this.blockedUntil = 0;        // Set after a 429: no requests before this time
+    this.maxPerMinute = 90;       // Stay under ClickUp's 100/minute per-token limit
+    this.maxBudgetWaitMs = 20000; // Longer waits fail the call instead of stalling a poll
   }
 
   /**
@@ -71,6 +75,53 @@ class ClickUpService {
   }
 
   /**
+   * Wait until a request fits the per-minute budget (AUDIT A-030).
+   * Throws a 429-style error while ClickUp has told us to back off,
+   * or when the wait would be too long for a poll.
+   */
+  async waitForBudget() {
+    const now = Date.now();
+    if (this.blockedUntil > now) {
+      throw this.rateLimitError(this.blockedUntil - now);
+    }
+    this.recentRequests = this.recentRequests.filter(t => now - t < 60000);
+    if (this.recentRequests.length >= this.maxPerMinute) {
+      const waitMs = 60000 - (now - this.recentRequests[0]) + 50;
+      if (waitMs > this.maxBudgetWaitMs) {
+        throw this.rateLimitError(waitMs);
+      }
+      logger.warn(`Request budget full, waiting ${Math.ceil(waitMs / 1000)}s`);
+      await this.delay(waitMs);
+      return this.waitForBudget();
+    }
+    this.recentRequests.push(now);
+  }
+
+  rateLimitError(retryAfterMs) {
+    const seconds = Math.ceil(retryAfterMs / 1000);
+    const error = new Error(`ClickUp API error: 429 - Rate limited, retry in ${seconds}s`);
+    error.status = 429;
+    error.retryAfterMs = retryAfterMs;
+    return error;
+  }
+
+  /**
+   * Read how long ClickUp asked us to wait after a 429.
+   * Uses Retry-After (seconds) or X-RateLimit-Reset (epoch seconds); defaults to 60s.
+   */
+  backoffFromHeaders(headers) {
+    const now = Date.now();
+    const retryAfter = Number(headers?.get?.('retry-after'));
+    if (Number.isFinite(retryAfter) && retryAfter > 0) return now + retryAfter * 1000;
+    const reset = Number(headers?.get?.('x-ratelimit-reset'));
+    if (Number.isFinite(reset) && reset > 0) {
+      const resetMs = reset > 1e12 ? reset : reset * 1000;
+      if (resetMs > now) return Math.min(resetMs, now + 5 * 60000);
+    }
+    return now + 60000;
+  }
+
+  /**
    * Reset the per-sync request counter
    * Call this at the start of each sync cycle
    */
@@ -97,6 +148,7 @@ class ClickUpService {
       throw new Error('ClickUp API not initialized. Call initialize() first.');
     }
 
+    await this.waitForBudget();
     this.checkRateLimit();
 
     const url = `${CLICKUP_API_BASE}${endpoint}`;
@@ -109,9 +161,15 @@ class ClickUpService {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(
+        const error = new Error(
           `ClickUp API error: ${response.status} - ${errorData.err || response.statusText}`
         );
+        error.status = response.status;
+        if (response.status === 429) {
+          this.blockedUntil = this.backoffFromHeaders(response.headers);
+          error.retryAfterMs = this.blockedUntil - Date.now();
+        }
+        throw error;
       }
 
       return await response.json();
@@ -129,7 +187,8 @@ class ClickUpService {
    * Example: duration = -1702900000000 (negative timestamp)
    *
    * @param {string} userId - ClickUp user ID
-   * @returns {Promise<Object|null>} Running timer data or null
+   * @returns {Promise<Object|null>} Running timer data, or null when no timer runs
+   * @throws when the request fails
    */
   async getRunningTimer(userId) {
     try {
@@ -140,8 +199,9 @@ class ClickUpService {
       // ClickUp returns { data: { ... } } or { data: null }
       return data.data || null;
     } catch (error) {
+      // Re-throw: "request failed" is not the same as "no timer running" (AUDIT A-001)
       logger.error(`Failed to get running timer for user ${userId}:`, error);
-      return null;
+      throw error;
     }
   }
 
@@ -197,6 +257,7 @@ class ClickUpService {
    * @param {number} endDate - End timestamp in SECONDS (Unix timestamp)
    * @param {Array<number>} assigneeIds - Array of ClickUp user IDs to fetch entries for
    * @returns {Promise<Array>} Array of time entries
+   * @throws when the request fails
    */
   async getTimeEntries(startDate, endDate, assigneeIds = []) {
     // Build assignee parameter (comma-separated IDs)
@@ -213,8 +274,9 @@ class ClickUpService {
 
       return data.data || [];
     } catch (error) {
+      // Re-throw: "request failed" is not the same as "nobody tracked time" (AUDIT A-001)
       logger.error('Failed to get time entries:', error);
-      return [];
+      throw error;
     }
   }
 

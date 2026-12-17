@@ -295,6 +295,7 @@ export const useAppStore = create(devtools((set, get) => ({
         complianceHours: m.complianceHours ?? (m.tracked || 0) * 0.85,
         avgTasksBaseline: teamBaseline,
         weights: settingsWeights,
+        targetHours: m.target, // same daily target the sync used (AUDIT A-017)
         workingDays: m.workingDays || workingDays,
       });
       return { ...m, score: memberScore.total };
@@ -331,6 +332,7 @@ export const useAppStore = create(devtools((set, get) => ({
         completionDenominator: m.completionDenominator,
         complianceHours: m.complianceHours ?? (m.tracked || 0) * 0.85,
         avgTasksBaseline: teamBaseline, weights: settingsWeights,
+        targetHours: m.target, // same daily target the sync used (AUDIT A-017)
         workingDays: m.workingDays || workingDays,
       });
       return { ...m, score: memberScore.total };

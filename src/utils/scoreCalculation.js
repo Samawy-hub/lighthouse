@@ -49,8 +49,13 @@ export function calculateMemberScore({
   workingDays = 1, // Number of working days (for multi-day ranges)
 }) {
   const TARGET_HOURS = targetHours || WORK_SCHEDULE.TARGET_HOURS;
-  const WEIGHTS = weights || SCORE_WEIGHTS;
-  const { trackedTime: TRACKED_TIME, tasksWorked: TASKS_WORKED, tasksDone: TASKS_DONE, compliance: COMPLIANCE } = WEIGHTS;
+  // Settings use camelCase keys; SCORE_WEIGHTS uses UPPER_CASE. Missing values fall back to
+  // the defaults so a missing setting never turns the score into NaN (AUDIT A-018).
+  const pick = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+  const TRACKED_TIME = pick(weights?.trackedTime, SCORE_WEIGHTS.TRACKED_TIME);
+  const TASKS_WORKED = pick(weights?.tasksWorked, SCORE_WEIGHTS.TASKS_WORKED);
+  const TASKS_DONE = pick(weights?.tasksDone, SCORE_WEIGHTS.TASKS_DONE);
+  const COMPLIANCE = pick(weights?.compliance, SCORE_WEIGHTS.COMPLIANCE);
 
   // Normalize targets by working days for multi-day ranges
   const effectiveTarget = TARGET_HOURS * workingDays;

@@ -16,7 +16,7 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 import { useAppStore } from '../stores/useAppStore';
-import { syncMemberData, initializeSync, isSyncInProgress, syncLeaveAndWfh } from '../services/clickupSync';
+import { syncMemberData, initializeSync, isSyncInProgress, syncLeaveAndWfh } from '../services/sync';
 import { bulkUpdateMembers, db, autoClearCache, pruneOldData } from '../db';
 import { logger } from '../utils/logger';
 import { getAvgTasksBaseline } from '../services/baselineService';
@@ -25,7 +25,6 @@ import { sanitizeSettings } from '../utils/settingsValidation';
 import { toLocalDateStr } from '../utils/timeFormat';
 import { useOnlineStatus } from './useOnlineStatus';
 import { useSettings } from './useSettings';
-import { processPendingQueue } from '../services/syncQueue';
 import { taskCacheV2 } from '../services/taskCacheV2';
 import { enrichMembersWithLeaveStatus } from '../utils/leaveHelpers';
 
@@ -252,6 +251,7 @@ export function useClickUpSync(config = {}) {
   const abortControllerRef = useRef(null);
   const dateRangeDebounceRef = useRef(null);
   const previousDateRangeRef = useRef(null);
+  const syncNowRef = useRef(null); // Lets the reconnect handler start a poll right away
 
   // Offline detection
   const { isOnline, wasOffline } = useOnlineStatus();
@@ -668,7 +668,9 @@ export function useClickUpSync(config = {}) {
         logger.error('Sync failed:', error.message);
 
         // Handle network errors gracefully
-        if (error.message?.includes('Failed to fetch') || error.message?.includes('Network')) {
+        if (error.status === 429) {
+          setSyncError('ClickUp rate limit - showing last data, retrying...');
+        } else if (error.message?.includes('Failed to fetch') || error.message?.includes('Network')) {
           logger.warn('Network error - will retry on next sync interval');
           setSyncError('Network error - retrying...');
         } else {
@@ -684,6 +686,8 @@ export function useClickUpSync(config = {}) {
       }
     };
 
+    syncNowRef.current = () => sync();
+
     // Initial sync - wait a bit for members to load from database
     logger.info('Starting ClickUp sync...');
     const initialSyncTimeout = setTimeout(() => {
@@ -698,6 +702,7 @@ export function useClickUpSync(config = {}) {
 
     // Cleanup on unmount or dependency change
     return () => {
+      syncNowRef.current = null;
       clearTimeout(initialSyncTimeout);
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
@@ -840,33 +845,13 @@ export function useClickUpSync(config = {}) {
 
   }, [dateRange, enabled, apiKey, teamId, setIsSyncing, batchSyncUpdate, setTeamBaseline, setSyncProgress]);
 
-  // Handle reconnection - process queue and trigger sync
+  // Handle reconnection - trigger a sync
   useEffect(() => {
     if (wasOffline && isOnline && enabled) {
-      logger.info('Connection restored - processing sync queue...');
-
-      // Process any queued operations from offline period
-      processPendingQueue()
-        .then(result => {
-          if (result.processed > 0) {
-            logger.info(`Processed ${result.succeeded}/${result.processed} queued operations`);
-          }
-
-          // Trigger immediate sync after processing queue
-          setTimeout(() => {
-            logger.info('Triggering sync after reconnection...');
-            // Trigger sync by temporarily disabling and re-enabling
-            const currentMembers = useAppStore.getState().members;
-            if (currentMembers && currentMembers.length > 0) {
-              // Force a sync by calling the internal sync function
-              // (This is a workaround since we can't directly call sync() from here)
-              // The sync will happen naturally on the next interval
-            }
-          }, 1000);
-        })
-        .catch(error => {
-          logger.error('Failed to process sync queue:', error);
-        });
+      logger.info('Connection restored - syncing now');
+      // Short delay so the network is fully up before the first request
+      const t = setTimeout(() => syncNowRef.current?.(), 1000);
+      return () => clearTimeout(t);
     }
   }, [wasOffline, isOnline, enabled]);
 

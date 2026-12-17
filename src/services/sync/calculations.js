@@ -4,7 +4,7 @@
  */
 
 import { clickup } from '../clickup';
-import { extractCustomFields, extractPriority, extractStatus, extractStatusColor } from '../taskCache';
+import { extractCustomFields, extractPriority, extractStatus, extractStatusColor } from '../../utils/clickupTask';
 
 /**
  * Derive member status from running timer and time entries
@@ -77,10 +77,21 @@ export function calculateTimer(runningEntry) {
 /**
  * Calculate tracked hours from time entries
  * @param {Array} timeEntries - Array of time entry objects
+ * @param {Object|null} runningEntry - Running timer data
+ * @param {{startMs:number,endMs:number}|null} range - Optional range; entries are clipped to it
  * @returns {number} Total tracked hours (decimal)
  */
-export function calculateTrackedHours(timeEntries, runningEntry = null) {
+export function calculateTrackedHours(timeEntries, runningEntry = null, range = null) {
   let totalMs = 0;
+
+  // With a range, only the part of each entry inside [startMs, endMs] counts,
+  // so an entry that crosses midnight is split between the two days (AUDIT A-011).
+  const clip = (startMs, endMs) => {
+    if (!range) return endMs - startMs;
+    const from = Math.max(startMs, range.startMs);
+    const to = Math.min(endMs, range.endMs);
+    return to > from ? to - from : 0;
+  };
 
   // Add completed time entries
   if (timeEntries && timeEntries.length > 0) {
@@ -90,18 +101,23 @@ export function calculateTrackedHours(timeEntries, runningEntry = null) {
       const duration = parseInt(entry.duration, 10);
 
       // Skip running timers (negative duration) and invalid values
-      if (duration > 0) {
-        return sum + duration;
+      if (!(duration > 0)) return sum;
+
+      if (range) {
+        const startMs = parseInt(entry.start, 10);
+        const endMs = entry.end ? parseInt(entry.end, 10) : startMs + duration;
+        if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
+          return sum + clip(startMs, endMs);
+        }
       }
-      return sum;
+      return sum + duration;
     }, 0);
   }
 
   // Add running timer's elapsed time
   if (runningEntry && runningEntry.start) {
     const startMs = parseInt(runningEntry.start);
-    const now = Date.now();
-    const elapsedMs = now - startMs;
+    const elapsedMs = clip(startMs, Date.now());
 
     if (elapsedMs > 0) {
       totalMs += elapsedMs;
