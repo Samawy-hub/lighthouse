@@ -396,3 +396,31 @@ describe('calculateMemberScore without weights (A-018)', () => {
     expect(Number.isNaN(r.total)).toBe(false);
   });
 });
+
+import { calculateComplianceHours } from '../scoreCalculation';
+
+describe('calculateComplianceHours (A-016, A-011)', () => {
+  const at = (h, m = 0, day = 16) => new Date(2026, 1, day, h, m).getTime();
+  const entry = (start, end) => ({ start: String(start), end: String(end) });
+
+  it('uses the default 08:00 to 18:00 window', () => {
+    expect(calculateComplianceHours([entry(at(7), at(9))])).toBe(1);
+  });
+
+  it('counts minutes in the window start and end', () => {
+    const schedule = { startTime: '08:30', endTime: '17:30' };
+    expect(calculateComplianceHours([entry(at(8), at(9))], schedule)).toBe(0.5);
+    expect(calculateComplianceHours([entry(at(17), at(18))], schedule)).toBe(0.5);
+  });
+
+  it('only counts the part inside the selected range', () => {
+    const e = entry(at(17, 0, 15), at(10, 0, 16)); // 17:00 yesterday to 10:00 today
+    const today = { startMs: at(0), endMs: at(23, 59) };
+    expect(calculateComplianceHours([e])).toBe(3);
+    expect(calculateComplianceHours([e], null, today)).toBe(2);
+  });
+
+  it('ignores a bad schedule', () => {
+    expect(calculateComplianceHours([entry(at(7), at(9))], { startTime: 'x', endTime: 'y' })).toBe(1);
+  });
+});

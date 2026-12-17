@@ -110,7 +110,7 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
   const { tasks: totalTasks, done: completedTasks, completionDenominator } = calculateTasksAndDone(timeEntries, settings?.clickup?.statusRules);
 
   // Calculate compliance hours (time within work hours window from settings)
-  const complianceHours = calculateComplianceHours(timeEntries, settings?.schedule);
+  const complianceHours = calculateComplianceHours(timeEntries, settings?.schedule, range);
 
   // Calculate average work times for this member
   const workTimes = calculateAverageWorkTimes(timeEntries);
