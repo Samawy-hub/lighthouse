@@ -249,6 +249,25 @@ export const useAppStore = create(devtools((set, get) => ({
     }
   }, false, 'clearAuth'),
 
+  // ===== At-risk tasks (Phase 4) =====
+  // items: sorted at-risk items, totals: counts per level, byMember: ClickUp user id -> counts.
+  // fetchedAt/approxStuck/truncated/trackingKnown describe the data; error is the last refresh error.
+  atRisk: {
+    items: [],
+    totals: { high: 0, medium: 0, low: 0, total: 0 },
+    byMember: {},
+    fetchedAt: null,
+    approxStuck: false,
+    truncated: false,
+    trackingKnown: false,
+    loading: false,
+    error: null,
+  },
+  atRiskRefreshToken: 0,
+
+  setAtRisk: (patch) => set((state) => ({ atRisk: { ...state.atRisk, ...patch } }), false, 'setAtRisk'),
+  requestAtRiskRefresh: () => set((state) => ({ atRiskRefreshToken: state.atRiskRefreshToken + 1 }), false, 'requestAtRiskRefresh'),
+
   // ===== Daily Snapshot (for score comparison) =====
   yesterdaySnapshot: null,
 

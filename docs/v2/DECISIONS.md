@@ -106,3 +106,22 @@ Checked with grep that nothing in the app, build or test config references them:
   credit from SCORE_ANALYSIS is not in v2 yet: it needs each task's status history, one extra request per task.
   Phase 4 (at-risk tasks) reads that history and can add it if the request cost is acceptable.
 - **Reverse:** Settings → Score → Score formula → Classic.
+
+## D-017 At-risk tasks (Phase 4)
+- **Decision:** a pure rule module (`services/risk/atRisk.js`) marks open, in-progress tasks of monitored members
+  with five signals: overdue (high), due within N working days with no tracked time in the last N working days
+  (medium), tracked time near or over the estimate (low / medium), no status change for N working days (low, medium
+  past 3N), every assignee on approved leave for the next N working days (low / medium). Two medium signals or more
+  make a task high. Every threshold is in Settings → At-risk (`risk.*`). Working days follow `schedule.workDays` and
+  `publicHolidays`.
+- **Request cost:** one check every `risk.refreshMinutes` (default 15) while the page is visible: open tasks of
+  monitored members (100 per page, at most 20 pages), time in status for at most 500 of them (5 calls of 100), and
+  one time-entries call. Results are stored in IndexedDB so a reload does not fetch again. All calls are GET.
+- **Fallbacks:** if the time-in-status ClickApp is off or the call fails, "stuck" uses the task's last update date and
+  says "about". If time entries fail, the "due soon and cold" signal is skipped rather than guessed.
+- **Parked statuses** default to empty. In the live workspace "processing" and "added to console" hold many stale
+  tasks that look like waiting on others; Islam can add them in Settings → At-risk → Parked statuses (decision for him).
+- **Not done:** the "moved forward a status" score credit (D-016) still waits: status history is read only for open
+  tasks, not for the tasks a member worked on in a range.
+- **Reverse:** Settings → At-risk → turn off; no request is made while it is off.
+

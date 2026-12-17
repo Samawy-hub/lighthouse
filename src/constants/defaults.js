@@ -6,6 +6,7 @@
  */
 
 import { SCORE_WEIGHTS, WORK_SCHEDULE } from '../utils/scoreCalculation';
+import { DEFAULT_RISK_SETTINGS } from '../services/risk/atRisk';
 
 export const DEFAULT_SETTINGS = {
   // Team Management
@@ -72,6 +73,10 @@ export const DEFAULT_SETTINGS = {
     dailyTargetHours: WORK_SCHEDULE.TARGET_HOURS, // Legacy alias of maxDailyHours (kept in sync)
     publicHolidays: [], // Array of date strings: ["2026-01-01", "2026-04-25", ...]
   },
+
+  // At-risk tasks (Phase 4). Working days follow the schedule above.
+  // See src/services/risk/atRisk.js for the rules.
+  risk: { ...DEFAULT_RISK_SETTINGS },
 
   // Display Preferences
   display: {

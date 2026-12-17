@@ -379,6 +379,41 @@ class ClickUpService {
   }
 
   /**
+   * One page of open tasks assigned to these people (at-risk tasks).
+   * Endpoint: GET /team/{team_id}/task?include_closed=false
+   * Unlike getFilteredTeamTasks, a failed request throws, so a failure is never read as "no tasks".
+   *
+   * @param {Array<string>} assignees - ClickUp user IDs (empty = everyone)
+   * @param {number} page - Page number from 0
+   * @returns {Promise<{tasks: Array, hasMore: boolean}>}
+   */
+  async getOpenTeamTasksPage(assignees = [], page = 0) {
+    const params = new URLSearchParams();
+    assignees.forEach((id) => params.append('assignees[]', id));
+    params.append('include_closed', 'false');
+    params.append('subtasks', 'true');
+    params.append('page', page);
+    const data = await this.request(`/team/${this.teamId}/task?${params.toString()}`);
+    const tasks = data.tasks || [];
+    return { tasks, hasMore: data.last_page === undefined ? tasks.length === 100 : !data.last_page };
+  }
+
+  /**
+   * When each task entered its current status, and its status history.
+   * Endpoint: GET /task/bulk_time_in_status/task_ids?task_ids=…  (up to 100 tasks)
+   * Needs the "Total time in Status" ClickApp; throws when it is off.
+   *
+   * @param {Array<string>} taskIds
+   * @returns {Promise<Object>} task id -> { current_status, status_history }
+   */
+  async getBulkTimeInStatus(taskIds = []) {
+    if (taskIds.length === 0) return {};
+    const params = new URLSearchParams();
+    taskIds.slice(0, 100).forEach((id) => params.append('task_ids', id));
+    return this.request(`/task/bulk_time_in_status/task_ids?${params.toString()}`);
+  }
+
+  /**
    * Helper: Delay execution for rate limiting
    * @param {number} ms - Milliseconds to delay
    * @returns {Promise<void>}

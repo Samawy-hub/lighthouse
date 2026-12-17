@@ -62,6 +62,16 @@ Projects: `clickup.projectsToTrack` holds lists or folders `{ id, type, name, di
 
 Members: `team.membersToMonitor` is picked in Settings → Team; empty = everyone in the workspace. No member IDs live in code. App admin = ClickUp workspace owner or admin role.
 
+### At-risk tasks (Settings → At-risk, `risk.*`)
+
+`services/risk/atRisk.js` (pure rules) and `riskData.js` (fetch + IndexedDB cache, key `riskData`), run by
+`hooks/useAtRisk.js` every `risk.refreshMinutes` while visible. Only open tasks in a "progress" status (not in
+`risk.parkedStatuses`) of monitored members count. Signals: overdue = high; due within `dueSoonWorkingDays` and no
+tracked time for `coldWorkingDays` = medium; tracked ≥ `estimateWarnPercent` / `estimateHighPercent` of the estimate
+= low / medium; no status change for `stuckWorkingDays` = low (3× = medium); every assignee on approved leave for the
+next `leaveLookaheadWorkingDays` = low (medium if due before they return). Two medium+ signals = high. UI:
+`components/risk/*` (panel, full list, card badge), task list filter. All requests are GET.
+
 ## Settings
 
 `useSettings()` returns `{ settings, updateSettings, resetSettings, getSetting, setSetting }` from ONE shared store (every component sees a change at once), saved in localStorage key `lighthouse_settings`. Structure and defaults: `src/constants/defaults.js`.

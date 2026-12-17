@@ -239,3 +239,17 @@ describe('sanitizeSettings with DEFAULT_SETTINGS', () => {
     expect(result.schedule).toMatchObject({ minDailyHours: 7, maxDailyHours: 7 });
   });
 });
+
+describe('sanitizeSettings - at-risk settings (Phase 4)', () => {
+  it('adds the defaults to older settings', () => {
+    const result = sanitizeSettings({ schedule: {} }, DEFAULT_SETTINGS);
+    expect(result.risk).toMatchObject({ enabled: true, dueSoonWorkingDays: 2, stuckWorkingDays: 3, refreshMinutes: 15, parkedStatuses: [] });
+  });
+
+  it('keeps stored values and fixes bad ones', () => {
+    const result = sanitizeSettings({ risk: { stuckWorkingDays: 5, refreshMinutes: 1, parkedStatuses: ['Processing'] } }, DEFAULT_SETTINGS);
+    expect(result.risk.stuckWorkingDays).toBe(5);
+    expect(result.risk.refreshMinutes).toBe(5);
+    expect(result.risk.parkedStatuses).toEqual(['processing']);
+  });
+});

@@ -444,4 +444,47 @@ test.describe('Core Flow — Dashboard', () => {
     await page.getByRole('button', { name: /ClickUp/ }).first().click();
     await expect(page.locator('[data-testid="tracked-projects-editor"]')).toBeVisible();
   });
+
+  // ── Test 10: At-risk tasks ──────────────────────────────────────────────
+  test('10. An overdue open task shows in Needs attention and on the member card', async ({ page }) => {
+    const overdue = {
+      id: 'risk1',
+      name: 'Proofread chapter 4',
+      url: 'https://app.clickup.com/t/risk1',
+      status: { status: 'in progress', type: 'custom', color: '#c9a800' },
+      assignees: [{ id: 10000001, username: 'Dalia Ismail', initials: 'DI' }],
+      due_date: String(Date.now() - 3 * 24 * 60 * 60 * 1000),
+      date_updated: String(Date.now() - 60 * 60 * 1000),
+      list: { id: 'l1', name: 'Digitization Queue' },
+    };
+    // Registered after beforeEach, so it wins for the open-tasks request only
+    await page.route((url) => url.href.includes('clickup.com') && url.href.includes('include_closed=false'), (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tasks: [overdue], last_page: true }) }));
+
+    await waitForDashboard(page);
+    const panel = page.locator('[data-testid="attention-panel"]');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText('Proofread chapter 4', { timeout: 20000 });
+    await expect(panel.locator('[data-risk-level="high"]')).toHaveCount(1);
+    await expect(panel).toContainText(/Overdue/);
+    await expect(page.locator('[data-testid="attention-count-high"]')).toContainText('1 High');
+    // The link opens the task in ClickUp in a new tab
+    const link = panel.getByRole('link', { name: 'Proofread chapter 4' });
+    await expect(link).toHaveAttribute('target', '_blank');
+
+    // Badge on the assignee's card opens the list for that member only
+    const badge = page.locator('[data-testid="member-risk-badge"]');
+    await expect(badge).toHaveCount(1);
+    await expect(badge).toContainText('1 at risk');
+    await page.screenshot({ path: 'test-results/at-risk-dashboard.png', fullPage: false });
+    await badge.click();
+    const modal = page.locator('[data-testid="at-risk-modal"]');
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText('Proofread chapter 4');
+    await expect(modal.locator('[data-testid="at-risk-member-filter"]')).toHaveValue('10000001');
+    await page.screenshot({ path: 'test-results/at-risk-modal.png', fullPage: false });
+    await page.keyboard.press('Escape');
+    // The badge click must not open the member modal behind it
+    await expect(page.locator('[data-testid="member-detail-modal"]')).toHaveCount(0);
+  });
 });

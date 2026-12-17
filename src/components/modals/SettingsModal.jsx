@@ -36,6 +36,7 @@ import { lockScroll, unlockScroll } from '../../utils/scrollLock';
 import { getAdaptiveFontFamily } from '../../utils/typography';
 import { getHoursBand } from '../../utils/hoursBand';
 import StatusRulesEditor from '../settings/StatusRulesEditor';
+import RiskSettingsEditor from '../settings/RiskSettingsEditor';
 
 // Egyptian Public Holidays 2026
 const EGYPTIAN_HOLIDAYS_2026 = [
@@ -400,6 +401,7 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
     { id: 'team', label: 'Team', icon: '👥' },
     { id: 'score', label: 'Score', icon: '📊' },
     { id: 'thresholds', label: 'Thresholds', icon: '⏱️' },
+    { id: 'risk', label: 'At-risk', icon: '⚠️' },
     { id: 'sync', label: 'Sync', icon: '🔄' },
     { id: 'calendar', label: 'Calendar', icon: '📅' },
     { id: 'display', label: 'Display', icon: '🎨' },
@@ -941,6 +943,18 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                   style={inputStyle(theme, '100px')} />
                 <FieldHint theme={theme}>Tiny pauses between timers (switching tasks, etc.) won't count as breaks</FieldHint>
               </div>
+            </div>
+          )}
+
+          {/* ========== AT-RISK TAB (Phase 4) ========== */}
+          {activeTab === 'risk' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+              <SectionHeader title="At-risk tasks" description="When an open task shows in Needs attention" theme={theme} />
+              <RiskSettingsEditor
+                value={settings.risk}
+                onChange={(risk) => updateSettings({ risk })}
+                seenStatuses={seenStatuses}
+              />
             </div>
           )}
 

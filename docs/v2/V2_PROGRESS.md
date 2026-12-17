@@ -100,9 +100,22 @@ Phase 3 self-review:
 
 ## Phase 4 — At-risk tasks (`v2-phase-4-at-risk`)
 
-- [ ] `src/services/risk/atRisk.js` with tests
-- [ ] Attention panel, task list filter, card badge
-- [ ] Gate; merge
+- [x] `src/services/risk/atRisk.js` (rules) and `riskData.js` (fetch + cache) with tests
+- [x] Settings → At-risk tab (every threshold, parked statuses, on/off)
+- [x] "Needs attention" panel (top 5, full list with level, reason and member filters), card badge (also on idle
+  rows), "At risk" filter and marks in the task list
+- [x] Docs (CLAUDE.md, D-017, audit status); Gate; merge
+
+Phase 4 gate (2026-12-17): unit 439/439 (TZ=Africa/Cairo), build OK, e2e 10/10, secret scan passed.
+
+Phase 4 self-review:
+- New ClickUp calls are GET only (open team tasks, bulk time in status, time entries); the read-only guard is unchanged.
+- Checked against the live workspace with aggregate counts only (open assigned tasks, how many have due dates or
+  estimates, status spread); no real names, tasks or IDs written. Due dates and estimates are rare there, so
+  "stuck" and "assignee away" will carry most of the signal until the team fills due dates.
+- Signals are explained in words on every row, so a wrong flag is easy to question; nothing is scored or ranked per
+  member beyond counts.
+- Known limits: more than 2,000 open tasks are cut (the list says so); time in status for at most 500 tasks.
 
 ## Phase 5 — Small backend & key safety (`v2-phase-5-backend`)
 
@@ -137,3 +150,5 @@ Phase 3 self-review:
 | 2026-12-17 | 1 | Repo moved to Samawy-hub; Phase 0 done and merged into `v2` | Phase 1 audit, starting with the No activity flicker |
 | 2026-12-17 | 1 | Phase 1 audit written; flicker root cause found | Phase 2: flicker fix with a test first |
 | 2026-12-17 | 1 | Phase 2 fixes merged (flicker, rate limits, read-only guard, midnight split, score inputs) | Phase 3: hours band, Settings-driven projects and members, score modes |
+| 2026-12-17 | 1 | Phase 3 merged (hours band, projects and members from Settings, score modes) | Phase 4: at-risk tasks |
+| 2026-12-17 | 1 | Phase 4 merged (at-risk rules, Needs attention panel, badge, filter, Settings tab) | Phase 5: small backend |

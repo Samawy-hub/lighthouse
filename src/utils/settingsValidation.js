@@ -6,6 +6,7 @@
 
 import { normalizeTrackedProjects } from './trackedProjects';
 import { normalizeScoreMode } from './teamScore';
+import { getRiskSettings } from '../services/risk/atRisk';
 
 /**
  * Validate ClickUp API key by calling the /user endpoint
@@ -194,6 +195,10 @@ export function sanitizeSettings(settings, defaults) {
 
   if (sanitized.score) {
     sanitized.score = { ...sanitized.score, mode: normalizeScoreMode(sanitized.score.mode) };
+  }
+
+  if (defaults.risk) {
+    sanitized.risk = getRiskSettings(sanitized.risk);
   }
 
   return sanitized;
