@@ -40,7 +40,7 @@ function isRealError(text) {
 }
 
 // ─── Team members (first names) ───────────────────────────────────────────────
-const MEMBER_NAMES = ['Dina', 'Alaa', 'Nada', 'Islam', 'Riham', 'Samar', 'Merit'];
+const MEMBER_NAMES = ['Dalia', 'Amira', 'Noha', 'Ihab', 'Rima', 'Sara', 'Mai'];
 
 // ─── Known ClickUp status names ───────────────────────────────────────────────
 const KNOWN_STATUSES = [

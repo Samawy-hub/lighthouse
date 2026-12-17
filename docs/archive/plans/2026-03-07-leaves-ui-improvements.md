@@ -273,7 +273,7 @@ Run `npm run dev`:
 
 **To test with a pending record** (if none exist), open browser DevTools console and run:
 ```js
-await db.leaves.add({ memberId: '87657591', memberClickUpId: '87657591', memberName: 'Dina Ibrahim', type: 'annual', startDate: '2026-03-10', endDate: '2026-03-12', status: 'pending', created: Date.now(), updated: Date.now() });
+await db.leaves.add({ memberId: '87657591', memberClickUpId: '87657591', memberName: 'Dalia Ismail', type: 'annual', startDate: '2026-03-10', endDate: '2026-03-12', status: 'pending', created: Date.now(), updated: Date.now() });
 ```
 
 ### Step 3d: Commit

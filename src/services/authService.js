@@ -1,7 +1,7 @@
 import { db } from '../db';
 import { logger } from '../utils/logger';
 
-// Islam Othman = Admin (can see audit logs)
+// The workspace owner is the admin (can see audit logs)
 const ADMIN_CLICKUP_ID = '87650455';
 
 const CLICKUP_API_BASE = 'https://api.clickup.com/api/v2';
@@ -69,7 +69,7 @@ export async function validateAndAuthenticate(apiKey, teamId) {
     return { authenticated: false, role: null, user: null, error: teamError || 'Not a workspace member' };
   }
 
-  // Step 3: Determine app role (admin = Islam Othman, user = everyone else)
+  // Step 3: Determine app role (admin = workspace owner, user = everyone else)
   const role = String(user.id) === ADMIN_CLICKUP_ID ? 'admin' : 'user';
 
   return { authenticated: true, role, user, error: null };

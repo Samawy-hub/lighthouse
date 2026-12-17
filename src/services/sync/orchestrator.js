@@ -385,7 +385,7 @@ export async function syncMemberData(members, avgTasksBaseline = 3, settings = n
 
     // Extract all member ClickUp IDs for the assignee parameter.
     // Use allMemberIds (all team members) for time entry fetch so project breakdown
-    // includes entries from members excluded from the member card display (e.g. Islam Othman).
+    // includes entries from members excluded from the member card display (e.g. the admin).
     // Member card processing still uses only the `members` array passed in.
     const assigneeIds = (allMemberIds && allMemberIds.length > 0)
       ? allMemberIds

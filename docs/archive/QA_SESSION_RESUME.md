@@ -2,7 +2,7 @@
 
 **Created:** 2026-02-26
 **Purpose:** Pick up this QA implementation in a new Claude Code session if interrupted.
-**Plan file:** `C:\Users\Islam\.claude\plans\humble-brewing-rossum.md`
+**Plan file:** `C:\Users\Ihab\.claude\plans\humble-brewing-rossum.md`
 
 ---
 
@@ -96,14 +96,14 @@ const TEAM_ID = process.env.VITE_CLICKUP_TEAM_ID;
 ### Member IDs (from CLAUDE.md)
 ```js
 const MONITORED_MEMBERS = [
-  { id: '87657591', name: 'Dina Ibrahim', initials: 'DI' },
-  { id: '93604849', name: 'Alaa Soliman', initials: 'AS' },
-  { id: '93604850', name: 'Nada Meshref', initials: 'NM' },
-  { id: '93604848', name: 'Nada Amr', initials: 'NA' },
-  { id: '87650455', name: 'Islam Othman', initials: 'IO' },
-  { id: '87657592', name: 'Riham', initials: 'RI' },
-  { id: '87657593', name: 'Samar Magdy', initials: 'SA' },
-  { id: '87708246', name: 'Merit Fouad', initials: 'MF' },
+  { id: '87657591', name: 'Dalia Ismail', initials: 'DI' },
+  { id: '93604849', name: 'Amira Samir', initials: 'AS' },
+  { id: '93604850', name: 'Noha Mostafa', initials: 'NM' },
+  { id: '93604848', name: 'Nour Adel', initials: 'NA' },
+  { id: '87650455', name: 'Ihab Omar', initials: 'IO' },
+  { id: '87657592', name: 'Rima', initials: 'RI' },
+  { id: '87657593', name: 'Sara Mahmoud', initials: 'SA' },
+  { id: '87708246', name: 'Mai Farid', initials: 'MF' },
 ];
 ```
 
@@ -148,4 +148,4 @@ node tests/scripts/truth-checker.js
 ## To Resume in New Session
 
 Tell Claude:
-> "Resume implementing the QA test suite for Lighthouse. The session resume doc is at `tests/QA_SESSION_RESUME.md` and the plan is at `C:\Users\Islam\.claude\plans\humble-brewing-rossum.md`. Check which files are already created in `tests/qa-*.spec.js` and `tests/scripts/truth-checker.js`, then continue with the remaining ones."
+> "Resume implementing the QA test suite for Lighthouse. The session resume doc is at `tests/QA_SESSION_RESUME.md` and the plan is at `C:\Users\Ihab\.claude\plans\humble-brewing-rossum.md`. Check which files are already created in `tests/qa-*.spec.js` and `tests/scripts/truth-checker.js`, then continue with the remaining ones."

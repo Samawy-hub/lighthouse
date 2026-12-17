@@ -1,14 +1,1 @@
-{
-  "cookies": [],
-  "origins": [
-    {
-      "origin": "http://localhost:5173",
-      "localStorage": [
-        {
-          "name": "lighthouse_leave_sync_version",
-          "value": "2"
-        }
-      ]
-    }
-  ]
-}
+{"cookies":[],"origins":[]}

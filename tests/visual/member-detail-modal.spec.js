@@ -244,7 +244,7 @@ test.describe('GROUP 3 — Modal Header Data', () => {
     await expect(modal).toBeVisible({ timeout: 8000 });
 
     // In today mode (default), the label is "Today's Progress"
-    // For leave members it's hidden, but first card should be a working member (Dina)
+    // For leave members it's hidden, but first card should be a working member (Dalia)
     const modalText = await modal.textContent();
     const hasProgressLabel = modalText.includes("Progress");
     // Either it's a leave member (no progress bar → label absent) or it shows Progress

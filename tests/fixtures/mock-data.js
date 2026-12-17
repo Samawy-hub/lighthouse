@@ -16,8 +16,8 @@
 
 export const MOCK_AUTH_USER = {
   user_id: '87650455',
-  user_name: 'islamothman',
-  email: 'islam@test.com',
+  user_name: 'ihab.omar',
+  email: 'admin@test.com',
   apiKey: 'pk_test_mock_key_for_visual_tests',
   teamId: '9011234567',
   role: 'admin',
@@ -83,7 +83,7 @@ export const MOCK_MEMBERS = [
   // Member 1: Working — high score, Arabic task name (RTL test)
   createMockMember({
     id: 1,
-    name: 'Dina Ibrahim',
+    name: 'Dalia Ismail',
     initials: 'DI',
     clickUpId: '87657591',
     color: '#6366f1',
@@ -101,7 +101,7 @@ export const MOCK_MEMBERS = [
     publisher: 'دار الشروق',
     genre: 'History',
     tags: [{ name: 'urgent', color: '#ef4444' }],
-    assignees: [{ name: 'islamothman', initials: 'IO', color: '#10b981' }],
+    assignees: [{ name: 'ihab.omar', initials: 'IO', color: '#10b981' }],
     priority: 'High',
     breaks: { total: 15, count: 1 },
     tasks: 5,
@@ -123,7 +123,7 @@ export const MOCK_MEMBERS = [
   // Member 2: Working — overworking, orange timer warning
   createMockMember({
     id: 2,
-    name: 'Alaa Soliman',
+    name: 'Amira Samir',
     initials: 'AS',
     clickUpId: '93604849',
     color: '#8b5cf6',
@@ -162,7 +162,7 @@ export const MOCK_MEMBERS = [
   // Member 3: Break — 8 minutes ago
   createMockMember({
     id: 3,
-    name: 'Nada Meshref',
+    name: 'Noha Mostafa',
     initials: 'NM',
     clickUpId: '93604850',
     color: '#ec4899',
@@ -198,7 +198,7 @@ export const MOCK_MEMBERS = [
   // Member 4: Offline — 2.5 hours ago (150 min)
   createMockMember({
     id: 4,
-    name: 'Nada Amr',
+    name: 'Nour Adel',
     initials: 'NA',
     clickUpId: '93604848',
     color: '#f59e0b',
@@ -232,7 +232,7 @@ export const MOCK_MEMBERS = [
   // Member 5: NoActivity — 0 hours tracked, no tasks
   createMockMember({
     id: 5,
-    name: 'Islam Othman',
+    name: 'Ihab Omar',
     initials: 'IO',
     clickUpId: '87650455',
     color: '#10b981',
@@ -257,7 +257,7 @@ export const MOCK_MEMBERS = [
   // Member 6: Leave — on approved annual leave
   createMockMember({
     id: 6,
-    name: 'Riham',
+    name: 'Rima',
     initials: 'RI',
     clickUpId: '87657592',
     color: '#3b82f6',
@@ -287,7 +287,7 @@ export const MOCK_MEMBERS = [
   // Member 7: Working — low score, falling behind
   createMockMember({
     id: 7,
-    name: 'Samar Magdy',
+    name: 'Sara Mahmoud',
     initials: 'SA',
     clickUpId: '87657593',
     color: '#ef4444',
@@ -321,7 +321,7 @@ export const MOCK_MEMBERS = [
   // Member 8: Offline — recently offline (35 min), decent score
   createMockMember({
     id: 8,
-    name: 'Merit Fouad',
+    name: 'Mai Farid',
     initials: 'MF',
     clickUpId: '87708246',
     color: '#14b8a6',
@@ -357,7 +357,7 @@ export const MOCK_MEMBERS = [
 
 // Total tracked: 5.2+7.8+4.5+4.2+0+0+1.8+3.5 = 27.0h
 // Total target: 8 * 6.5 = 52.0h (but leave member has 0 target effectively)
-// Working members: 3 (Dina, Alaa, Samar)
+// Working members: 3 (Dalia, Amira, Sara)
 export const MOCK_TEAM_STATS = {
   tracked: {
     value: 27.0,
@@ -558,12 +558,12 @@ export const MOCK_DATE_RANGES = {
 // ─── Mock Leave Records (for db.leaves seeding) ───────────────────────────────
 
 export const MOCK_LEAVES = [
-  // Riham — approved annual leave (matches Member 6)
+  // Rima — approved annual leave (matches Member 6)
   {
     id: 1,
     memberId: 6,
     clickUpId: '87657592',
-    memberName: 'Riham',
+    memberName: 'Rima',
     type: 'annual',
     status: 'approved',
     startDate: '2026-03-10',
@@ -572,12 +572,12 @@ export const MOCK_LEAVES = [
     requestedDays: 5,
     notes: 'Spring vacation',
   },
-  // Dina Ibrahim — upcoming approved leave (not affecting today)
+  // Dalia Ismail — upcoming approved leave (not affecting today)
   {
     id: 2,
     memberId: 1,
     clickUpId: '87657591',
-    memberName: 'Dina Ibrahim',
+    memberName: 'Dalia Ismail',
     type: 'annual',
     status: 'approved',
     startDate: '2026-03-20',
@@ -586,12 +586,12 @@ export const MOCK_LEAVES = [
     requestedDays: 3,
     notes: '',
   },
-  // Islam Othman — WFH record
+  // Ihab Omar — WFH record
   {
     id: 3,
     memberId: 5,
     clickUpId: '87650455',
-    memberName: 'Islam Othman',
+    memberName: 'Ihab Omar',
     type: 'wfh',
     status: 'approved',
     startDate: todayStr,
@@ -610,7 +610,7 @@ export const EDGE_CASE_MEMBERS = {
   SINGLE_MEMBER: [
     createMockMember({
       id: 1,
-      name: 'Dina Ibrahim',
+      name: 'Dalia Ismail',
       initials: 'DI',
       clickUpId: '87657591',
       color: '#6366f1',
@@ -632,8 +632,8 @@ export const EDGE_CASE_MEMBERS = {
   ],
 
   ALL_ON_LEAVE: [
-    'Dina Ibrahim', 'Alaa Soliman', 'Nada Meshref', 'Nada Amr',
-    'Islam Othman', 'Riham', 'Samar Magdy', 'Merit Fouad',
+    'Dalia Ismail', 'Amira Samir', 'Noha Mostafa', 'Nour Adel',
+    'Ihab Omar', 'Rima', 'Sara Mahmoud', 'Mai Farid',
   ].map((name, i) => createMockMember({
     id: i + 1,
     name,
@@ -655,8 +655,8 @@ export const EDGE_CASE_MEMBERS = {
   })),
 
   ALL_OVERWORKING: [
-    'Dina Ibrahim', 'Alaa Soliman', 'Nada Meshref', 'Nada Amr',
-    'Islam Othman', 'Riham', 'Samar Magdy', 'Merit Fouad',
+    'Dalia Ismail', 'Amira Samir', 'Noha Mostafa', 'Nour Adel',
+    'Ihab Omar', 'Rima', 'Sara Mahmoud', 'Mai Farid',
   ].map((name, i) => createMockMember({
     id: i + 1,
     name,
@@ -681,8 +681,8 @@ export const EDGE_CASE_MEMBERS = {
   })),
 
   ALL_NO_ACTIVITY: [
-    'Dina Ibrahim', 'Alaa Soliman', 'Nada Meshref', 'Nada Amr',
-    'Islam Othman', 'Riham', 'Samar Magdy', 'Merit Fouad',
+    'Dalia Ismail', 'Amira Samir', 'Noha Mostafa', 'Nour Adel',
+    'Ihab Omar', 'Rima', 'Sara Mahmoud', 'Mai Farid',
   ].map((name, i) => createMockMember({
     id: i + 1,
     name,

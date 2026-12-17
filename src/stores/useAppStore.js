@@ -405,7 +405,7 @@ export const useAppStore = create(devtools((set, get) => ({
   // ===== Auth State =====
   auth: {
     isAuthenticated: false,
-    role: null,        // 'admin' (Islam Othman) | 'user' (everyone else)
+    role: null,        // 'admin' (workspace owner) | 'user' (everyone else)
     user: null,        // { id, username, email, profilePicture }
     apiKey: null,      // Persisted in IndexedDB via authUser table
     teamId: null,

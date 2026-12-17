@@ -13,7 +13,7 @@ test.setTimeout(90000);
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const MEMBER_NAMES = ['Dina', 'Alaa', 'Nada', 'Islam', 'Riham', 'Samar', 'Merit'];
+const MEMBER_NAMES = ['Dalia', 'Amira', 'Noha', 'Ihab', 'Rima', 'Sara', 'Mai'];
 
 const BENIGN_ERRORS = [
   'ResizeObserver loop limit exceeded',

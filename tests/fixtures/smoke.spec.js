@@ -35,12 +35,12 @@ test.describe('Phase 0 Smoke — test-setup.js helper', () => {
     expect(errors).toHaveLength(0);
   });
 
-  test('2. Working member card — Dina visible in DOM', async ({ page }) => {
+  test('2. Working member card — Dalia visible in DOM', async ({ page }) => {
     await setupMockApp(page);
 
-    // Dina (working, high score) should appear somewhere in DOM
+    // Dalia (working, high score) should appear somewhere in DOM
     const bodyText = await page.locator('body').innerText();
-    expect(bodyText).toContain('Dina');
+    expect(bodyText).toContain('Dalia');
   });
 
   test('3. Settings injection — noirGlass theme applied', async ({ page }) => {
