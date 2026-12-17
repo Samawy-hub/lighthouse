@@ -166,5 +166,20 @@ export function sanitizeSettings(settings, defaults) {
     }
   }
 
+  // Schedule hours band: older settings only stored dailyTargetHours (one target).
+  // Treat it as the maximum, keep min <= max and keep the legacy alias in sync.
+  if (sanitized.schedule && defaults.schedule && 'maxDailyHours' in defaults.schedule) {
+    const stored = (settings && settings.schedule) || {};
+    const valid = (v) => Number.isFinite(v) && v > 0;
+    let max = valid(stored.maxDailyHours)
+      ? stored.maxDailyHours
+      : valid(stored.dailyTargetHours)
+        ? stored.dailyTargetHours
+        : defaults.schedule.maxDailyHours;
+    let min = valid(stored.minDailyHours) ? stored.minDailyHours : Math.min(defaults.schedule.minDailyHours, max);
+    if (min > max) min = max;
+    sanitized.schedule = { ...sanitized.schedule, minDailyHours: min, maxDailyHours: max, dailyTargetHours: max };
+  }
+
   return sanitized;
 }

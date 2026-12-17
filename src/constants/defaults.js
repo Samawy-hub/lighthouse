@@ -70,7 +70,9 @@ export const DEFAULT_SETTINGS = {
     startTime: '08:00', // Work start time (24h format)
     endTime: '18:00', // Work end time (24h format)
     workDays: [0, 1, 2, 3, 4], // 0=Sunday, 1=Monday, ..., 6=Saturday
-    dailyTargetHours: WORK_SCHEDULE.TARGET_HOURS, // 6.5
+    minDailyHours: 6, // Lower end of the daily hours band
+    maxDailyHours: WORK_SCHEDULE.TARGET_HOURS, // 6.5, upper end; above it is overtime
+    dailyTargetHours: WORK_SCHEDULE.TARGET_HOURS, // Legacy alias of maxDailyHours (kept in sync)
     publicHolidays: [], // Array of date strings: ["2026-01-01", "2026-04-25", ...]
   },
 
