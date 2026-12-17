@@ -12,6 +12,7 @@
 import { db } from '../db';
 import { clickup } from './clickup';
 import { logger } from '../utils/logger';
+import { toLocalDateStr } from '../utils/timeFormat.js';
 
 // Cache duration: 24 hours
 const BASELINE_CACHE_DURATION = 24 * 60 * 60 * 1000;
@@ -137,7 +138,7 @@ function calculateAvgTasksPerMember(timeEntries, memberCount) {
     if (!memberId || !taskId) return;
 
     // Get date string (YYYY-MM-DD)
-    const entryDate = new Date(parseInt(entry.start)).toISOString().split('T')[0];
+    const entryDate = toLocalDateStr(new Date(parseInt(entry.start))); // local day, not UTC
 
     if (!memberDayTasks[memberId]) {
       memberDayTasks[memberId] = {};

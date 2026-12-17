@@ -47,3 +47,16 @@ describe('baseline refresh on failure', () => {
     expect(store.get('avgTasksPerMember')).toBe(2);
   });
 });
+
+describe('baseline groups work by local day', () => {
+  it('counts tasks done just after midnight Cairo time on the same local day', async () => {
+    // 00:30 and 10:00 Cairo on Dec 14 are one local day (00:30 Cairo is still Dec 13 in UTC)
+    const early = new Date(2026, 11, 14, 0, 30).getTime();
+    const late = new Date(2026, 11, 14, 10, 0).getTime();
+    clickup.getTimeEntries.mockResolvedValue([
+      { user: { id: 1 }, task: { id: 'a' }, start: String(early) },
+      { user: { id: 1 }, task: { id: 'b' }, start: String(late) },
+    ]);
+    await expect(refreshBaseline(['1'])).resolves.toBe(2);
+  });
+});
