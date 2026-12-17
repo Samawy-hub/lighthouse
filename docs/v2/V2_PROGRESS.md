@@ -136,6 +136,15 @@ Phase 5 self-review:
 - No key, token or workspace ID in the repo: test values are placeholders (`pk_YOUR_KEY`, fictional IDs).
 - Not done: a server-side single poller (A-031, D-018); nothing deployed.
 
+## Phase 7 — Design identity and full UX review (`v2-phase-7-design`, moved before Phase 6 at Islam's request)
+
+- [ ] Design identity and brand page; two directions as dashboard mockups; Islam picks
+- [ ] Screens at 375 / 768 / 1440 px, both themes, with findings
+- [ ] User journey, navigation, status pill next to the name
+- [ ] Gaps: Ramadan hours, 2027 holidays, first run, accessibility, stale/error status, error reporting, weekly report,
+  real phone check, user guide and change log
+- [ ] Apply the chosen direction; Gate; merge
+
 ## Phase 6 — AI analysis of team chat (`v2-phase-6-chat`)
 
 - [ ] 6.0 `docs/CHAT_ANALYSIS_DECISION.md`

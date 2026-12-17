@@ -156,6 +156,22 @@ Build (for the "Yes" items):
 - Backfill: optional one-time job over the last 4 weeks only (not 1.5 years) to respect free-tier limits.
 - Gate → merge.
 
+## Phase 7 scope added by Islam (2026-12-17) — runs before Phase 6, branch `v2-phase-7-design`
+
+Islam asked for a full review, not only the three Phase 1.6 findings:
+- **Design identity and brand:** one page with how the app should feel, color tokens with a meaning for each, type
+  scale (Latin, Arabic, numbers), spacing and corners, shared parts (cards, buttons, lists, empty / loading / error),
+  name, logo, app icon and tone of the app's wording. Two directions shown as dashboard mockups; Islam picks one.
+- **Every screen at 375 / 768 / 1440 px in both themes:** sign-in, dashboard (grid and list), Needs attention, member
+  detail, task list, Leaves & WFH, every Settings tab, at-risk list.
+- **User journey:** from opening the app to a decision or an action; where it stalls.
+- **Navigation:** header and mobile bottom bar; the status pill next to the user's name.
+- **Gaps found in the notes:** Ramadan working hours, 2027 public holidays, first-run guidance at a new address,
+  accessibility (contrast, sizes, keyboard), clear stale / error status, free error reporting after launch, weekly
+  report or export, a check on a real phone, a short user guide and a change log.
+- **Open questions for Islam:** interface language (Arabic, English or both), phone alerts, telling the team what the
+  app tracks.
+
 ## Phase 7 — UI/UX polish  (`v2-phase-7-ux`)
 
 Driven only by the Phase 1.6 findings, highest impact first. Scope guardrails:
