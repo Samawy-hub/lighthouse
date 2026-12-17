@@ -263,6 +263,10 @@ members, prints no key), A-073 (no member IDs in code; admin from the ClickUp ro
 A-075 below, the project picker that could never load folders (D-014), and the score detail modal that showed
 40/20/30/10 whatever the Settings weights were.
 
+Status after Phase 4: new feature, no audit finding closed. Found and fixed while building it: the member badge
+was missing on idle rows (an idle member can still own overdue work) and assignee initials were unreadable on the
+True Black accent.
+
 - **A-075 — Settings changes did not reach the dashboard until reload — High → fixed in Phase 3.** Each
   `useSettings()` call held its own copy, so the Settings modal, the sync hook and `App.jsx` disagreed. Now one
   shared store (`useSyncExternalStore`) with a `storage` listener for other tabs.
