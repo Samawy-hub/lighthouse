@@ -1,10 +1,14 @@
 /**
  * Settings Management Hook
  *
- * Manages application settings with localStorage persistence
+ * Manages application settings with localStorage persistence.
+ *
+ * All components share ONE settings store (module level). Before v2 every
+ * useSettings() call kept its own copy, so a change made in the Settings modal
+ * did not reach the dashboard or the sync until the page was reloaded.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY } from '../constants/defaults';
 import { sanitizeSettings } from '../utils/settingsValidation';
 import { logger } from '../utils/logger';
@@ -48,44 +52,88 @@ function saveSettings(settings) {
  *
  * @returns {Object} { settings, updateSettings, resetSettings, getSetting }
  */
-export function useSettings() {
-  const [settings, setSettings] = useState(() => loadSettings());
+// ===== Shared store =====
+let currentSettings = null;
+const listeners = new Set();
 
-  // Save to localStorage whenever settings change
-  useEffect(() => {
-    saveSettings(settings);
-  }, [settings]);
+function getSnapshot() {
+  if (currentSettings === null) currentSettings = loadSettings();
+  return currentSettings;
+}
+
+function subscribe(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function setSharedSettings(updater) {
+  const prev = getSnapshot();
+  const next = typeof updater === 'function' ? updater(prev) : updater;
+  if (next === prev) return;
+  currentSettings = next;
+  saveSettings(next);
+  listeners.forEach((l) => l());
+}
+
+// Another tab changed the settings: reload them here too.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== SETTINGS_STORAGE_KEY) return;
+    currentSettings = loadSettings();
+    listeners.forEach((l) => l());
+  });
+}
+
+/**
+ * Deep-merge a partial update (one level per section) into the shared settings,
+ * save it and notify every component that uses settings.
+ */
+export function applySettingsUpdate(updates) {
+  setSharedSettings((prev) => {
+    const updated = { ...prev };
+    for (const key in updates) {
+      if (updates[key] && typeof updates[key] === 'object' && !Array.isArray(updates[key])) {
+        updated[key] = { ...prev[key], ...updates[key] };
+      } else {
+        updated[key] = updates[key];
+      }
+    }
+    return updated;
+  });
+}
+
+/** Listen for settings changes outside React. Returns an unsubscribe function. */
+export function subscribeSettings(listener) {
+  return subscribe(listener);
+}
+
+/** Read the shared settings outside React (sync code). */
+export function getCurrentSettings() {
+  return getSnapshot();
+}
+
+/** Test helper: drop the shared copy so the next read comes from localStorage. */
+export function __resetSettingsStoreForTests() {
+  currentSettings = null;
+}
+
+export function useSettings() {
+  const settings = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   /**
    * Update settings (deep merge)
    *
    * @param {Object} updates - Partial settings object to update
    */
-  const updateSettings = useCallback((updates) => {
-    setSettings((prev) => {
-      const updated = { ...prev };
-
-      for (const key in updates) {
-        if (typeof updates[key] === 'object' && !Array.isArray(updates[key])) {
-          updated[key] = {
-            ...prev[key],
-            ...updates[key],
-          };
-        } else {
-          updated[key] = updates[key];
-        }
-      }
-
-      return updated;
-    });
-  }, []);
+  const updateSettings = useCallback((updates) => applySettingsUpdate(updates), []);
 
   /**
    * Reset settings to defaults
    */
   const resetSettings = useCallback(() => {
-    setSettings(DEFAULT_SETTINGS);
     localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    currentSettings = DEFAULT_SETTINGS;
+    listeners.forEach((l) => l());
   }, []);
 
   /**
@@ -114,7 +162,7 @@ export function useSettings() {
    * @param {any} value - New value
    */
   const setSetting = useCallback((path, value) => {
-    setSettings((prev) => {
+    setSharedSettings((prev) => {
       const keys = path.split('.');
       const updated = { ...prev };
       let current = updated;
