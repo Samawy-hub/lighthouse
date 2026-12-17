@@ -251,6 +251,7 @@ export function useClickUpSync(config = {}) {
   const abortControllerRef = useRef(null);
   const dateRangeDebounceRef = useRef(null);
   const previousDateRangeRef = useRef(null);
+  const syncNowRef = useRef(null); // Lets the reconnect handler start a poll right away
 
   // Offline detection
   const { isOnline, wasOffline } = useOnlineStatus();
@@ -685,6 +686,8 @@ export function useClickUpSync(config = {}) {
       }
     };
 
+    syncNowRef.current = () => sync();
+
     // Initial sync - wait a bit for members to load from database
     logger.info('Starting ClickUp sync...');
     const initialSyncTimeout = setTimeout(() => {
@@ -699,6 +702,7 @@ export function useClickUpSync(config = {}) {
 
     // Cleanup on unmount or dependency change
     return () => {
+      syncNowRef.current = null;
       clearTimeout(initialSyncTimeout);
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
@@ -844,8 +848,10 @@ export function useClickUpSync(config = {}) {
   // Handle reconnection - trigger a sync
   useEffect(() => {
     if (wasOffline && isOnline && enabled) {
-      logger.info('Connection restored');
-      // Sync triggering on reconnect is wired up separately (AUDIT A-002).
+      logger.info('Connection restored - syncing now');
+      // Short delay so the network is fully up before the first request
+      const t = setTimeout(() => syncNowRef.current?.(), 1000);
+      return () => clearTimeout(t);
     }
   }, [wasOffline, isOnline, enabled]);
 
