@@ -176,6 +176,7 @@ const ProjectBreakdownCard = ({ theme }) => {
     .map(([name, data]) => ({
       name,
       color: data.color || '#3b82f6',
+      tracked: data.tracked !== false,
       totalTasks: data.totalTasks || 0,
       completedTasks: data.completedTasks || 0,
       trackedToday: data.trackedToday || 0,
@@ -186,7 +187,9 @@ const ProjectBreakdownCard = ({ theme }) => {
         count: statusData.count,
         tasks: statusData.tasks || [],
       })),
-    }));
+    }))
+    // Untracked work ("Other") always comes last when projects are set in Settings
+    .sort((a, b) => Number(!a.tracked) - Number(!b.tracked));
 
   // Show placeholder if no data
   const hasData = projects.length > 0;

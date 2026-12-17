@@ -6,6 +6,7 @@
 import { taskCacheV2 } from '../taskCacheV2';
 import { logger } from '../../utils/logger';
 import { isDoneStatus } from '../../utils/taskStatus';
+import { createProjectResolver, entryLocation, DEFAULT_PROJECT_COLOR } from '../../utils/trackedProjects';
 
 /**
  * Resolve a ClickUp custom field value to a human-readable string.
@@ -33,10 +34,13 @@ function resolveFieldValue(f) {
  * @param {Object} globalTaskCache - Pre-fetched task details cache (avoids duplicate API calls)
  * @param {Set<string>|null} monitoredMemberIds - only these members appear as assignees
  * @param {Object|null} statusRules - settings.clickup.statusRules (which statuses count as done)
+ * @param {Array|null} trackedProjects - settings.clickup.projectsToTrack; when set, work is grouped
+ *   under those lists/folders (display name + color from Settings) and the rest under "Other"
  * @returns {Object} Project breakdown with status pills
  */
-export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {}, monitoredMemberIds = null, statusRules = null) {
+export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {}, monitoredMemberIds = null, statusRules = null, trackedProjects = null) {
   const projects = {};
+  const resolveProject = createProjectResolver(trackedProjects);
 
   // Debug: Log ALL unique list names seen in time entries to diagnose missing projects
   if (timeEntries.length > 0) {
@@ -62,9 +66,9 @@ export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {},
     // Use time entry directly - has all needed data via task_location and task.status
     // Fall back to cached task's list name if task_location is missing (some ClickUp lists omit it)
     const cachedTaskForProject = globalTaskCache[taskId] || taskCacheV2.get(taskId);
-    const projectName = entry.task_location?.list_name
-      || cachedTaskForProject?.list?.name
-      || 'Unknown';
+    const location = entryLocation(entry, cachedTaskForProject);
+    const resolved = resolveProject ? resolveProject(location) : null;
+    const projectName = resolved ? resolved.key : (location.listName || 'Unknown');
     const statusName = entry.task?.status?.status || cachedTaskForProject?.status?.status || 'unknown';
     const statusType = entry.task?.status?.type || cachedTaskForProject?.status?.type || '';
 
@@ -110,7 +114,8 @@ export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {},
       if (!projects[projectName]) {
         projects[projectName] = {
           name: projectName,
-          color: '#3b82f6',
+          color: resolved?.color || DEFAULT_PROJECT_COLOR,
+          tracked: resolved ? resolved.tracked : true,
           trackedToday: 0,
           totalTasks: new Set(),
           completedTasks: 0,

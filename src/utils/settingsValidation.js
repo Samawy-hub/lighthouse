@@ -4,6 +4,8 @@
  * Validation functions for settings values and API key verification
  */
 
+import { normalizeTrackedProjects } from './trackedProjects';
+
 /**
  * Validate ClickUp API key by calling the /user endpoint
  *
@@ -179,6 +181,14 @@ export function sanitizeSettings(settings, defaults) {
     let min = valid(stored.minDailyHours) ? stored.minDailyHours : Math.min(defaults.schedule.minDailyHours, max);
     if (min > max) min = max;
     sanitized.schedule = { ...sanitized.schedule, minDailyHours: min, maxDailyHours: max, dailyTargetHours: max };
+  }
+
+  // Tracked projects: older settings stored plain list IDs. Keep them as list entries.
+  if (sanitized.clickup && 'projectsToTrack' in sanitized.clickup) {
+    sanitized.clickup = {
+      ...sanitized.clickup,
+      projectsToTrack: normalizeTrackedProjects(sanitized.clickup.projectsToTrack),
+    };
   }
 
   return sanitized;

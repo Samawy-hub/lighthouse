@@ -29,7 +29,8 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
 import { useIsAdmin } from '../../stores/useAppStore';
-import { fetchTeamMembers, fetchClickUpLists } from '../../utils/clickupHelpers';
+import { fetchTeamMembers } from '../../utils/clickupHelpers';
+import TrackedProjectsEditor from '../settings/TrackedProjectsEditor';
 import { hexToRgba } from '../../utils/colorHelpers';
 import { lockScroll, unlockScroll } from '../../utils/scrollLock';
 import { getAdaptiveFontFamily } from '../../utils/typography';
@@ -170,10 +171,6 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
   const [membersError, setMembersError] = useState(null);
 
-  // ClickUp projects/lists state
-  const [clickUpLists, setClickUpLists] = useState([]);
-  const [isLoadingLists, setIsLoadingLists] = useState(false);
-  const [listsError, setListsError] = useState(null);
 
   // Handle ESC key and body scroll lock
   useEffect(() => {
@@ -324,22 +321,6 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
       setApiValidation({ status: 'idle', message: '', user: null });
       showToast('Settings reset to defaults');
     }
-  };
-
-  const handleFetchLists = async () => {
-    if (!settings.clickup.apiKey || !settings.clickup.teamId) { setListsError('API key and Team ID required'); return; }
-    setIsLoadingLists(true);
-    setListsError(null);
-    try {
-      const lists = await fetchClickUpLists(settings.clickup.apiKey, settings.clickup.teamId);
-      setClickUpLists(lists);
-    } catch (error) { setListsError(error.message); }
-    finally { setIsLoadingLists(false); }
-  };
-
-  const handleToggleProject = (listId, checked) => {
-    const cur = settings.clickup?.projectsToTrack || [];
-    updateSettings({ clickup: { ...settings.clickup, projectsToTrack: checked ? [...cur, listId] : cur.filter(id => id !== listId) } });
   };
 
   const handleFetchMembers = async () => {
@@ -548,31 +529,15 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
               {/* Projects to Track */}
               <div>
                 <FieldLabel theme={theme}>Projects to Track</FieldLabel>
-                <FieldHint theme={theme}>Select ClickUp lists to monitor in the dashboard</FieldHint>
+                <FieldHint theme={theme}>Lists or folders the dashboard groups work under. Give each one a display name and color.</FieldHint>
                 <div style={{ marginTop: '12px' }}>
-                  <PrimaryButton onClick={handleFetchLists} disabled={isLoadingLists || !settings.clickup.apiKey || !settings.clickup.teamId} small>
-                    {isLoadingLists ? 'Loading...' : 'Load Projects from ClickUp'}
-                  </PrimaryButton>
+                  <TrackedProjectsEditor
+                    value={settings.clickup?.projectsToTrack}
+                    onChange={(projectsToTrack) => updateSettings({ clickup: { ...settings.clickup, projectsToTrack } })}
+                    apiKey={settings.clickup.apiKey}
+                    teamId={settings.clickup.teamId}
+                  />
                 </div>
-                {listsError && <div style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '13px', background: 'rgba(239,68,68,0.1)', color: '#EF4444', marginTop: '12px' }}>{listsError}</div>}
-                {clickUpLists.length > 0 && (
-                  <div style={{ background: 'var(--color-inner-bg)', border: `1px solid var(--color-border)`, borderRadius: '8px', padding: '12px', maxHeight: 'min(280px, 40vh)', overflowY: 'auto', marginTop: '12px' }}>
-                    {clickUpLists.map((list) => {
-                      const isSelected = (settings.clickup?.projectsToTrack || []).includes(list.id);
-                      return (
-                        <div key={list.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px', borderRadius: '6px', marginBottom: '4px', background: isSelected ? 'var(--color-accent-subtle-sm)' : 'transparent', cursor: 'pointer' }}
-                          onClick={() => handleToggleProject(list.id, !isSelected)}>
-                          <input type="checkbox" checked={isSelected} onChange={(e) => handleToggleProject(list.id, e.target.checked)} style={{ cursor: 'pointer' }} />
-                          <div style={{ flex: 1 }}>
-                            <span style={{ fontSize: '14px', color: 'var(--color-text)' }}>{list.name}</span>
-                            {list.folder && <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginLeft: '8px' }}>({list.folder})</span>}
-                          </div>
-                          <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>{list.task_count} tasks</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
 
               {/* Leave & WFH List IDs */}
