@@ -11,7 +11,7 @@
  * - Display Preferences
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { logger } from '../../utils/logger';
 import { useSettings } from '../../hooks/useSettings';
 import { useTheme } from '../../hooks/useTheme';
@@ -34,6 +34,7 @@ import { hexToRgba } from '../../utils/colorHelpers';
 import { lockScroll, unlockScroll } from '../../utils/scrollLock';
 import { getAdaptiveFontFamily } from '../../utils/typography';
 import { getHoursBand } from '../../utils/hoursBand';
+import StatusRulesEditor from '../settings/StatusRulesEditor';
 
 // Egyptian Public Holidays 2026
 const EGYPTIAN_HOLIDAYS_2026 = [
@@ -143,6 +144,11 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
   const { settings, updateSettings, resetSettings } = useSettings();
   const { isMobile } = useWindowSize();
   const storeMembers = useAppStore(state => state.members);
+  const projectBreakdown = useAppStore(state => state.projectBreakdown);
+  const seenStatuses = useMemo(
+    () => Object.values(projectBreakdown || {}).flatMap((p) => Object.keys(p?.statuses || {})),
+    [projectBreakdown]
+  );
   const isAdmin = useIsAdmin();
   const auditLogs = useLiveQuery(
     () => db.auditLogs.orderBy('login_time').reverse().limit(200).toArray(),
@@ -841,6 +847,13 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                   </div>
                 );
               })}
+
+              {/* Task statuses: which count as done (AUDIT A-010) */}
+              <StatusRulesEditor
+                value={settings.clickup.statusRules}
+                onChange={(statusRules) => updateSettings({ clickup: { ...settings.clickup, statusRules } })}
+                seenStatuses={seenStatuses}
+              />
 
               {/* Task Baseline */}
               <div style={{ padding: '16px', background: 'var(--color-inner-bg)', borderRadius: '10px', border: `1px solid var(--color-border)` }}>
