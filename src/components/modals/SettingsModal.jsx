@@ -33,6 +33,7 @@ import { fetchTeamMembers, fetchClickUpLists } from '../../utils/clickupHelpers'
 import { hexToRgba } from '../../utils/colorHelpers';
 import { lockScroll, unlockScroll } from '../../utils/scrollLock';
 import { getAdaptiveFontFamily } from '../../utils/typography';
+import { getHoursBand } from '../../utils/hoursBand';
 
 // Egyptian Public Holidays 2026
 const EGYPTIAN_HOLIDAYS_2026 = [
@@ -1002,13 +1003,28 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                     style={inputStyle(theme, '150px')} />
                 </div>
                 <div>
-                  <FieldLabel theme={theme}>Daily Target</FieldLabel>
+                  <FieldLabel theme={theme}>Daily Hours (min to max)</FieldLabel>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <input type="number" min="1" max="24" step="0.5" value={settings.schedule.dailyTargetHours}
-                      onChange={(e) => updateSettings({ schedule: { ...settings.schedule, dailyTargetHours: parseFloat(e.target.value) || 6.5 } })}
-                      style={inputStyle(theme, '80px')} />
+                    <input type="number" min="0.5" max="24" step="0.25" aria-label="Minimum daily hours"
+                      value={getHoursBand(settings.schedule).min}
+                      onChange={(e) => {
+                        const max = getHoursBand(settings.schedule).max;
+                        const min = Math.min(parseFloat(e.target.value) || max, max);
+                        updateSettings({ schedule: { ...settings.schedule, minDailyHours: min } });
+                      }}
+                      style={inputStyle(theme, '70px')} />
+                    <span style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>to</span>
+                    <input type="number" min="0.5" max="24" step="0.25" aria-label="Maximum daily hours"
+                      value={getHoursBand(settings.schedule).max}
+                      onChange={(e) => {
+                        const band = getHoursBand(settings.schedule);
+                        const max = parseFloat(e.target.value) || band.max;
+                        updateSettings({ schedule: { ...settings.schedule, maxDailyHours: max, dailyTargetHours: max, minDailyHours: Math.min(band.min, max) } });
+                      }}
+                      style={inputStyle(theme, '70px')} />
                     <span style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>hours</span>
                   </div>
+                  <div style={{ fontSize: '11px', marginTop: '4px', color: 'var(--color-text-muted)' }}>Below min is under target, above max is overtime.</div>
                 </div>
               </div>
 
