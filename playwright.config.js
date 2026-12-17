@@ -38,6 +38,9 @@ export default defineConfig({
     /* Base URL to use in actions like `await page.goto('/')` */
     baseURL: 'http://localhost:5173',
 
+    /* Business logic runs on Cairo time; pin the browser to it on any machine */
+    timezoneId: 'Africa/Cairo',
+
     /* Pre-populated browser state so tests don't need API on first load */
     storageState: STORAGE_STATE_PATH,
 
