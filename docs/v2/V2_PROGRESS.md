@@ -106,6 +106,8 @@ Phase 3 self-review:
   rows), "At risk" filter and marks in the task list
 - [x] Docs (CLAUDE.md, D-017, audit status); Gate; merge
 
+Phase 4 gate (2026-12-17): unit 439/439 (TZ=Africa/Cairo), build OK, e2e 10/10, secret scan passed.
+
 Phase 4 self-review:
 - New ClickUp calls are GET only (open team tasks, bulk time in status, time entries); the read-only guard is unchanged.
 - Checked against the live workspace with aggregate counts only (open assigned tasks, how many have due dates or
