@@ -54,3 +54,4 @@ tests/results/
 *.json.gz
 .claude/settings.local.json
 playwright-report/
+docs/audit-screens/

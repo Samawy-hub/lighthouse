@@ -49,3 +49,17 @@ Checked with grep that nothing in the app, build or test config references them:
 - **Decision:** the numeric ClickUp user IDs in `defaults.js` (seed list of monitored members) and `authService.js` (admin) stay for now; names were removed.
 - **Why:** browser settings do not carry over to the new site address, so the seed list is what makes the app show the right members on first sign-in. Removing it now would show everyone in the workspace and use more API calls.
 - **Follow-up:** Phase 3.4 makes members and the admin settings-driven, then the seed list and test IDs become fictional.
+
+## D-010 Hosting: Cloudflare Workers for the backend (Phase 1.9)
+- **Options checked (2026-12-17):**
+  - Cloudflare Workers, free plan: 100 000 requests/day, Cron Triggers included (5 per account), encrypted secrets,
+    KV/D1 for small storage, 50 outbound requests per invocation (one poll needs about 10–18).
+  - Firebase: Cloud Functions, scheduled ones included, require the pay-as-you-go Blaze plan. The plan forbids paid
+    services, so Firebase is out for the backend.
+  - GitHub Pages + separate backend: Pages stays fine for the static app but cannot hold a secret or run a schedule.
+- **Decision:** backend in `server/` as a Cloudflare Worker (cron poller + read-only API + secret key). The static app
+  keeps deploying to GitHub Pages until Islam moves it; Cloudflare Pages/Workers static assets is the natural next
+  home. Nothing is deployed in this run (plan rule); `docs/DEPLOY.md` will hold the steps.
+- **Why:** free for one user, has schedules and secrets, simple, and Islam already uses Cloudflare at work.
+- **Reverse:** the server code keeps ClickUp access in one module, so moving to another host means rewriting the
+  entry point only.
