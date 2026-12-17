@@ -47,3 +47,45 @@ describe('ClickUp helpers report failures (A-001)', () => {
     await expect(service().getTimeEntries(0, 1, ['1'])).resolves.toEqual([]);
   });
 });
+
+describe('request budget and 429 back-off (A-030)', () => {
+  it('stops sending after a 429 until ClickUp’s reset time', async () => {
+    const headers = { get: (h) => (h === 'retry-after' ? '30' : null) };
+    const fetchMock = vi.fn(() => Promise.resolve({
+      ok: false, status: 429, statusText: 'Too Many Requests', headers, json: () => Promise.resolve({}),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const s = service();
+
+    await expect(s.getRunningTimer('1')).rejects.toMatchObject({ status: 429 });
+    await expect(s.getRunningTimer('2')).rejects.toMatchObject({ status: 429 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends again once the back-off time has passed', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => respond(200, { data: null })));
+    const s = service();
+    s.blockedUntil = Date.now() - 1;
+    await expect(s.getRunningTimer('1')).resolves.toBeNull();
+  });
+
+  it('fails fast instead of stalling when the minute budget is spent', async () => {
+    const fetchMock = vi.fn(() => respond(200, { data: null }));
+    vi.stubGlobal('fetch', fetchMock);
+    const s = service();
+    s.recentRequests = Array(s.maxPerMinute).fill(Date.now());
+
+    await expect(s.getRunningTimer('1')).rejects.toMatchObject({ status: 429 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('waits briefly when the budget frees up soon', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => respond(200, { data: null })));
+    const s = service();
+    s.delay = vi.fn(async () => { s.recentRequests = []; });
+    s.recentRequests = Array(s.maxPerMinute).fill(Date.now() - 59000);
+
+    await expect(s.getRunningTimer('1')).resolves.toBeNull();
+    expect(s.delay).toHaveBeenCalledTimes(1);
+  });
+});

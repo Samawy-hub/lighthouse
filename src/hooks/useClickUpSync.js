@@ -668,7 +668,9 @@ export function useClickUpSync(config = {}) {
         logger.error('Sync failed:', error.message);
 
         // Handle network errors gracefully
-        if (error.message?.includes('Failed to fetch') || error.message?.includes('Network')) {
+        if (error.status === 429) {
+          setSyncError('ClickUp rate limit - showing last data, retrying...');
+        } else if (error.message?.includes('Failed to fetch') || error.message?.includes('Network')) {
           logger.warn('Network error - will retry on next sync interval');
           setSyncError('Network error - retrying...');
         } else {
