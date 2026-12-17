@@ -256,6 +256,17 @@ Status after Phase 2: fixed with tests — A-001, A-030, A-040, A-011, A-017, A-
 baseline fixes found while fixing A-001 (a failed history fetch no longer replaces the stored baseline; the baseline
 groups work by local day, not UTC day). The rest is scheduled in Phases 3, 5 and 7 as listed.
 
+Status after Phase 3: fixed with tests — A-010 (status type + Settings mapping, also on project cards), A-012
+(hours band 6–6.5 h, overtime against max × days), A-013 / A-014 / A-015 (leave, half day, zero working days),
+A-016 (compliance minutes, clipped to the range), A-019 (team completion denominator), A-020 (truth checker loads
+members, prints no key), A-073 (no member IDs in code; admin from the ClickUp role). Found and fixed in Phase 3:
+A-075 below, the project picker that could never load folders (D-014), and the score detail modal that showed
+40/20/30/10 whatever the Settings weights were.
+
+- **A-075 — Settings changes did not reach the dashboard until reload — High → fixed in Phase 3.** Each
+  `useSettings()` call held its own copy, so the Settings modal, the sync hook and `App.jsx` disagreed. Now one
+  shared store (`useSyncExternalStore`) with a `storage` listener for other tabs.
+
 | # | Finding | Severity | Phase |
 | --- | --- | --- | --- |
 | 1 | A-001 failures shown as "No activity" | Critical | 2 |

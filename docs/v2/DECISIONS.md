@@ -63,3 +63,46 @@ Checked with grep that nothing in the app, build or test config references them:
 - **Why:** free for one user, has schedules and secrets, simple, and Islam already uses Cloudflare at work.
 - **Reverse:** the server code keeps ClickUp access in one module, so moving to another host means rewriting the
   entry point only.
+
+## D-011 How task statuses count as done (Phase 3, A-010)
+- **Decision:** one rule for member scores and project cards (`utils/taskStatus.js`), in this order: a per-status
+  choice in Settings → excluded words (stop, stopped, hold, on hold, help, block, blocked, as whole words) →
+  exact names complete / completed / done / closed → ClickUp status type `closed` or `done` → (no type) names
+  with complete / done / ready → in progress.
+- **Why:** the old rule matched names only, so "ready for review" counted as finished and "published" did not.
+  The workspace's status types (read-only, Dec 17) put ready, published, finished, uploaded, delivered under
+  `closed` and author review, qc under `done`, which the type rule covers with no per-name setup.
+- **Reverse:** Settings → Score → Task statuses: set any status to Done, In progress or Excluded, or untick a type.
+
+## D-012 Half-day leave (Phase 3, A-014)
+- **Decision:** a one-day leave counts 0.5 when Requested Days is below 1, or the request type or a tag contains
+  the word "half" or "نصف". Two leaves on the same day never count more than one day.
+- **Why:** the leave list has no dedicated half-day field; these are the markers already used.
+- **Reverse:** `syncLeaveAndWfh` in `orchestrator.js` sets `dayFraction`; remove it to count every leave as a full day.
+
+## D-013 Zero working days (Phase 3, A-013 / A-015)
+- **Decision:** a range with no working day for a member (weekend, holiday, full leave) has a zero target. No work
+  scores 0, any work counts in full, and the card says "No working day". The old code forced at least one day.
+- **Reverse:** `calculateWorkingDays` minimum and the `ratioOf` guard in `scoreCalculation.js`.
+
+## D-014 Tracked projects group by list or folder, the rest under "Other" (Phase 3.2)
+- **Decision:** `clickup.projectsToTrack` entries are lists or folders with a display name and color. A list
+  match wins over its folder. Work outside them shows under "Other" (last) so no hours disappear. With nothing
+  set, cards keep grouping by list name, so the dashboard looks the same until Islam adds projects.
+- **Also:** the old "Load Projects" button read folders from `/team/{id}/space`, which never returns them; the new
+  picker loads spaces, folders and lists with read-only GET calls.
+- **Reverse:** remove the entries in Settings, or hide "Other" in `ProjectBreakdownCard.jsx`.
+
+## D-015 Members and admin without IDs in code (Phase 3.4, ends D-009)
+- **Decision:** `team.membersToMonitor` defaults to empty (everyone in the workspace); members are picked in
+  Settings → Team. App admin = ClickUp workspace owner (role 1) or admin (role 2). Test fixtures use fictional IDs.
+- **Cost:** on the first sign-in at a new site address (fresh browser storage) the dashboard shows every workspace
+  member until members are picked in Settings → Team. The handoff note says so.
+- **Reverse:** put IDs back in `defaults.js` or set them in Settings.
+
+## D-016 Score modes (Phase 3.3)
+- **Decision:** `score.mode` = `classic` (default, unchanged numbers), `v2` (40/15/35/10 against the 6 h minimum)
+  or `indicators` (no combined score; headline = hours against the minimum). The "moved forward a status" half
+  credit from SCORE_ANALYSIS is not in v2 yet: it needs each task's status history, one extra request per task.
+  Phase 4 (at-risk tasks) reads that history and can add it if the request cost is acceptable.
+- **Reverse:** Settings → Score → Score formula → Classic.
