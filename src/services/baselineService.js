@@ -110,8 +110,9 @@ async function fetch3MonthTimeEntries(assigneeIds) {
     logger.info(`Received ${allTimeEntries.length} time entries for baseline calculation (3 chunks)`);
     return allTimeEntries;
   } catch (error) {
+    // Re-throw: an empty history would be saved as the baseline for a whole day
     logger.error('Failed to fetch 3-month time entries:', error);
-    return [];
+    throw error;
   }
 }
 
@@ -194,8 +195,10 @@ export async function refreshBaseline(assigneeIds) {
     logger.info(`Baseline refreshed: avgTasksPerMember = ${avgTasks.toFixed(2)}`);
     return avgTasks;
   } catch (error) {
+    // Keep the last stored baseline and do not mark it fresh, so the next sync retries
     logger.error('Failed to refresh baseline:', error);
-    return DEFAULT_AVG_TASKS;
+    const previous = await getBaseline('avgTasksPerMember');
+    return previous ?? DEFAULT_AVG_TASKS;
   }
 }
 
