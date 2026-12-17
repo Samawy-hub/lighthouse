@@ -378,3 +378,21 @@ describe('WORK_SCHEDULE', () => {
     expect(WORK_SCHEDULE.END_HOUR).toBe(18);
   });
 });
+
+describe('calculateMemberScore without weights (A-018)', () => {
+  it('uses the default 40/20/30/10 weights instead of returning NaN', () => {
+    const withDefaults = calculateMemberScore({ tracked: 6.5, tasks: 3, done: 3, complianceHours: 6.5, avgTasksBaseline: 3 });
+    expect(withDefaults.total).toBe(100);
+    expect(withDefaults.breakdown.tracked.weight).toBe(40);
+  });
+
+  it('gives the same result as passing the defaults explicitly', () => {
+    const input = { tracked: 6.2, tasks: 3, done: 2, complianceHours: 6.2, avgTasksBaseline: 3 };
+    expect(calculateMemberScore(input).total).toBe(calculateMemberScore({ ...input, weights: defaultWeights }).total);
+  });
+
+  it('fills a missing weight from the defaults', () => {
+    const r = calculateMemberScore({ tracked: 6.5, tasks: 3, done: 3, complianceHours: 6.5, avgTasksBaseline: 3, weights: { trackedTime: 0.4, tasksWorked: 0.2, tasksDone: 0.3 } });
+    expect(Number.isNaN(r.total)).toBe(false);
+  });
+});
