@@ -12,7 +12,7 @@ vi.mock('../../services/clickup', () => ({
   clickup: { calculateElapsedSeconds: vi.fn(() => null) },
 }));
 
-vi.mock('../../services/taskCache', () => ({
+vi.mock('../clickupTask', () => ({
   extractCustomFields: vi.fn(),
   extractPriority: vi.fn(),
   extractStatus: vi.fn(),

@@ -4,7 +4,7 @@
  */
 
 import { clickup } from '../clickup';
-import { extractCustomFields, extractPriority, extractStatus, extractStatusColor } from '../taskCache';
+import { extractCustomFields, extractPriority, extractStatus, extractStatusColor } from '../../utils/clickupTask';
 
 /**
  * Derive member status from running timer and time entries

@@ -16,7 +16,7 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 import { useAppStore } from '../stores/useAppStore';
-import { syncMemberData, initializeSync, isSyncInProgress, syncLeaveAndWfh } from '../services/clickupSync';
+import { syncMemberData, initializeSync, isSyncInProgress, syncLeaveAndWfh } from '../services/sync';
 import { bulkUpdateMembers, db, autoClearCache, pruneOldData } from '../db';
 import { logger } from '../utils/logger';
 import { getAvgTasksBaseline } from '../services/baselineService';

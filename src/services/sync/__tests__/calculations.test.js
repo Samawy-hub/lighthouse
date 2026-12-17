@@ -12,7 +12,7 @@ vi.mock('../../clickup', () => ({
   },
 }));
 
-vi.mock('../../taskCache', () => ({
+vi.mock('../../../utils/clickupTask', () => ({
   extractCustomFields: vi.fn(),
   extractPriority: vi.fn(),
   extractStatus: vi.fn(),
