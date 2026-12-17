@@ -680,7 +680,7 @@ export async function syncMemberData(members, avgTasksBaseline = 3, settings = n
     // Time entries already contain task.list.name (project), task.status, task.name
     // Pass monitored member IDs so avatars only show monitored members
     const monitoredMemberIds = new Set(members.map(m => String(m.clickUpId)));
-    let projectBreakdown = calculateFastProjectBreakdown(todayTimeEntries, globalTaskCache, monitoredMemberIds);
+    let projectBreakdown = calculateFastProjectBreakdown(todayTimeEntries, globalTaskCache, monitoredMemberIds, settings?.clickup?.statusRules);
     logger.debug(`Project breakdown from time entries: ${Object.keys(projectBreakdown).length} projects`);
 
     if (onProgress) {

@@ -5,6 +5,7 @@
 
 import { taskCacheV2 } from '../taskCacheV2';
 import { logger } from '../../utils/logger';
+import { isDoneStatus } from '../../utils/taskStatus';
 
 /**
  * Resolve a ClickUp custom field value to a human-readable string.
@@ -30,9 +31,11 @@ function resolveFieldValue(f) {
  * Uses entry.task_location.list_name for project info and enriches tasks from cache.
  * @param {Array} timeEntries - Time entries array
  * @param {Object} globalTaskCache - Pre-fetched task details cache (avoids duplicate API calls)
+ * @param {Set<string>|null} monitoredMemberIds - only these members appear as assignees
+ * @param {Object|null} statusRules - settings.clickup.statusRules (which statuses count as done)
  * @returns {Object} Project breakdown with status pills
  */
-export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {}, monitoredMemberIds = null) {
+export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {}, monitoredMemberIds = null, statusRules = null) {
   const projects = {};
 
   // Debug: Log ALL unique list names seen in time entries to diagnose missing projects
@@ -224,10 +227,8 @@ export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {},
             clickUpUrl: cachedTask?.url || `https://app.clickup.com/t/${taskId}`
           });
 
-          // Count completed tasks - use status.type === 'closed' as definitive indicator
-          const isCompleted = statusType === 'closed' ||
-                              statusName.toLowerCase().includes('complete') ||
-                              statusName.toLowerCase().includes('closed');
+          // Count completed tasks with the same rule as member cards (AUDIT A-010 / A-061)
+          const isCompleted = isDoneStatus({ status: statusName, type: statusType }, statusRules);
           if (isCompleted) {
             projects[projectName].completedTasks++;
           }
