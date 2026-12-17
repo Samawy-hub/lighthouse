@@ -56,8 +56,10 @@ const RiskTaskRow = ({ item, compact = false }) => {
         {item.assignees.slice(0, 3).map((a) => (
           <span
             key={a.id}
-            className="w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-semibold text-white border border-[var(--color-card-bg)]"
-            style={{ background: a.color || 'var(--color-accent)' }}
+            className="w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-semibold border border-[var(--color-card-bg)]"
+            style={a.color
+              ? { background: a.color, color: '#fff' }
+              : { background: 'var(--color-subtle-bg)', color: 'var(--color-text)' }}
           >
             {a.initials}
           </span>

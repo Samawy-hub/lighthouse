@@ -3,6 +3,7 @@ import MemberCard from './MemberCard';
 import Avatar from '../ui/Avatar';
 import StatusBadge from '../ui/StatusBadge';
 import { getTextFontStyle } from '../../utils/typography';
+import MemberRiskBadge from '../risk/MemberRiskBadge';
 
 // Format lastActiveDate as relative text
 // Compare using UTC dates to avoid timezone issues (e.g. 11:55 PM UTC = 1:55 AM local next day)
@@ -87,6 +88,8 @@ const CompactMemberRow = ({ member, theme, onClick }) => {
               : 'No activity today'
           }
         </div>
+        {/* Idle or away members can still own at-risk work, so the badge shows here too */}
+        <MemberRiskBadge clickUpId={member.clickUpId} theme={theme} />
       </div>
 
       {/* Status Badge */}
