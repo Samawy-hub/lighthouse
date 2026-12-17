@@ -126,6 +126,8 @@ Phase 4 self-review:
 - [x] 5.5 `docs/DEPLOY.md` in Arabic
 - [x] Docs (CLAUDE.md, D-018, audit status); Gate; merge
 
+Phase 5 gate (2026-12-17): unit 455/455 (TZ=Africa/Cairo), server 19/19, build OK, e2e 11/11, secret scan passed.
+
 Phase 5 self-review:
 - Default stays direct: the live app behaves as before until Islam sets the repository variables; e2e runs in direct.
 - Server tests send POST/PUT/PATCH/DELETE, other workspaces, unknown paths, wrong and missing tokens and other origins:
