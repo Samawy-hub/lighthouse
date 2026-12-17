@@ -36,8 +36,6 @@ export const DEFAULT_RISK_SETTINGS = {
   refreshMinutes: 15,
 };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 function intIn(value, min, max, fallback) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -157,6 +155,11 @@ const fmtHours = (ms) => {
 };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** True when the task is open, in a working status and could be at risk. */
+export function isRiskCandidate(task, riskSettings, statusRules) {
+  return !isParked(task, riskSettings || getRiskSettings(), statusRules);
+}
 
 function isParked(task, riskSettings, statusRules) {
   const status = task?.status || {};
@@ -380,4 +383,37 @@ export function riskTotals(items) {
   return t;
 }
 
-export const __test = { DAY_MS, isOnLeave, leaveEndKey };
+/**
+ * Build at-risk items from stored risk data (riskData.js) and the current settings.
+ * @param {Object|null} data - fetchRiskData() result
+ * @param {Object} opts
+ * @param {Object} opts.settings - app settings
+ * @param {Array} [opts.leaves] - db.leaves records (memberClickUpId, startDate, endDate, type, status)
+ * @param {Array<string>|null} [opts.memberIds] - monitored ClickUp user ids (null = everyone)
+ * @param {number} [opts.now]
+ */
+export function itemsFromRiskData(data, { settings, leaves = [], memberIds = null, now = Date.now() } = {}) {
+  if (!data?.tasks) return [];
+  const riskSettings = getRiskSettings(settings?.risk);
+  if (!riskSettings.enabled) return [];
+  const leavesByMember = new Map();
+  for (const l of leaves) {
+    const key = l?.memberClickUpId !== undefined && l?.memberClickUpId !== null ? String(l.memberClickUpId) : null;
+    if (!key) continue;
+    if (!leavesByMember.has(key)) leavesByMember.set(key, []);
+    leavesByMember.get(key).push(l);
+  }
+  return assessTasks(data.tasks, {
+    now,
+    riskSettings,
+    schedule: settings?.schedule,
+    statusRules: settings?.clickup?.statusRules,
+    lastTrackedAt: new Map(data.lastTracked || []),
+    trackingKnown: Boolean(data.trackingKnown),
+    statusSince: new Map(data.statusSince || []),
+    leavesByMember,
+    memberIds: memberIds && memberIds.length > 0 ? new Set(memberIds.map(String)) : null,
+  });
+}
+
+export const __test = { isOnLeave, leaveEndKey };

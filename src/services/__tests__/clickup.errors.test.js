@@ -89,3 +89,29 @@ describe('request budget and 429 back-off (A-030)', () => {
     expect(s.delay).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('at-risk requests (Phase 4)', () => {
+  it('getOpenTeamTasksPage asks for open tasks of the team and throws on failure', async () => {
+    const fetchMock = vi.fn(() => respond(200, { tasks: [{ id: 'a' }], last_page: false }));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await service().getOpenTeamTasksPage(['7', '8'], 2);
+    const url = decodeURIComponent(fetchMock.mock.calls[0][0]);
+    expect(url).toContain('/team/1/task?assignees[]=7&assignees[]=8&include_closed=false&subtasks=true&page=2');
+    expect(fetchMock.mock.calls[0][1].method).toBeUndefined();
+    expect(result).toEqual({ tasks: [{ id: 'a' }], hasMore: true });
+
+    vi.stubGlobal('fetch', vi.fn(() => respond(429, { err: 'Rate limit reached' })));
+    await expect(service().getOpenTeamTasksPage(['7'], 0)).rejects.toMatchObject({ status: 429 });
+  });
+
+  it('getBulkTimeInStatus sends at most 100 ids', async () => {
+    const fetchMock = vi.fn(() => respond(200, {}));
+    vi.stubGlobal('fetch', fetchMock);
+    const ids = Array.from({ length: 120 }, (_, i) => `t${i}`);
+    await service().getBulkTimeInStatus(ids);
+    const url = fetchMock.mock.calls[0][0];
+    expect(url).toContain('/task/bulk_time_in_status/task_ids?');
+    expect(url.match(/task_ids=/g)).toHaveLength(100);
+    expect(await service().getBulkTimeInStatus([])).toEqual({});
+  });
+});
