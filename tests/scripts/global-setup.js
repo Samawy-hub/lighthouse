@@ -18,6 +18,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const STORAGE_STATE_PATH = path.join(__dirname, '../../tests/results/storage-state.json');
 
 export default async function globalSetup() {
+  // The core e2e specs mock every ClickUp call, so pre-warming against the live
+  // API only costs a 2-minute timeout when no key is set. Opt in when needed:
+  //   LIGHTHOUSE_E2E_PREWARM=1 npx playwright test
+  if (process.env.LIGHTHOUSE_E2E_PREWARM !== '1') {
+    const fs = await import('fs');
+    fs.mkdirSync(path.dirname(STORAGE_STATE_PATH), { recursive: true });
+    fs.writeFileSync(STORAGE_STATE_PATH, JSON.stringify({ cookies: [], origins: [] }));
+    console.log('[global-setup] Skipping live pre-warm (set LIGHTHOUSE_E2E_PREWARM=1 to enable).');
+    return;
+  }
+
   console.log('\n[global-setup] Pre-warming app — waiting for first API sync...');
 
   const browser = await chromium.launch();
