@@ -43,3 +43,12 @@ test-results/
 # Misc
 nul
 .cache/
+
+# Secrets and local-only files (v2 Phase 0)
+*config*fixed*.json
+.env
+.env.*
+!.env.example
+.dev.vars
+tests/results/
+*.json.gz
