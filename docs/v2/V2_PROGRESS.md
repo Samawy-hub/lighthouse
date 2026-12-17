@@ -21,9 +21,14 @@ Branches: integration `v2` (from `main` @ `5765ff9`); one branch per phase named
 - [x] 0.6 Clutter: old plans to `docs/archive/`; removed debug specs, trace, scratch pages, duplicate fonts, local editor settings; untracked e2e storage state; icon generator moved under `scripts/`
 - [x] 0.7 `CLAUDE.md` rewritten as a product guide (v2 rules, 40/20/30/10, 6h–6.5h band, no personal data); deploy workflow no longer injects an API key at build time
 - [x] Extra (fixed while running the baseline): e2e Yesterday test uses the Quick Select dropdown; e2e global setup no longer calls live ClickUp unless `LIGHTHOUSE_E2E_PREWARM=1`
-- [ ] Phase Gate + self-review + merge into `v2`
+- [x] Extra (Islam, 2026-12-17): real team names replaced with fictional ones in tests, fixtures and comments; `README.md` added
+- [x] Phase Gate (unit 264/264, build OK, e2e 6/6) + self-review + merge into `v2`
 
-Self-review notes: see "Phase 0 self-review" below once the gate runs.
+Phase 0 self-review:
+- The only runtime code touched is a comment change in `defaults.js`, `authService.js`, `orchestrator.js`, `useAppStore.js`; behavior is unchanged.
+- Real ClickUp user IDs (numbers, no names) are still in `defaults.js`, `authService.js` (admin ID) and test fixtures. They keep the app working at the new address until Phase 3.4 makes members fully settings-driven (D-009).
+- Wider Playwright suites (`tests/visual`, `qa-*`, `verify-*`) are not in the gate. Grid and Leaves visual suites were run after the rename: 27/27.
+- Build still warns that the main chunk is over 500 KB (Phase 1.4).
 
 ## Phase 1 — Full audit (`v2-phase-1-audit`)
 
@@ -90,4 +95,4 @@ Self-review notes: see "Phase 0 self-review" below once the gate runs.
 
 | Date (Cairo) | Session | Done | Next |
 |---|---|---|---|
-| 2026-12-17 | 1 | Repo moved to Samawy-hub; Phase 0 tasks 0.1–0.7 | Phase 0 gate and merge, then Phase 1 |
+| 2026-12-17 | 1 | Repo moved to Samawy-hub; Phase 0 done and merged into `v2` | Phase 1 audit, starting with the No activity flicker |

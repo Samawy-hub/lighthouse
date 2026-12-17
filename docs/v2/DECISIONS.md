@@ -44,3 +44,8 @@ Checked with grep that nothing in the app, build or test config references them:
 - **Decision:** `.github/workflows/deploy.yml` no longer passes `VITE_CLICKUP_API_KEY` / `VITE_CLICKUP_TEAM_ID` into the production build.
 - **Why:** the app only reads those env values in dev mode (`import.meta.env.DEV` in `LoginScreen.jsx`); in production the key is entered on the login screen. Passing a secret into a public build is a leak risk for no benefit.
 - **Reverse:** restore the `env:` block in the build step.
+
+## D-009 ClickUp user IDs stay in code until Phase 3.4
+- **Decision:** the numeric ClickUp user IDs in `defaults.js` (seed list of monitored members) and `authService.js` (admin) stay for now; names were removed.
+- **Why:** browser settings do not carry over to the new site address, so the seed list is what makes the app show the right members on first sign-in. Removing it now would show everyone in the workspace and use more API calls.
+- **Follow-up:** Phase 3.4 makes members and the admin settings-driven, then the seed list and test IDs become fictional.
