@@ -419,4 +419,29 @@ test.describe('Core Flow — Dashboard', () => {
     await page.getByRole('button', { name: /📊 Score/ }).first().click();
     await expect(page.locator('[data-testid="status-rules-editor"]')).toBeVisible();
   });
+
+  // ── Test 9: Score mode switch changes the team card ─────────────────────
+  test('9. Switching the score formula to indicators updates the team card', async ({ page }) => {
+    await waitForDashboard(page);
+    const card = page.locator('[data-testid="overview-card-team-score"]').first();
+    if (!(await card.isVisible({ timeout: 3000 }).catch(() => false))) {
+      console.log('Team score card not visible — skipping');
+      return;
+    }
+    await expect(card).toHaveAttribute('data-score-mode', 'classic');
+    const btn = page.locator('[data-testid="settings-button"], button[title*="Settings" i], button[aria-label*="Settings" i]').first();
+    await btn.click();
+    const menuItem = page.getByRole('button', { name: /⚙️ Settings/ });
+    if (await menuItem.isVisible({ timeout: 800 }).catch(() => false)) await menuItem.click();
+    await page.getByRole('button', { name: /📊 Score/ }).first().click();
+    await page.locator('[data-testid="score-mode"] input[value="indicators"]').check();
+    await page.keyboard.press('Escape');
+    await expect(card).toHaveAttribute('data-score-mode', 'indicators');
+    await expect(card).toContainText('Team Hours');
+    // Projects editor is in the ClickUp tab
+    await btn.click();
+    if (await menuItem.isVisible({ timeout: 800 }).catch(() => false)) await menuItem.click();
+    await page.getByRole('button', { name: /ClickUp/ }).first().click();
+    await expect(page.locator('[data-testid="tracked-projects-editor"]')).toBeVisible();
+  });
 });
