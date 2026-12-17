@@ -125,3 +125,19 @@ Checked with grep that nothing in the app, build or test config references them:
   tasks, not for the tasks a member worked on in a range.
 - **Reverse:** Settings → At-risk → turn off; no request is made while it is off.
 
+## D-018 Backend and key safety (Phase 5)
+- **Decision:** a Cloudflare Worker in `server/` (no dependencies, tested with node:test) forwards allow-listed GET
+  requests to ClickUp with a key kept as a Worker secret. Single-user access: a random `lh_` token shown once by
+  `npm run token`; only its SHA-256 is stored (secret `ACCESS_TOKEN_SHA256`), compared in constant time; 10 wrong
+  tries from one address in 10 minutes are refused for the rest of the window. CORS only for `ALLOWED_ORIGINS`.
+- **Frontend:** `VITE_API_MODE` = `direct` (default, unchanged behavior) or `proxy`. In proxy mode the browser stores
+  the access token, not the ClickUp key. The token can only read allow-listed paths of one workspace and can be
+  replaced in one command. Cloudflare Access is the documented upgrade path.
+- **A-031:** the server shares identical answers for 10 s instead of a separate poller; a real single poller (cron
+  + storage) needs KV/D1 and changes the sync design, so it waits until the proxy is in use and the load is measured.
+- **A-076 (found in Phase 5):** Settings kept a second copy of the key and workspace ID in localStorage; removed,
+  Settings use the signed-in session, and an old copy is deleted on load.
+- **CSP (A-071):** added at build only (the dev server needs inline scripts). `style-src 'unsafe-inline'` stays because
+  React style objects and the inline font rule need it.
+- **Reverse:** set `VITE_API_MODE=direct` (or remove it) and rebuild; the server can stay running.
+

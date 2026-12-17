@@ -98,7 +98,11 @@ Date rules: "today" means `dateRange.preset === 'today'` or no start date. Range
 
 ## Deployment and security
 
-- Hosting today: GitHub Pages from `main`, `base: '/lighthouse/'`. The repo is public.
-- The ClickUp key is entered on the login screen and stored in the browser (IndexedDB). It is not bundled into the build: the deploy workflow passes no secrets, and the `VITE_CLICKUP_*` values in `.env.local` are read only in dev mode.
-- Because the key lives in the browser, anyone with access to that browser can read it. v2 Phase 5 moves the key to a small backend (proxy mode); until then the app runs in direct mode.
-- Hosting may move to Cloudflare or Firebase; v2 Phase 1.9 compares the options. Nothing is deployed by the executor.
+- Hosting today: GitHub Pages from `main`. The repo is public. Base path from `VITE_BASE` (default `/lighthouse/`, `/` on an own domain); the 404 redirect page is generated for it (`config/build.js`).
+- Two modes (`VITE_API_MODE`, read by `src/services/apiTransport.js`, which every ClickUp call goes through and which refuses any method but GET):
+  - `direct` (default): the browser calls ClickUp with the key typed at sign-in, kept in IndexedDB (`authUser`) on that device only. Settings keep no copy (A-076).
+  - `proxy`: the browser calls the Lighthouse API (`server/`, Cloudflare Worker) at `VITE_API_URL` with a Bearer access token; the ClickUp key is a Worker secret. Sign-in asks only for the token; the server names the workspace (`/api/config`).
+- The server forwards only allow-listed GET paths for its own workspace (`server/src/allowList.js`; keep it in step with new ClickUp calls), compares the token's SHA-256 in constant time, allows only `ALLOWED_ORIGINS`, and shares identical answers for `CACHE_SECONDS`.
+- The build adds a Content Security Policy: scripts from self only, data calls only to ClickUp (direct) or the API origin (proxy). Do not add inline scripts to `index.html`.
+- The deploy workflow passes no secrets; it reads `VITE_API_MODE`, `VITE_API_URL`, `VITE_BASE` from repository variables. Deploy steps in Arabic: `docs/DEPLOY.md`. Nothing is deployed by the executor.
+- Tests: `npm run test:server` (node:test, no dependencies) besides the unit and e2e suites.

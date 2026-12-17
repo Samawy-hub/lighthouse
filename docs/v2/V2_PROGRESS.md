@@ -119,12 +119,20 @@ Phase 4 self-review:
 
 ## Phase 5 — Small backend & key safety (`v2-phase-5-backend`)
 
-- [ ] 5.1 ClickUp proxy (GET allow-list)
-- [ ] 5.2 Single-user auth
-- [ ] 5.3 `VITE_API_MODE` direct/proxy
-- [ ] 5.4 Configurable `base`
-- [ ] 5.5 `docs/DEPLOY.md` in Arabic
-- [ ] Gate; merge
+- [x] 5.1 ClickUp proxy (GET allow-list, own workspace only, short shared cache for A-031)
+- [x] 5.2 Single-user auth (hashed token, constant-time compare, wrong-token limit, CORS)
+- [x] 5.3 `VITE_API_MODE` direct/proxy through one transport; proxy sign-in with a token; Settings keep no key (A-076)
+- [x] 5.4 Configurable `base` (`VITE_BASE`), generated 404 page, CSP at build (A-071), workflow reads repo variables
+- [x] 5.5 `docs/DEPLOY.md` in Arabic
+- [x] Docs (CLAUDE.md, D-018, audit status); Gate; merge
+
+Phase 5 self-review:
+- Default stays direct: the live app behaves as before until Islam sets the repository variables; e2e runs in direct.
+- Server tests send POST/PUT/PATCH/DELETE, other workspaces, unknown paths, wrong and missing tokens and other origins:
+  none reach ClickUp. The browser token is never forwarded; ClickUp's rate-limit headers are passed back.
+- Built page checked in a browser: no CSP violations on sign-in, Google Fonts load, deep-link redirect works.
+- No key, token or workspace ID in the repo: test values are placeholders (`pk_YOUR_KEY`, fictional IDs).
+- Not done: a server-side single poller (A-031, D-018); nothing deployed.
 
 ## Phase 6 — AI analysis of team chat (`v2-phase-6-chat`)
 
@@ -152,3 +160,4 @@ Phase 4 self-review:
 | 2026-12-17 | 1 | Phase 2 fixes merged (flicker, rate limits, read-only guard, midnight split, score inputs) | Phase 3: hours band, Settings-driven projects and members, score modes |
 | 2026-12-17 | 1 | Phase 3 merged (hours band, projects and members from Settings, score modes) | Phase 4: at-risk tasks |
 | 2026-12-17 | 1 | Phase 4 merged (at-risk rules, Needs attention panel, badge, filter, Settings tab) | Phase 5: small backend |
+| 2026-12-17 | 1 | Phase 5 merged (Worker proxy, token sign-in, CSP, base path, DEPLOY.md); Islam asked for a full design, brand and journey review | Design identity and full UX review (Phase 7, moved before 6) |
