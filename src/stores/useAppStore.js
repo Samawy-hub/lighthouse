@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { teamCompletion } from '../utils/teamCompletion';
 import { devtools } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
 import { calculateMemberScore } from '../utils/scoreCalculation';
@@ -206,10 +207,8 @@ export const useAppStore = create(devtools((set, get) => ({
       ? Math.min((totalTasks / taskBaseline) * 100, 100)
       : 0;
 
-    // 3. Completion Ratio: done / total tasks
-    const completionRatio = totalTasks > 0
-      ? (totalTasksDone / totalTasks) * 100
-      : 0;
+    // 3. Completion Ratio: done / tasks not excluded (same rule as members, AUDIT A-019)
+    const completionRatio = teamCompletion(members).ratio;
 
     // 4. Compliance Ratio: compliance hours / target (time within 8AM-6PM)
     const complianceRatio = totalTarget > 0
@@ -352,7 +351,7 @@ export const useAppStore = create(devtools((set, get) => ({
 
     const timeRatio = totalTarget > 0 ? Math.min((totalTracked / totalTarget) * 100, 100) : 0;
     const workloadRatio = taskBaseline > 0 ? Math.min((totalTasks / taskBaseline) * 100, 100) : 0;
-    const completionRatio = totalTasks > 0 ? (totalTasksDone / totalTasks) * 100 : 0;
+    const completionRatio = teamCompletion(members).ratio; // AUDIT A-019
     const complianceRatio = totalTarget > 0 ? Math.min((totalComplianceHours / totalTarget) * 100, 100) : 0;
 
     const timeScore = (timeRatio / 100) * (WEIGHTS.TIME * 100);

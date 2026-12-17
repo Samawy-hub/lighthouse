@@ -4,6 +4,7 @@ import { formatHoursToHM } from '../../utils/timeFormat';
 import { useWindowSize } from '../../hooks/useWindowSize';
 import ModalShell, { ModalHero, ModalSection, StatRow, ProgressBar, EmptyState } from './ModalShell';
 import { memberHoursBand, hoursBandColor, hoursBandLabel } from '../../utils/hoursBand';
+import { teamCompletion } from '../../utils/teamCompletion';
 
 /**
  * Dashboard Detail Modal - Shows detailed breakdowns for Time/Tasks/Score cards
@@ -79,12 +80,12 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
       name: m.name,
       done: m.done || 0,
       total: m.tasks || 0,
-      percent: m.tasks > 0 ? Math.round(((m.done || 0) / m.tasks) * 100) : 0
+      percent: teamCompletion([m]).denominator > 0 ? Math.round(teamCompletion([m]).ratio) : 0
     })).sort((a, b) => b.done - a.done);
 
     const totalDone = memberBreakdown.reduce((sum, m) => sum + m.done, 0);
     const totalTasks = memberBreakdown.reduce((sum, m) => sum + m.total, 0);
-    const progress = totalTasks > 0 ? Math.min((totalDone / totalTasks) * 100, 100) : 0;
+    const progress = teamCompletion(members).ratio; // AUDIT A-019
     const avgTasksPerMember = members.length > 0 && workingDays > 0 ? (totalTasks / members.length / workingDays) : 0;
 
     return { totalDone, totalTasks, progress, memberBreakdown, inProgress: totalTasks - totalDone, avgTasksPerMember, workingDays };

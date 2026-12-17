@@ -121,6 +121,7 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
     tracked,
     tasks: totalTasks,
     done: completedTasks,
+    completionDenominator, // tasks minus excluded ones (team completion uses it, AUDIT A-019)
     completionDenominator,
     complianceHours,
     avgTasksBaseline,

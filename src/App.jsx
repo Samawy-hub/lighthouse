@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { useTheme } from './hooks/useTheme';
 import { memberHoursBand } from './utils/hoursBand';
+import { teamCompletion } from './utils/teamCompletion';
 import { useAppStore } from './stores/useAppStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -212,7 +213,7 @@ function App() {
     const timeRatio = totalTarget > 0 ? Math.min((totalTracked / totalTarget) * 100, 100) : 0;
     const taskBaseline = filteredMembers.length * (teamBaseline || 3) * workingDays;
     const workloadRatio = taskBaseline > 0 ? Math.min((totalTasks / taskBaseline) * 100, 100) : 0;
-    const completionRatio = totalTasks > 0 ? (totalTasksDone / totalTasks) * 100 : 0;
+    const completionRatio = teamCompletion(filteredMembers).ratio; // AUDIT A-019
     const complianceRatio = totalTarget > 0 ? Math.min((totalComplianceHours / totalTarget) * 100, 100) : 0;
 
     const W = scoreWeights ? {
