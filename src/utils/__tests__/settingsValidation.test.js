@@ -183,7 +183,8 @@ describe('sanitizeSettings with DEFAULT_SETTINGS', () => {
     expect(result.schedule.dailyTargetHours).toBe(6.5);
     expect(result.thresholds.offlineMinutes).toBe(60);
     expect(result.sync.intervalMs).toBe(30000);
-    expect(result.team.membersToMonitor).toHaveLength(8);
+    // No member IDs ship in code (PLAN 3.4): empty means everyone in the workspace
+    expect(result.team.membersToMonitor).toEqual([]);
   });
 
   it('only team.membersToMonitor changed — all other fields remain default', () => {

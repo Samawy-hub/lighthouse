@@ -610,8 +610,28 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                     })}
                   </div>
                 )}
+                {selectedCount === 0 && (
+                  <p data-testid="members-empty-note" style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginTop: '8px' }}>
+                    No members picked: the dashboard shows everyone in the workspace. Pick members to show only them and to make each sync lighter.
+                  </p>
+                )}
+                {totalCount === 0 && selectedCount > 0 && (
+                  <div data-testid="monitored-members" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+                    {(settings.team?.membersToMonitor || []).map((memberId) => {
+                      const storeMember = storeMembers.find(m => String(m.clickUpId) === String(memberId) || String(m.id) === String(memberId));
+                      const memberName = storeMember?.name || `Member ${memberId}`;
+                      return (
+                        <span key={memberId} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 8px', borderRadius: '999px', border: '1px solid var(--color-border)', background: 'var(--color-inner-bg)', fontSize: '12px', color: 'var(--color-text)', fontFamily: getAdaptiveFontFamily(memberName) }}>
+                          {memberName}
+                          <button type="button" onClick={() => handleToggleMember(memberId, false)} aria-label={`Remove ${memberName}`}
+                            style={{ background: 'transparent', border: 'none', color: 'var(--color-text-muted)', cursor: 'pointer', fontSize: '12px', padding: 0 }}>✕</button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
                 {totalCount === 0 && !isLoadingMembers && (
-                  <p style={{ fontSize: '13px', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>Click "Load Members" to fetch team members from ClickUp</p>
+                  <p style={{ fontSize: '13px', color: 'var(--color-text-muted)', fontStyle: 'italic', marginTop: '8px' }}>Click "Load Members" to add or remove members from your ClickUp workspace</p>
                 )}
               </div>
 

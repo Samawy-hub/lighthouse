@@ -9,14 +9,14 @@ import { test as base, expect } from '@playwright/test';
 
 // The 8 monitored team members (from CLAUDE.md)
 const TEAM_MEMBERS = [
-  { id: 1, clickUpId: '87657591', name: 'Dalia Ismail', initials: 'DI', color: '#6366f1', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
-  { id: 2, clickUpId: '93604849', name: 'Amira Samir', initials: 'AS', color: '#8b5cf6', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
-  { id: 3, clickUpId: '93604850', name: 'Noha Mostafa', initials: 'NM', color: '#ec4899', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
-  { id: 4, clickUpId: '93604848', name: 'Nour Adel', initials: 'NA', color: '#f59e0b', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
-  { id: 5, clickUpId: '87650455', name: 'Ihab Omar', initials: 'IO', color: '#10b981', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
-  { id: 6, clickUpId: '87657592', name: 'Rima', initials: 'RI', color: '#3b82f6', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
-  { id: 7, clickUpId: '87657593', name: 'Sara Mahmoud', initials: 'SA', color: '#ef4444', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
-  { id: 8, clickUpId: '87708246', name: 'Mai Farid', initials: 'MF', color: '#14b8a6', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
+  { id: 1, clickUpId: '10000001', name: 'Dalia Ismail', initials: 'DI', color: '#6366f1', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
+  { id: 2, clickUpId: '10000002', name: 'Amira Samir', initials: 'AS', color: '#8b5cf6', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
+  { id: 3, clickUpId: '10000003', name: 'Noha Mostafa', initials: 'NM', color: '#ec4899', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
+  { id: 4, clickUpId: '10000004', name: 'Nour Adel', initials: 'NA', color: '#f59e0b', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
+  { id: 5, clickUpId: '10000005', name: 'Ihab Omar', initials: 'IO', color: '#10b981', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
+  { id: 6, clickUpId: '10000006', name: 'Rima', initials: 'RI', color: '#3b82f6', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
+  { id: 7, clickUpId: '10000007', name: 'Sara Mahmoud', initials: 'SA', color: '#ef4444', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
+  { id: 8, clickUpId: '10000008', name: 'Mai Farid', initials: 'MF', color: '#14b8a6', status: 'offline', trackedToday: 0, profilePicture: null, annualLeaveQuota: 30, wfhDaysPerMonth: 2 },
 ];
 
 /**

@@ -10,18 +10,9 @@ import { SCORE_WEIGHTS, WORK_SCHEDULE } from '../utils/scoreCalculation';
 export const DEFAULT_SETTINGS = {
   // Team Management
   team: {
-    // Seed list of monitored ClickUp user IDs (editable in Settings -> Team).
-    // Filtering to monitored members cuts API calls from ~100+ to ~16 per sync.
-    membersToMonitor: [
-      '87657591',
-      '93604849',
-      '93604850',
-      '93604848',
-      '87650455',
-      '87657592',
-      '87657593',
-      '87708246',
-    ],
+    // ClickUp user IDs shown on the dashboard, picked in Settings -> Team.
+    // Empty = everyone in the workspace. Picking members also cuts API calls per sync.
+    membersToMonitor: [],
     leaveQuotas: {}, // Per member annual leave days (per year)
     sickQuotas: {}, // Per member sick leave days (per year)
     bonusQuotas: {}, // Per member bonus leave days (per year)
