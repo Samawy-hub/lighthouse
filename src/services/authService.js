@@ -1,5 +1,6 @@
 import { db } from '../db';
 import { logger } from '../utils/logger';
+import { fetchClickUp } from './apiTransport';
 
 // ClickUp workspace roles: 1 = owner, 2 = admin, 3 = member, 4 = guest/viewer.
 // Owners and admins of the workspace are app admins (they see the audit log).
@@ -11,17 +12,13 @@ export function appRoleForClickUpRole(clickUpRole) {
   return ADMIN_CLICKUP_ROLES.has(Number(clickUpRole)) ? 'admin' : 'user';
 }
 
-const CLICKUP_API_BASE = 'https://api.clickup.com/api/v2';
-
 /**
  * Validate API key by calling ClickUp /user endpoint
  * @returns {{ valid: boolean, user: Object|null, error: string|null }}
  */
 async function fetchCurrentUser(apiKey) {
   try {
-    const res = await fetch(`${CLICKUP_API_BASE}/user`, {
-      headers: { 'Authorization': apiKey, 'Content-Type': 'application/json' }
-    });
+    const res = await fetchClickUp('/user', apiKey);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       return { valid: false, user: null, error: err.err || `API error: ${res.status}` };
@@ -39,9 +36,7 @@ async function fetchCurrentUser(apiKey) {
  */
 async function checkTeamMembership(apiKey, teamId, userId) {
   try {
-    const res = await fetch(`${CLICKUP_API_BASE}/team/${teamId}`, {
-      headers: { 'Authorization': apiKey, 'Content-Type': 'application/json' }
-    });
+    const res = await fetchClickUp(`/team/${teamId}`, apiKey);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       return { isMember: false, clickUpRole: null, error: err.err || `API error: ${res.status}` };

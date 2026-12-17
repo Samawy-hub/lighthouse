@@ -7,6 +7,7 @@
 import { normalizeTrackedProjects } from './trackedProjects';
 import { normalizeScoreMode } from './teamScore';
 import { getRiskSettings } from '../services/risk/atRisk';
+import { fetchClickUp } from '../services/apiTransport';
 
 /**
  * Validate ClickUp API key by calling the /user endpoint
@@ -20,13 +21,7 @@ export async function validateClickUpApiKey(apiKey) {
   }
 
   try {
-    const response = await fetch('https://api.clickup.com/api/v2/user', {
-      method: 'GET',
-      headers: {
-        'Authorization': apiKey,
-        'Content-Type': 'application/json',
-      },
-    });
+    const response = await fetchClickUp('/user', apiKey);
 
     if (!response.ok) {
       if (response.status === 401) {

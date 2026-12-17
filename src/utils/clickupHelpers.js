@@ -5,13 +5,11 @@
  */
 
 import { logger } from './logger';
+import { fetchClickUp } from '../services/apiTransport';
 
 async function clickUpGet(apiKey, path) {
-  // Read-only: this helper only ever issues GET requests.
-  const response = await fetch(`https://api.clickup.com/api/v2${path}`, {
-    method: 'GET',
-    headers: { Authorization: apiKey },
-  });
+  // Read-only: fetchClickUp only ever issues GET requests.
+  const response = await fetchClickUp(path, apiKey);
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}: ${response.statusText}`);
   }
@@ -87,12 +85,7 @@ export const fetchClickUpLists = async (apiKey, teamId) => {
  */
 export const fetchCustomFields = async (apiKey, listId) => {
   try {
-    const response = await fetch(
-      `https://api.clickup.com/api/v2/list/${listId}/field`,
-      {
-        headers: { Authorization: apiKey }
-      }
-    );
+    const response = await fetchClickUp(`/list/${listId}/field`, apiKey);
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -114,12 +107,7 @@ export const fetchCustomFields = async (apiKey, listId) => {
  */
 export const fetchTeamMembers = async (apiKey, teamId) => {
   try {
-    const response = await fetch(
-      `https://api.clickup.com/api/v2/team/${teamId}`,
-      {
-        headers: { Authorization: apiKey }
-      }
-    );
+    const response = await fetchClickUp(`/team/${teamId}`, apiKey);
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -151,12 +139,7 @@ export const fetchTeamMembers = async (apiKey, teamId) => {
  */
 export const getListName = async (apiKey, listId) => {
   try {
-    const response = await fetch(
-      `https://api.clickup.com/api/v2/list/${listId}`,
-      {
-        headers: { Authorization: apiKey }
-      }
-    );
+    const response = await fetchClickUp(`/list/${listId}`, apiKey);
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
