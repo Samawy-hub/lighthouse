@@ -14,7 +14,6 @@ export {
 
 // Project breakdown calculations
 export {
-  calculateProjectBreakdown,
   calculateFastProjectBreakdown
 } from './projects.js';
 
