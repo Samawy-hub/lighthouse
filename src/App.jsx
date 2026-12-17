@@ -6,6 +6,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './db';
 import { useClickUpSync } from './hooks/useClickUpSync';
+import { useAtRisk } from './hooks/useAtRisk';
+import AttentionPanel from './components/risk/AttentionPanel';
 import { useSettings } from './hooks/useSettings';
 import Header from './components/layout/Header';
 import MainTabs from './components/layout/MainTabs';
@@ -168,6 +170,9 @@ function App() {
     interval: settings.sync.intervalMs
   });
 
+  // At-risk tasks: own slower refresh (Settings -> At-risk)
+  useAtRisk({ enabled: auth.isAuthenticated && !!auth.apiKey, settings });
+
   // Initialize activeView from settings on mount
   useEffect(() => {
     if (settings?.display?.defaultView) {
@@ -305,6 +310,9 @@ function App() {
           {/* Dashboard Content */}
           {activeMainTab === 'dashboard' && (
             <>
+              {/* Needs attention: at-risk tasks (Settings -> At-risk) */}
+              <AttentionPanel theme={theme} enabled={settings?.risk?.enabled !== false} />
+
               {/* Grid View Content */}
               {activeView === 'grid' && (
                 <>
