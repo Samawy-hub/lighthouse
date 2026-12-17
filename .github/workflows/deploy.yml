@@ -30,7 +30,13 @@ jobs:
 
       - name: Build
         # No ClickUp key is passed to the build: the key is entered on the
-        # login screen and never bundled into the public site.
+        # login screen (direct mode) or kept on the Lighthouse API (proxy mode).
+        # Optional repository variables (Settings > Secrets and variables > Actions > Variables):
+        #   VITE_API_MODE = direct | proxy, VITE_API_URL = Lighthouse API address, VITE_BASE = /lighthouse/ or /
+        env:
+          VITE_API_MODE: ${{ vars.VITE_API_MODE }}
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          VITE_BASE: ${{ vars.VITE_BASE }}
         run: npm run build
 
       - name: Upload Pages artifact
