@@ -255,9 +255,10 @@ test.describe('Core Flow — Dashboard', () => {
     await dateBtn.click();
     await page.waitForTimeout(400);
 
-    const yesterdayBtn = page.locator('button').filter({ hasText: 'Yesterday' }).first();
-    await expect(yesterdayBtn).toBeVisible({ timeout: 3000 });
-    await yesterdayBtn.click();
+    // Presets live in the "Quick Select" dropdown (a native <select>).
+    const presetSelect = page.locator('select').filter({ has: page.locator('option[value="yesterday"]') }).first();
+    await expect(presetSelect).toBeVisible({ timeout: 3000 });
+    await presetSelect.selectOption('yesterday');
     await page.waitForTimeout(200);
 
     const applyBtn = page.locator('button').filter({ hasText: 'Apply' }).first();
