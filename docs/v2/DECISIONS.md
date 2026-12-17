@@ -141,3 +141,26 @@ Checked with grep that nothing in the app, build or test config references them:
   React style objects and the inline font rule need it.
 - **Reverse:** set `VITE_API_MODE=direct` (or remove it) and rebuild; the server can stay running.
 
+
+## D-019 Who uses the app, and its language (Islam, 2026-12-17)
+- **Decision (Islam):** the interface stays in English. Text that comes from ClickUp (task and list names, often
+  Arabic) keeps right-to-left rendering. Docs written for Islam (`DEPLOY.md`, `HANDOFF_AR.md`) stay in Arabic.
+- **Decision (Islam):** for now only Islam and his manager open the app; Islam is the main user. A team-facing phase
+  comes later, so "telling the team what is tracked" waits for that phase.
+- **Consequence:** the backend should accept one access token per person (Islam, manager) so each can be replaced
+  alone. Planned as a small change before the handoff; the plan fact "only user: Islam alone" now reads "Islam and his
+  manager".
+
+## D-020 Alerts: no push alerts for now (research, 2026-12-17; Islam can reopen)
+- **Question (Islam):** what can Lighthouse alert on that ClickUp does not already, without adding distraction?
+- **ClickUp already covers:** notifications for assignments, comments, mentions and status changes (inbox, email,
+  mobile push), due date reminders, and Automations on "due date arrives", "date is before/after", "time tracked"
+  (per person, any amount) and a schedule ("Every…").
+- **ClickUp does not cover (open or planned requests on its feedback board):** an "overdue" trigger, time tracked
+  passing the estimate, reminders to start or stop a timer, and anything across people or days: a member under 6 h or
+  over 6.5 h by the end of the day, nobody tracking since the morning, a timer left running overnight.
+- **Decision (default):** no push alerts now. What only Lighthouse can see already shows in the app (Needs attention,
+  member badges, hours band) and will be summed up in the weekly report. If a gap still hurts after the report, the
+  smallest next step is one end-of-day digest (under or over the band, timers left running) from the backend's
+  scheduled job, not per-event pushes.
+- **Reverse:** a digest needs the backend deployed (cron + Web Push or e-mail); revisit after Islam uses the report.

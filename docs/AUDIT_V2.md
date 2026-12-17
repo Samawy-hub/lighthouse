@@ -265,6 +265,8 @@ A-075 below, the project picker that could never load folders (D-014), and the s
 
 Status after Phase 5: A-070 (key can live on the server, proxy mode, D-018), A-071 (CSP at build) fixed with tests;
 A-031 eased by a 10 s shared answer on the server (full single poller deferred, D-018). Found and fixed: A-076 below.
+A-032 is still open (Low): the 10 s shared answer also covers timer calls, but the backend does not poll timers less
+often yet; it goes with the single poller.
 
 - **A-076 — Settings kept a second copy of the ClickUp key in localStorage — High → fixed in Phase 5.** The ClickUp tab
   had its own key and Team ID fields saved with the settings, next to the sign-in copy in IndexedDB. Settings now use

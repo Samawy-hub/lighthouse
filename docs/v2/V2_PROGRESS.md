@@ -141,8 +141,11 @@ Phase 5 self-review:
 - [ ] Design identity and brand page; two directions as dashboard mockups; Islam picks
 - [ ] Screens at 375 / 768 / 1440 px, both themes, with findings
 - [ ] User journey, navigation, status pill next to the name
-- [ ] Gaps: Ramadan hours, 2027 holidays, first run, accessibility, stale/error status, error reporting, weekly report,
+- [ ] Weekly report: user journey, screen flow, design (Islam, 2026-12-17)
+- [ ] Gaps: Ramadan hours, 2027 holidays, first run, accessibility, stale/error status, error reporting,
   real phone check, user guide and change log
+- [ ] Phase 1.6 guardrails carried over: RTL for ClickUp text, 44 px touch targets, empty / loading / error states,
+  A-050 / A-051 / A-052 / A-060 / A-061 / A-062 / A-044
 - [ ] Apply the chosen direction; Gate; merge
 
 ## Phase 6 — AI analysis of team chat (`v2-phase-6-chat`)
@@ -153,11 +156,12 @@ Phase 5 self-review:
 
 ## Phase 7 — UI/UX polish (`v2-phase-7-ux`)
 
-- [ ] Fixes from 1.6, highest impact first
-- [ ] Gate; merge
+Folded into `v2-phase-7-design` above (same findings, wider scope).
 
 ## Phase 8 — Final verification & handoff (`v2-phase-8-handoff`)
 
+- [ ] One access token per person on the backend (Islam, manager), D-019
+- [ ] Real-data check: the app's numbers for real days against ClickUp, read-only, results kept out of git
 - [ ] Full checks on `v2`
 - [ ] `docs/HANDOFF_AR.md`
 - [ ] PR `v2 → main` (not merged)

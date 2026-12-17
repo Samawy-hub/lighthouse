@@ -169,8 +169,10 @@ Islam asked for a full review, not only the three Phase 1.6 findings:
 - **Gaps found in the notes:** Ramadan working hours, 2027 public holidays, first-run guidance at a new address,
   accessibility (contrast, sizes, keyboard), clear stale / error status, free error reporting after launch, weekly
   report or export, a check on a real phone, a short user guide and a change log.
-- **Open questions for Islam:** interface language (Arabic, English or both), phone alerts, telling the team what the
-  app tracks.
+- **Weekly report (Islam, 2026-12-17):** designed as a product feature, with a user journey, a screen flow and a
+  finished design, shown next to the two directions.
+- **Answers from Islam (2026-12-17):** interface in English (D-019); only Islam and his manager use the app for now, the
+  team phase comes later (D-019); alerts only where ClickUp cannot help, researched in D-020 (default: none for now).
 
 ## Phase 7 — UI/UX polish  (`v2-phase-7-ux`)
 
