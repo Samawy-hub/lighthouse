@@ -61,9 +61,13 @@ export function calculateMemberScore({
   const effectiveTarget = TARGET_HOURS * workingDays;
   const effectiveTaskBaseline = avgTasksBaseline * workingDays;
 
+  // A range with no working day for this member (full leave, weekend) has a zero target:
+  // any work then counts in full, no work counts as zero, never NaN (AUDIT A-013 / A-015).
+  const ratioOf = (value, target) => (target > 0 ? Math.min(value / target, 1) : value > 0 ? 1 : 0);
+
   // 1. Tracked Time Score (40%)
   // min(tracked / (6.5 × workingDays), 1) × 40
-  const trackedRatio = Math.min(tracked / effectiveTarget, 1);
+  const trackedRatio = ratioOf(tracked, effectiveTarget);
   const trackedScore = trackedRatio * (TRACKED_TIME * 100);
 
   // 2. Tasks Worked Score (20%)
@@ -82,7 +86,7 @@ export function calculateMemberScore({
 
   // 4. Compliance Score (10%)
   // min(complianceHours / (6.5 × workingDays), 1) × 10
-  const complianceRatio = Math.min(complianceHours / effectiveTarget, 1);
+  const complianceRatio = ratioOf(complianceHours, effectiveTarget);
   const complianceScore = complianceRatio * (COMPLIANCE * 100);
 
   // Total score (max 100 — capped even if weights sum to more than 100%)
@@ -121,32 +125,45 @@ export function calculateMemberScore({
  *
  * @param {Array} timeEntries - Array of time entry objects with start/end timestamps
  * @param {Object} workSchedule - Optional work schedule from settings { startTime: "08:00", endTime: "18:00" }
+ * @param {{startMs:number,endMs:number}|null} range - Optional range; time outside it is ignored
  * @returns {number} Hours tracked within compliance window
  */
-export function calculateComplianceHours(timeEntries, workSchedule = null) {
+export function calculateComplianceHours(timeEntries, workSchedule = null, range = null) {
   if (!timeEntries || timeEntries.length === 0) {
     return 0;
   }
 
-  // Parse work hours from settings or use defaults
+  // Parse work hours from settings or use defaults. Minutes count too (AUDIT A-016):
+  // "08:30" starts the window at 8:30, not 8:00.
   let START_HOUR = WORK_SCHEDULE.START_HOUR;
+  let START_MINUTE = 0;
   let END_HOUR = WORK_SCHEDULE.END_HOUR;
+  let END_MINUTE = 0;
+
+  const parseTime = (value) => {
+    const [h, m] = String(value).split(':').map((p) => parseInt(p, 10));
+    return Number.isFinite(h) ? [h, Number.isFinite(m) ? m : 0] : null;
+  };
 
   if (workSchedule?.startTime && workSchedule?.endTime) {
-    // Parse "HH:MM" format to hour number
-    const startParts = workSchedule.startTime.split(':');
-    const endParts = workSchedule.endTime.split(':');
-    START_HOUR = parseInt(startParts[0], 10);
-    END_HOUR = parseInt(endParts[0], 10);
+    const start = parseTime(workSchedule.startTime);
+    const end = parseTime(workSchedule.endTime);
+    if (start && end) {
+      [START_HOUR, START_MINUTE] = start;
+      [END_HOUR, END_MINUTE] = end;
+    }
   }
 
   let totalComplianceMs = 0;
 
   timeEntries.forEach(entry => {
-    const startMs = parseInt(entry.start);
-    const endMs = entry.end ? parseInt(entry.end) : Date.now();
+    const rawStart = parseInt(entry.start);
+    const rawEnd = entry.end ? parseInt(entry.end) : Date.now();
+    // Clip to the selected range so a cross-midnight entry is not counted twice (AUDIT A-011)
+    const startMs = range ? Math.max(rawStart, range.startMs) : rawStart;
+    const endMs = range ? Math.min(rawEnd, range.endMs) : rawEnd;
 
-    if (isNaN(startMs) || isNaN(endMs)) return;
+    if (isNaN(startMs) || isNaN(endMs) || endMs <= startMs) return;
 
     // Iterate over each calendar day the entry spans so that entries crossing
     // midnight (e.g. 5 PM → 9 AM next day) correctly count compliance hours
@@ -158,10 +175,10 @@ export function calculateComplianceHours(timeEntries, workSchedule = null) {
     while (currentDay <= entryEnd) {
       // Get work window boundaries for this calendar day
       const workStart = new Date(currentDay);
-      workStart.setHours(START_HOUR, 0, 0, 0);
+      workStart.setHours(START_HOUR, START_MINUTE, 0, 0);
 
       const workEnd = new Date(currentDay);
-      workEnd.setHours(END_HOUR, 0, 0, 0);
+      workEnd.setHours(END_HOUR, END_MINUTE, 0, 0);
 
       // Calculate overlap of entry with work window on this day
       const effectiveStart = Math.max(startMs, workStart.getTime());

@@ -4,6 +4,7 @@
  */
 
 import { clickup } from '../clickup';
+import { classifyStatus } from '../../utils/taskStatus';
 import { extractCustomFields, extractPriority, extractStatus, extractStatusColor } from '../../utils/clickupTask';
 
 /**
@@ -204,9 +205,10 @@ export function calculateBreaks(timeEntries, settings = null) {
  * Excludes stopped/hold/help/blocked tasks (outside member's control)
  *
  * @param {Array} timeEntries - Time entries for the date range (today by default)
+ * @param {Object} [statusRules] - settings.clickup.statusRules (done / in progress / excluded mapping)
  * @returns {Object} { tasks: number, done: number }
  */
-export function calculateTasksAndDone(timeEntries) {
+export function calculateTasksAndDone(timeEntries, statusRules = null) {
   if (!timeEntries || timeEntries.length === 0) {
     return { tasks: 0, done: 0, completionDenominator: 0 };
   }
@@ -220,22 +222,9 @@ export function calculateTasksAndDone(timeEntries) {
 
       // Only process each task once
       if (!taskStatusMap.has(taskId)) {
-        const statusType = entry.task?.status?.type || '';
-        const statusName = (entry.task?.status?.status || '').toLowerCase();
-
-        // Excluded from completion ratio: stopped, hold, help, blocked (outside member's control)
-        const isExcluded = statusName.includes('stop') ||
-                           statusName.includes('hold') ||
-                           statusName.includes('help') ||
-                           statusName.includes('block');
-
-        // Ready: completed/done tasks
-        const isReady = statusType === 'closed' ||
-                        statusName.includes('complete') ||
-                        statusName.includes('done') ||
-                        statusName.includes('ready');
-
-        taskStatusMap.set(taskId, { isReady, isExcluded });
+        // Done / in progress / excluded by ClickUp status type and the Settings mapping (AUDIT A-010)
+        const cls = classifyStatus(entry.task?.status, statusRules);
+        taskStatusMap.set(taskId, { isReady: cls === 'done', isExcluded: cls === 'excluded' });
       }
     }
   });
@@ -423,7 +412,8 @@ export function calculateWorkingDays(startDate, endDate, settings = null) {
     current.setDate(current.getDate() + 1);
   }
 
-  return Math.max(count, 1); // At least 1 day
+  // A range with no working day (weekend, holiday) has 0 working days and no target (AUDIT A-015)
+  return count;
 }
 
 /**
@@ -434,7 +424,7 @@ export function calculateWorkingDays(startDate, endDate, settings = null) {
  * @param {Date} startDate - Range start
  * @param {Date} endDate - Range end
  * @param {Object|null} settings - Settings for work days / holidays
- * @returns {number} Number of leave days that fall within the date range
+ * @returns {number} Leave days that fall within the date range (half days count 0.5)
  */
 export function countLeaveDaysInRange(leaves, startDate, endDate, settings = null) {
   if (!leaves || leaves.length === 0) return 0;
@@ -442,8 +432,9 @@ export function countLeaveDaysInRange(leaves, startDate, endDate, settings = nul
   const workDays = new Set(settings?.schedule?.workDays ?? [0, 1, 2, 3, 4]);
   const publicHolidays = new Set(settings?.schedule?.publicHolidays ?? []);
 
-  // Use a Set of date keys to avoid double-counting overlapping leave records
-  const leaveDateKeys = new Set();
+  // Map of date key -> fraction of the day on leave (1 = full day, 0.5 = half day).
+  // Overlapping records count once; a full day wins over a half day (AUDIT A-014).
+  const leaveDateKeys = new Map();
 
   for (const leave of leaves) {
     // WFH does NOT reduce target — it's still a work day
@@ -475,13 +466,16 @@ export function countLeaveDaysInRange(leaves, startDate, endDate, settings = nul
       const dy = String(cur.getDate()).padStart(2, '0');
       const dateKey = `${y}-${mo}-${dy}`;
       if (workDays.has(dow) && !publicHolidays.has(dateKey)) {
-        leaveDateKeys.add(dateKey); // Set deduplicates overlapping leave records
+        const fraction = leave.dayFraction > 0 && leave.dayFraction < 1 ? leave.dayFraction : 1;
+        leaveDateKeys.set(dateKey, Math.max(leaveDateKeys.get(dateKey) || 0, fraction));
       }
       cur.setDate(cur.getDate() + 1);
     }
   }
 
-  return leaveDateKeys.size;
+  let total = 0;
+  leaveDateKeys.forEach((fraction) => { total += fraction; });
+  return total;
 }
 
 // Re-export task cache extractors for convenience

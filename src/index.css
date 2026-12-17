@@ -58,6 +58,7 @@
   --color-danger: #EF4444;
   --color-success: #10B981;
   --color-warning: #F59E0B;
+  --color-overtime: #A855F7;
   --color-purple: #A855F7;
 
   /* Effects */
@@ -103,6 +104,7 @@
   --color-danger: #DC2626;
   --color-success: #059669;
   --color-warning: #D97706;
+  --color-overtime: #7C3AED;
   --color-purple: #7C3AED;
   --effect-backdrop-blur: blur(24px);
   --effect-card-shadow: 0 0 0 1px rgba(0,0,0,0.06), 0 1px 1px rgba(0,0,0,0.02), 0 2px 4px rgba(0,0,0,0.02), 0 4px 8px rgba(0,0,0,0.03), 0 8px 16px rgba(0,0,0,0.04), 0 16px 32px rgba(0,0,0,0.05);

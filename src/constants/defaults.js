@@ -10,18 +10,9 @@ import { SCORE_WEIGHTS, WORK_SCHEDULE } from '../utils/scoreCalculation';
 export const DEFAULT_SETTINGS = {
   // Team Management
   team: {
-    // Seed list of monitored ClickUp user IDs (editable in Settings -> Team).
-    // Filtering to monitored members cuts API calls from ~100+ to ~16 per sync.
-    membersToMonitor: [
-      '87657591',
-      '93604849',
-      '93604850',
-      '93604848',
-      '87650455',
-      '87657592',
-      '87657593',
-      '87708246',
-    ],
+    // ClickUp user IDs shown on the dashboard, picked in Settings -> Team.
+    // Empty = everyone in the workspace. Picking members also cuts API calls per sync.
+    membersToMonitor: [],
     leaveQuotas: {}, // Per member annual leave days (per year)
     sickQuotas: {}, // Per member sick leave days (per year)
     bonusQuotas: {}, // Per member bonus leave days (per year)
@@ -36,10 +27,16 @@ export const DEFAULT_SETTINGS = {
     leaveListId: '', // ClickUp list for leave tracking
     wfhListId: '', // ClickUp list for WFH tracking
     customFields: {}, // { "list_id": ["Publisher", "Genre"], ... }
+    // How task statuses count (AUDIT A-010). doneTypes: ClickUp status types that mean done.
+    // statuses: per-status choice by lower-case name: 'done' | 'progress' | 'excluded'.
+    statusRules: { doneTypes: ['closed', 'done'], statuses: {} },
   },
 
   // Score Configuration
   score: {
+    // Score formula: 'classic' (weights below, vs daily max) | 'v2' (40/15/35/10, vs daily min)
+    // | 'indicators' (no combined score). See docs/SCORE_ANALYSIS.md.
+    mode: 'classic',
     weights: {
       trackedTime: SCORE_WEIGHTS.TRACKED_TIME, // 0.40 (40%)
       tasksWorked: SCORE_WEIGHTS.TASKS_WORKED, // 0.20 (20%)
@@ -70,7 +67,9 @@ export const DEFAULT_SETTINGS = {
     startTime: '08:00', // Work start time (24h format)
     endTime: '18:00', // Work end time (24h format)
     workDays: [0, 1, 2, 3, 4], // 0=Sunday, 1=Monday, ..., 6=Saturday
-    dailyTargetHours: WORK_SCHEDULE.TARGET_HOURS, // 6.5
+    minDailyHours: 6, // Lower end of the daily hours band
+    maxDailyHours: WORK_SCHEDULE.TARGET_HOURS, // 6.5, upper end; above it is overtime
+    dailyTargetHours: WORK_SCHEDULE.TARGET_HOURS, // Legacy alias of maxDailyHours (kept in sync)
     publicHolidays: [], // Array of date strings: ["2026-01-01", "2026-04-25", ...]
   },
 

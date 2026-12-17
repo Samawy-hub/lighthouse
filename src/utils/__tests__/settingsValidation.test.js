@@ -183,7 +183,8 @@ describe('sanitizeSettings with DEFAULT_SETTINGS', () => {
     expect(result.schedule.dailyTargetHours).toBe(6.5);
     expect(result.thresholds.offlineMinutes).toBe(60);
     expect(result.sync.intervalMs).toBe(30000);
-    expect(result.team.membersToMonitor).toHaveLength(8);
+    // No member IDs ship in code (PLAN 3.4): empty means everyone in the workspace
+    expect(result.team.membersToMonitor).toEqual([]);
   });
 
   it('only team.membersToMonitor changed — all other fields remain default', () => {
@@ -210,12 +211,31 @@ describe('sanitizeSettings with DEFAULT_SETTINGS', () => {
   });
 
   it('primitive value at nested key is kept as-is (no type validation)', () => {
-    // sanitizeSettings does deep-merge but does NOT validate types — invalid
-    // primitive values for nested object fields are kept (documents current behavior)
+    // sanitizeSettings does deep-merge but does NOT validate most types
+    const result = sanitizeSettings({ schedule: { startTime: 42 } }, DEFAULT_SETTINGS);
+    expect(result.schedule.startTime).toBe(42);
+    expect(result.schedule.endTime).toBe('18:00');
+  });
+
+  it('an invalid daily target falls back to the default hours band', () => {
     const result = sanitizeSettings({ schedule: { dailyTargetHours: 'invalid' } }, DEFAULT_SETTINGS);
-    // The invalid string is kept — sanitizeSettings does not reset invalid primitives to defaults
-    expect(result.schedule.dailyTargetHours).toBe('invalid');
-    // Other schedule fields unaffected
-    expect(result.schedule.startTime).toBe('08:00');
+    expect(result.schedule.maxDailyHours).toBe(6.5);
+    expect(result.schedule.minDailyHours).toBe(6);
+    expect(result.schedule.dailyTargetHours).toBe(6.5);
+  });
+
+  it('migrates an old single daily target to the band maximum', () => {
+    const result = sanitizeSettings({ schedule: { dailyTargetHours: 7 } }, DEFAULT_SETTINGS);
+    expect(result.schedule).toMatchObject({ minDailyHours: 6, maxDailyHours: 7, dailyTargetHours: 7 });
+  });
+
+  it('keeps an explicit band and syncs the legacy alias', () => {
+    const result = sanitizeSettings({ schedule: { minDailyHours: 5, maxDailyHours: 6, dailyTargetHours: 9 } }, DEFAULT_SETTINGS);
+    expect(result.schedule).toMatchObject({ minDailyHours: 5, maxDailyHours: 6, dailyTargetHours: 6 });
+  });
+
+  it('clamps min to max', () => {
+    const result = sanitizeSettings({ schedule: { minDailyHours: 8, maxDailyHours: 7 } }, DEFAULT_SETTINGS);
+    expect(result.schedule).toMatchObject({ minDailyHours: 7, maxDailyHours: 7 });
   });
 });

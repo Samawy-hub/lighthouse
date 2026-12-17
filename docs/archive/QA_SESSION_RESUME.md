@@ -96,14 +96,14 @@ const TEAM_ID = process.env.VITE_CLICKUP_TEAM_ID;
 ### Member IDs (from CLAUDE.md)
 ```js
 const MONITORED_MEMBERS = [
-  { id: '87657591', name: 'Dalia Ismail', initials: 'DI' },
-  { id: '93604849', name: 'Amira Samir', initials: 'AS' },
-  { id: '93604850', name: 'Noha Mostafa', initials: 'NM' },
-  { id: '93604848', name: 'Nour Adel', initials: 'NA' },
-  { id: '87650455', name: 'Ihab Omar', initials: 'IO' },
-  { id: '87657592', name: 'Rima', initials: 'RI' },
-  { id: '87657593', name: 'Sara Mahmoud', initials: 'SA' },
-  { id: '87708246', name: 'Mai Farid', initials: 'MF' },
+  { id: '10000001', name: 'Dalia Ismail', initials: 'DI' },
+  { id: '10000002', name: 'Amira Samir', initials: 'AS' },
+  { id: '10000003', name: 'Noha Mostafa', initials: 'NM' },
+  { id: '10000004', name: 'Nour Adel', initials: 'NA' },
+  { id: '10000005', name: 'Ihab Omar', initials: 'IO' },
+  { id: '10000006', name: 'Rima', initials: 'RI' },
+  { id: '10000007', name: 'Sara Mahmoud', initials: 'SA' },
+  { id: '10000008', name: 'Mai Farid', initials: 'MF' },
 ];
 ```
 

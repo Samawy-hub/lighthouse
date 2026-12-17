@@ -57,16 +57,28 @@ if (!API_KEY || !TEAM_ID) {
 }
 
 // ─── Monitored Members ───────────────────────────────────────────────────────
-const MONITORED_MEMBERS = [
-  { id: '87657591', name: 'Dalia Ismail',  initials: 'DI' },
-  { id: '93604849', name: 'Amira Samir',  initials: 'AS' },
-  { id: '93604850', name: 'Noha Mostafa',  initials: 'NM' },
-  { id: '93604848', name: 'Nour Adel',      initials: 'NA' },
-  { id: '87650455', name: 'Ihab Omar',  initials: 'IO' },
-  { id: '87657592', name: 'Rima',         initials: 'RI' },
-  { id: '87657593', name: 'Sara Mahmoud',   initials: 'SA' },
-  { id: '87708246', name: 'Mai Farid',   initials: 'MF' },
-];
+// Loaded from the workspace at start (read-only GET /team/{id}), so no member IDs or
+// names live in this file (AUDIT A-020). Set QA_MEMBER_IDS=id1,id2 in .env.local to
+// check only the members the dashboard monitors; otherwise every workspace member is checked.
+let MONITORED_MEMBERS = [];
+
+async function loadMonitoredMembers() {
+  const res = await fetch(`https://api.clickup.com/api/v2/team/${TEAM_ID}`, {
+    headers: { 'Authorization': API_KEY, 'Content-Type': 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(`ClickUp API error ${res.status} while loading members`);
+  }
+  const data = await res.json();
+  const wanted = (env.QA_MEMBER_IDS || '').split(',').map(x => x.trim()).filter(Boolean);
+  return (data.team?.members || [])
+    .map(({ user }) => ({
+      id: String(user.id),
+      name: user.username || `Member ${user.id}`,
+      initials: user.initials || '',
+    }))
+    .filter(m => wanted.length === 0 || wanted.includes(m.id));
+}
 
 // Work window for compliance: 08:00–18:00
 const WORK_START_HOUR = 8;
@@ -290,7 +302,10 @@ async function main() {
   console.log('║         Lighthouse QA - Truth Checker               ║');
   console.log('╚══════════════════════════════════════════════════════╝');
   console.log(`\nRange: ${range.label} (${formatDate(range.start)} — ${formatDate(range.end)})`);
-  console.log(`API Key: ${API_KEY.slice(0, 8)}... | Team: ${TEAM_ID}\n`);
+  console.log(`Team: ${TEAM_ID}\n`);
+
+  MONITORED_MEMBERS = await loadMonitoredMembers();
+  console.log(`Members checked: ${MONITORED_MEMBERS.length}`);
 
   // ── Step 1: Fetch from ClickUp API ─────────────────────────────────────
   console.log('📡 Fetching time entries from ClickUp API...');

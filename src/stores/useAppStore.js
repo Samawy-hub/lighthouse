@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
-import { calculateMemberScore } from '../utils/scoreCalculation';
+import { scoreMember, calculateTeamScore, normalizeScoreMode } from '../utils/teamScore';
 
 /**
  * Global application state store using Zustand
@@ -123,6 +123,9 @@ export const useAppStore = create(devtools((set, get) => ({
   scoreWeights: null, // null = use defaults (40/20/30/10)
 
   setScoreWeights: (weights) => set({ scoreWeights: weights }, false, 'setScoreWeights'),
+  // Score formula mode from settings.score.mode: 'classic' | 'v2' | 'indicators'
+  scoreMode: 'classic',
+  setScoreMode: (mode) => set({ scoreMode: normalizeScoreMode(mode) }, false, 'setScoreMode'),
 
   // ===== Team Stats (Computed) =====
   teamStats: null,
@@ -148,158 +151,27 @@ export const useAppStore = create(devtools((set, get) => ({
   setSyncProgress: (progress) => set({ syncProgress: progress }, false, 'setSyncProgress'),
 
   /**
-   * Calculate and update team statistics
-   * Called after members data changes
-   *
-   * Score Formula (40/20/30/10 weights):
-   * - Time Tracked: 40% - How much of target hours tracked
-   * - Workload: 20% - Tasks worked vs team baseline (3-month average per member)
-   * - Completion: 30% - Tasks done / tasks total
-   * - Compliance: 10% - Time tracked within work hours (8AM-6PM)
-   *
-   * Workload Baseline: Uses team historical average (3-month total / days / members)
-   * This ensures all members are compared to the same team baseline, not individual averages.
-   *
-   * DYNAMIC TARGET: Target hours = members.length × 6.5 × workingDays
+   * Calculate and update team statistics after members data changes.
+   * Formulas live in utils/teamScore.js (score mode, weights, hours band, A-019 completion).
    */
   updateStats: () => {
-    const { members, teamBaseline, dateRangeInfo } = get();
+    const { members, teamBaseline, dateRangeInfo, scoreWeights, scoreMode } = get();
 
     if (!members || members.length === 0) {
       set({ teamStats: null, scoreMetrics: null }, false, 'updateStats');
       return;
     }
 
-    // Get working days from date range info (default 1 for "today")
-    const workingDays = dateRangeInfo?.workingDays || 1;
-
-    // ===== RAW DATA =====
-    const totalTracked = members.reduce((sum, m) => sum + (m.tracked || 0), 0);
-    // DYNAMIC TARGET: sum of per-member targets × per-member working days (deducts leave days per member)
-    const totalTarget = members.reduce((sum, m) => {
-      const dailyTarget = m.target || 6.5;
-      const mWorkingDays = m.workingDays || workingDays;
-      return sum + (dailyTarget * mWorkingDays);
-    }, 0);
-    const totalTasksDone = members.reduce((sum, m) => sum + (m.done || 0), 0);
-    const totalTasks = members.reduce((sum, m) => sum + (m.tasks || 0), 0);
-
-    // Compliance hours (time tracked within 8AM-6PM window)
-    // Use complianceHours from member if available, otherwise estimate as 85% of tracked
-    const totalComplianceHours = members.reduce((sum, m) => {
-      return sum + (m.complianceHours ?? (m.tracked || 0) * 0.85);
-    }, 0);
-
-    // ===== RAW RATIOS (0-100%) =====
-    // These show "how well are we doing" in each category
-
-    // 1. Time Tracked Ratio: tracked / target (capped at 100%)
-    const timeRatio = totalTarget > 0
-      ? Math.min((totalTracked / totalTarget) * 100, 100)
-      : 0;
-
-    // 2. Workload Ratio: tasks worked / team baseline
-    // Team baseline = avg tasks per member per day from 3-month history
-    // Total expected = teamBaseline * members * workingDays (scales with date range)
-    const taskBaseline = members.length * teamBaseline * workingDays;
-    const workloadRatio = taskBaseline > 0
-      ? Math.min((totalTasks / taskBaseline) * 100, 100)
-      : 0;
-
-    // 3. Completion Ratio: done / total tasks
-    const completionRatio = totalTasks > 0
-      ? (totalTasksDone / totalTasks) * 100
-      : 0;
-
-    // 4. Compliance Ratio: compliance hours / target (time within 8AM-6PM)
-    const complianceRatio = totalTarget > 0
-      ? Math.min((totalComplianceHours / totalTarget) * 100, 100)
-      : 0;
-
-    // ===== WEIGHTED SCORES (contribution to total) =====
-    // Read from store's scoreWeights (set from settings), fall back to defaults
-    const storedWeights = get().scoreWeights;
-    const WEIGHTS = storedWeights ? {
-      TIME: storedWeights.trackedTime ?? 0.40,
-      WORKLOAD: storedWeights.tasksWorked ?? 0.20,
-      COMPLETION: storedWeights.tasksDone ?? 0.30,
-      COMPLIANCE: storedWeights.compliance ?? 0.10,
-    } : {
-      TIME: 0.40,       // 40%
-      WORKLOAD: 0.20,   // 20%
-      COMPLETION: 0.30, // 30%
-      COMPLIANCE: 0.10  // 10%
+    const options = {
+      mode: scoreMode,
+      weights: scoreWeights,
+      baseline: teamBaseline,
+      workingDays: dateRangeInfo?.workingDays ?? 1,
     };
-
-    const timeScore = (timeRatio / 100) * (WEIGHTS.TIME * 100);           // Max 40 points
-    const workloadScore = (workloadRatio / 100) * (WEIGHTS.WORKLOAD * 100); // Max 20 points
-    const completionScore = (completionRatio / 100) * (WEIGHTS.COMPLETION * 100); // Max 30 points
-    const complianceScore = (complianceRatio / 100) * (WEIGHTS.COMPLIANCE * 100); // Max 10 points
-
-    // Total score (max 100 — capped even if weights sum to more than 100%)
-    const totalScore = Math.min(timeScore + workloadScore + completionScore + complianceScore, 100);
-
-    // ===== TEAM STATS (for overview cards) =====
-    const teamStats = {
-      tracked: {
-        value: totalTracked,
-        target: totalTarget,
-        progress: timeRatio
-      },
-      tasks: {
-        done: totalTasksDone,
-        total: totalTasks,
-        progress: completionRatio
-      }
-    };
-
-    // ===== SCORE METRICS (for score breakdown card) =====
-    // Raw ratios shown in UI (more intuitive)
-    // Weighted scores used for total calculation
-    const scoreMetrics = {
-      // Total team score (weighted sum)
-      total: Math.round(totalScore),
-
-      // Raw ratios for display in 4 boxes (0-100%)
-      time: Math.round(timeRatio),           // "Time Tracked: 44%"
-      workload: Math.round(workloadRatio),   // "Workload: 96%"
-      tasks: Math.round(completionRatio),    // "Completion: 57%"
-      compliance: Math.round(complianceRatio), // "Compliance: 38%"
-
-      // Weighted scores (for debugging/details)
-      weighted: {
-        time: Math.round(timeScore * 10) / 10,
-        workload: Math.round(workloadScore * 10) / 10,
-        completion: Math.round(completionScore * 10) / 10,
-        compliance: Math.round(complianceScore * 10) / 10
-      },
-
-      // Weights for reference
-      weights: WEIGHTS
-    };
-
-    // Re-score each individual member with the current weights and baseline
-    // This ensures member scores update immediately when weights change (no waiting for next sync)
-    const settingsWeights = {
-      trackedTime: WEIGHTS.TIME,
-      tasksWorked: WEIGHTS.WORKLOAD,
-      tasksDone: WEIGHTS.COMPLETION,
-      compliance: WEIGHTS.COMPLIANCE,
-    };
-    const recalculatedMembers = members.map(m => {
-      const memberScore = calculateMemberScore({
-        tracked: m.tracked || 0,
-        tasks: m.tasks || 0,
-        done: m.done || 0,
-        completionDenominator: m.completionDenominator,
-        complianceHours: m.complianceHours ?? (m.tracked || 0) * 0.85,
-        avgTasksBaseline: teamBaseline,
-        weights: settingsWeights,
-        targetHours: m.target, // same daily target the sync used (AUDIT A-017)
-        workingDays: m.workingDays || workingDays,
-      });
-      return { ...m, score: memberScore.total };
-    });
+    // Re-score each member with the current mode, weights and baseline so a Settings
+    // change shows at once instead of on the next sync.
+    const recalculatedMembers = members.map(m => ({ ...m, score: scoreMember(m, options).total }));
+    const { teamStats, scoreMetrics } = calculateTeamScore(recalculatedMembers, options);
 
     set({ teamStats, scoreMetrics, members: recalculatedMembers }, false, 'updateStats');
   },
@@ -310,71 +182,17 @@ export const useAppStore = create(devtools((set, get) => ({
    * Also recalculates member scores (replaces the separate updateStats() call).
    */
   batchSyncUpdate: ({ members: rawMembers, projectBreakdown, dateRangeInfo, lastSync, syncError, requestCount, isSyncing }) => {
-    const { teamBaseline, scoreWeights } = get();
-    const workingDays = dateRangeInfo?.workingDays || 1;
-
-    // --- Recalculate member scores (same logic as updateStats) ---
-    const storedWeights = scoreWeights;
-    const WEIGHTS = storedWeights ? {
-      TIME: storedWeights.trackedTime ?? 0.40,
-      WORKLOAD: storedWeights.tasksWorked ?? 0.20,
-      COMPLETION: storedWeights.tasksDone ?? 0.30,
-      COMPLIANCE: storedWeights.compliance ?? 0.10,
-    } : { TIME: 0.40, WORKLOAD: 0.20, COMPLETION: 0.30, COMPLIANCE: 0.10 };
-
-    const settingsWeights = {
-      trackedTime: WEIGHTS.TIME, tasksWorked: WEIGHTS.WORKLOAD,
-      tasksDone: WEIGHTS.COMPLETION, compliance: WEIGHTS.COMPLIANCE,
+    const { teamBaseline, scoreWeights, scoreMode } = get();
+    const options = {
+      mode: scoreMode,
+      weights: scoreWeights,
+      baseline: teamBaseline,
+      workingDays: dateRangeInfo?.workingDays ?? 1,
     };
-    const members = rawMembers.map(m => {
-      const memberScore = calculateMemberScore({
-        tracked: m.tracked || 0, tasks: m.tasks || 0, done: m.done || 0,
-        completionDenominator: m.completionDenominator,
-        complianceHours: m.complianceHours ?? (m.tracked || 0) * 0.85,
-        avgTasksBaseline: teamBaseline, weights: settingsWeights,
-        targetHours: m.target, // same daily target the sync used (AUDIT A-017)
-        workingDays: m.workingDays || workingDays,
-      });
-      return { ...m, score: memberScore.total };
-    });
 
-    // --- Recalculate team stats ---
-    const totalTracked = members.reduce((sum, m) => sum + (m.tracked || 0), 0);
-    const totalTarget = members.reduce((sum, m) => {
-      const dailyTarget = m.target || 6.5;
-      const mWorkingDays = m.workingDays || workingDays;
-      return sum + (dailyTarget * mWorkingDays);
-    }, 0);
-    const totalTasksDone = members.reduce((sum, m) => sum + (m.done || 0), 0);
-    const totalTasks = members.reduce((sum, m) => sum + (m.tasks || 0), 0);
-    const totalComplianceHours = members.reduce((sum, m) => sum + (m.complianceHours ?? (m.tracked || 0) * 0.85), 0);
-    const taskBaseline = members.length * teamBaseline * workingDays;
-
-    const timeRatio = totalTarget > 0 ? Math.min((totalTracked / totalTarget) * 100, 100) : 0;
-    const workloadRatio = taskBaseline > 0 ? Math.min((totalTasks / taskBaseline) * 100, 100) : 0;
-    const completionRatio = totalTasks > 0 ? (totalTasksDone / totalTasks) * 100 : 0;
-    const complianceRatio = totalTarget > 0 ? Math.min((totalComplianceHours / totalTarget) * 100, 100) : 0;
-
-    const timeScore = (timeRatio / 100) * (WEIGHTS.TIME * 100);
-    const workloadScore = (workloadRatio / 100) * (WEIGHTS.WORKLOAD * 100);
-    const completionScore = (completionRatio / 100) * (WEIGHTS.COMPLETION * 100);
-    const complianceScore = (complianceRatio / 100) * (WEIGHTS.COMPLIANCE * 100);
-    const totalScore = Math.min(timeScore + workloadScore + completionScore + complianceScore, 100);
-
-    const teamStats = {
-      tracked: { value: totalTracked, target: totalTarget, progress: timeRatio },
-      tasks: { done: totalTasksDone, total: totalTasks, progress: completionRatio },
-    };
-    const scoreMetrics = {
-      total: Math.round(totalScore),
-      time: Math.round(timeRatio), workload: Math.round(workloadRatio),
-      tasks: Math.round(completionRatio), compliance: Math.round(complianceRatio),
-      weighted: {
-        time: Math.round(timeScore * 10) / 10, workload: Math.round(workloadScore * 10) / 10,
-        completion: Math.round(completionScore * 10) / 10, compliance: Math.round(complianceScore * 10) / 10,
-      },
-      weights: WEIGHTS,
-    };
+    // --- Recalculate member scores and team stats (same module as updateStats) ---
+    const members = rawMembers.map(m => ({ ...m, score: scoreMember(m, options).total }));
+    const { teamStats, scoreMetrics } = calculateTeamScore(members, options);
 
     // --- Single set() call — one render ---
     const update = {

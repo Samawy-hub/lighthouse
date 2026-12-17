@@ -233,7 +233,8 @@ async function syncSingleMember(member, todayTimeEntries, avgTasksBaseline = 3, 
         const memberLeaves = await db.leaves.where('memberId').equals(member.id).toArray();
         logger.debug(`${member.name}: found ${memberLeaves.length} leave record(s). Types: [${memberLeaves.map(l => l.type).join(', ')}]. Statuses: [${memberLeaves.map(l => l.status).join(', ')}]`);
         const leaveDays = countLeaveDaysInRange(memberLeaves, startDate, endDate, settings);
-        memberWorkingDays = Math.max(workingDays - leaveDays, 1);
+        // May reach 0: a member on leave for the whole range has no target (AUDIT A-013)
+        memberWorkingDays = Math.max(workingDays - leaveDays, 0);
         if (leaveDays > 0) {
           logger.debug(`${member.name}: ${leaveDays} leave day(s) in range → memberWorkingDays=${memberWorkingDays}`);
         }
@@ -680,7 +681,7 @@ export async function syncMemberData(members, avgTasksBaseline = 3, settings = n
     // Time entries already contain task.list.name (project), task.status, task.name
     // Pass monitored member IDs so avatars only show monitored members
     const monitoredMemberIds = new Set(members.map(m => String(m.clickUpId)));
-    let projectBreakdown = calculateFastProjectBreakdown(todayTimeEntries, globalTaskCache, monitoredMemberIds);
+    let projectBreakdown = calculateFastProjectBreakdown(todayTimeEntries, globalTaskCache, monitoredMemberIds, settings?.clickup?.statusRules, settings?.clickup?.projectsToTrack);
     logger.debug(`Project breakdown from time entries: ${Object.keys(projectBreakdown).length} projects`);
 
     if (onProgress) {
@@ -935,6 +936,15 @@ export async function syncLeaveAndWfh(settings, members) {
           return 'annual'; // annual, vacation, other, empty → annual
         })();
 
+        // Half-day leave (AUDIT A-014): "Requested Days" below 1, or a request type or tag
+        // that says "half". Only a one-day leave can be a half day.
+        const isOneDay = !endDate || toLocalDateStr(startDate) === toLocalDateStr(endDate);
+        const saysHalf = /\bhalf\b|نصف/i.test(requestTypeRaw || '') ||
+          (task.tags || []).some(t => /\bhalf\b|نصف/i.test(t?.name || ''));
+        const dayFraction = isOneDay && ((requestedDays > 0 && requestedDays < 1) || saysHalf)
+          ? (requestedDays > 0 && requestedDays < 1 ? requestedDays : 0.5)
+          : 1;
+
         const leaveStatus = mapLeaveStatus(task.status);
         const leaveCreatedAt = task.date_created ? new Date(parseInt(task.date_created)) : new Date();
 
@@ -948,6 +958,7 @@ export async function syncLeaveAndWfh(settings, members) {
             type: leaveType,
             description: task.name,
             requestedDays: requestedDays,
+            dayFraction,
             startDate: toLocalDateStr(startDate),
             endDate: endDate ? toLocalDateStr(endDate) : null,
             status: leaveStatus,

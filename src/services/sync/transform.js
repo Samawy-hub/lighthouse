@@ -3,7 +3,8 @@
  * Transforms ClickUp API data into Lighthouse member schema
  */
 
-import { calculateMemberScore, calculateComplianceHours, calculateAverageWorkTimes } from '../../utils/scoreCalculation';
+import { calculateComplianceHours, calculateAverageWorkTimes } from '../../utils/scoreCalculation';
+import { scoreMember } from '../../utils/teamScore';
 import {
   deriveStatus,
   calculateTimer,
@@ -20,6 +21,7 @@ import {
   extractPriority
 } from './calculations';
 import { logger } from '../../utils/logger';
+import { getHoursBand, classifyHours } from '../../utils/hoursBand';
 
 /**
  * Transform ClickUp data to Lighthouse member schema
@@ -106,32 +108,38 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
     : [];
 
   // Calculate tasks and done from time entries (no cache needed!)
-  const { tasks: totalTasks, done: completedTasks, completionDenominator } = calculateTasksAndDone(timeEntries);
+  const { tasks: totalTasks, done: completedTasks, completionDenominator } = calculateTasksAndDone(timeEntries, settings?.clickup?.statusRules);
 
   // Calculate compliance hours (time within work hours window from settings)
-  const complianceHours = calculateComplianceHours(timeEntries, settings?.schedule);
+  const complianceHours = calculateComplianceHours(timeEntries, settings?.schedule, range);
 
   // Calculate average work times for this member
   const workTimes = calculateAverageWorkTimes(timeEntries);
 
   // Calculate member score using formula with custom weights from settings
   // Score uses completionDenominator (excludes stopped/hold/help) for completion ratio
-  const scoreResult = calculateMemberScore({
-    tracked,
-    tasks: totalTasks,
-    done: completedTasks,
-    completionDenominator,
-    complianceHours,
-    avgTasksBaseline,
-    weights: settings?.score?.weights,
-    targetHours: settings?.schedule?.dailyTargetHours,
-    workingDays, // Normalize score by working days for multi-day ranges
-  });
+  const scoreBand = getHoursBand(settings?.schedule);
+  const scoreResult = scoreMember(
+    {
+      tracked,
+      tasks: totalTasks,
+      done: completedTasks,
+      completionDenominator, // tasks minus excluded ones (team completion uses it, AUDIT A-019)
+      complianceHours,
+      target: scoreBand.max,
+      minTarget: scoreBand.min,
+      workingDays, // Normalize score by working days for multi-day ranges
+    },
+    { mode: settings?.score?.mode, weights: settings?.score?.weights, baseline: avgTasksBaseline }
+  );
 
-  // Detect overwork (tracked exceeds target)
-  const target = member.target || settings?.schedule?.dailyTargetHours || 6.5;
-  const isOverworking = tracked > target;
-  const overtimeMinutes = isOverworking ? Math.round((tracked - target) * 60) : 0;
+  // Daily hours band (min..max per day) scaled by this member's working days.
+  // Overtime = tracked above max x workingDays (A-012: multi-day ranges compare
+  // against the whole range, not one day).
+  const band = getHoursBand(settings?.schedule);
+  const hoursBand = classifyHours(tracked, band, workingDays);
+  const isOverworking = hoursBand === 'over';
+  const overtimeMinutes = isOverworking ? Math.round((tracked - band.max * workingDays) * 60) : 0;
 
   return {
     // Preserve only essential member identity fields
@@ -141,7 +149,14 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
     clickUpId: member.clickUpId,
     profilePicture: member.profilePicture || null,
     clickUpColor: member.clickUpColor || null,
-    target: settings?.schedule?.dailyTargetHours || member.target || 6.5,
+    target: band.max, // daily maximum (legacy name)
+    minTarget: band.min, // daily minimum
+    // Work window from Settings -> Calendar, shown on member cards
+    workWindow: {
+      start: settings?.schedule?.startTime || '08:00',
+      end: settings?.schedule?.endTime || '18:00',
+    },
+    hoursBand, // 'under' | 'onTarget' | 'over' | 'none' for the whole range
     workingDays, // leave-deducted working days for this member's date range
     // Reset all synced fields to prevent stale data
     status,

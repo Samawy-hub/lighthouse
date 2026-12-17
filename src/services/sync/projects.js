@@ -5,6 +5,8 @@
 
 import { taskCacheV2 } from '../taskCacheV2';
 import { logger } from '../../utils/logger';
+import { isDoneStatus } from '../../utils/taskStatus';
+import { createProjectResolver, entryLocation, DEFAULT_PROJECT_COLOR } from '../../utils/trackedProjects';
 
 /**
  * Resolve a ClickUp custom field value to a human-readable string.
@@ -26,225 +28,19 @@ function resolveFieldValue(f) {
 }
 
 /**
- * Calculate project breakdown from today's time entries
- * Groups tasks by project (list) and status
- *
- * OPTIMIZED: Uses only globalTaskCache - NO fallback API calls
- * Missing task details will be handled by TaskCacheV2 background sync
- *
- * @param {Array} timeEntries - Today's time entries
- * @param {Object} globalTaskCache - Pre-fetched task details cache (avoids duplicate API calls)
- * @returns {Promise<Object>} Project breakdown with statuses
- */
-export async function calculateProjectBreakdown(timeEntries, globalTaskCache = {}) {
-  const projects = {};
-  const projectTimeMap = {}; // Track time per project
-
-  logger.debug(`Processing ${timeEntries.length} time entries for project breakdown...`);
-
-  // Get unique task IDs
-  const uniqueTaskIds = new Set();
-  timeEntries.forEach(entry => {
-    if (entry.task?.id) {
-      uniqueTaskIds.add(entry.task.id);
-    }
-  });
-
-  const taskIdsArray = Array.from(uniqueTaskIds);
-
-  // NO FALLBACK: Only use tasks that are already in globalTaskCache
-  // Missing tasks will be fetched by TaskCacheV2 background sync
-  const cachedTaskIds = taskIdsArray.filter(id => globalTaskCache[id]);
-  const missingTaskIds = taskIdsArray.filter(id => !globalTaskCache[id]);
-
-  if (missingTaskIds.length > 0) {
-    logger.debug(`Project breakdown: ${missingTaskIds.length} tasks not in cache - using time entry data`);
-  }
-
-  // Track processed task IDs to avoid duplicates
-  const processedTaskIds = new Set();
-
-  // Calculate tracked time per project using time entry data (works for all tasks)
-  timeEntries.forEach(entry => {
-    const taskId = entry.task?.id;
-    // Use time entry's task_location.list_name directly (more reliable than cache lookup)
-    const projectName = entry.task_location?.list_name || 'Unknown';
-    const duration = parseInt(entry.duration, 10);
-
-    if (duration > 0) {
-      if (!projectTimeMap[projectName]) {
-        projectTimeMap[projectName] = 0;
-      }
-      // Convert milliseconds to hours (decimal)
-      const hours = duration / (1000 * 60 * 60);
-      projectTimeMap[projectName] += hours;
-    }
-  });
-  logger.debug(`Project time map:`, projectTimeMap);
-
-  // Process tasks from cache first (has full details)
-  for (const taskId of uniqueTaskIds) {
-    const taskDetails = globalTaskCache[taskId];
-
-    if (taskDetails) {
-      processedTaskIds.add(taskId);
-
-      // Get project name from list
-      const projectName = taskDetails.list?.name || 'Unknown';
-      // Get status name and color (dynamic from ClickUp)
-      const statusName = taskDetails.status?.status || 'unknown';
-      const statusColor = taskDetails.status?.color || '#6b7280';
-
-      // Initialize project if not exists
-      if (!projects[projectName]) {
-        projects[projectName] = {
-          name: projectName,
-          color: taskDetails.list?.status?.color || '#3b82f6', // List color or default blue
-          statuses: {},
-          totalTasks: 0,
-          completedTasks: 0,
-          trackedToday: projectTimeMap[projectName] || 0,
-          assignees: [] // Will be populated below
-        };
-      }
-
-      // Initialize status if not exists
-      if (!projects[projectName].statuses[statusName]) {
-        projects[projectName].statuses[statusName] = {
-          name: statusName,
-          color: statusColor, // Dynamic color from ClickUp
-          count: 0,
-          tasks: []
-        };
-      }
-
-      // Add task to status
-      projects[projectName].statuses[statusName].count++;
-      projects[projectName].statuses[statusName].tasks.push({
-        id: taskDetails.id,
-        name: taskDetails.name,
-        status: statusName,
-        statusColor: statusColor,
-        project: projectName,
-        assignee: taskDetails.assignees?.[0] || null,
-        dueDate: taskDetails.due_date,
-        dateClosed: taskDetails.date_closed
-      });
-
-      // Count total tasks
-      projects[projectName].totalTasks++;
-
-      // Count completed tasks (check if status indicates completion)
-      const isCompleted = statusName.toLowerCase().includes('complete') ||
-                         statusName.toLowerCase().includes('closed') ||
-                         taskDetails.date_closed;
-      if (isCompleted) {
-        projects[projectName].completedTasks++;
-      }
-
-      // Collect unique assignees
-      if (taskDetails.assignees && taskDetails.assignees.length > 0) {
-        taskDetails.assignees.forEach(assignee => {
-          const assigneeExists = projects[projectName].assignees.some(a => a.id === assignee.id);
-          if (!assigneeExists) {
-            projects[projectName].assignees.push({
-              id: assignee.id,
-              name: assignee.username,
-              profilePicture: assignee.profilePicture || null,
-              initials: assignee.initials || assignee.username?.substring(0, 2).toUpperCase() || '?'
-            });
-          }
-        });
-      }
-    }
-  }
-
-  // Process uncached tasks using time entry data (fallback - less detailed)
-  // This ensures all tasks are counted even when cache misses occur
-  timeEntries.forEach(entry => {
-    const taskId = entry.task?.id;
-    if (!taskId || processedTaskIds.has(taskId)) return;
-
-    processedTaskIds.add(taskId);
-
-    const projectName = entry.task_location?.list_name || 'Unknown';
-    const taskName = entry.task?.name || 'Unknown Task';
-    // Get status from time entry (may be available)
-    const statusName = entry.task?.status?.status || 'unknown';
-    const statusColor = entry.task?.status?.color || '#6b7280';
-
-    // Initialize project if not exists
-    if (!projects[projectName]) {
-      projects[projectName] = {
-        name: projectName,
-        color: '#3b82f6',
-        statuses: {},
-        totalTasks: 0,
-        completedTasks: 0,
-        trackedToday: projectTimeMap[projectName] || 0,
-        assignees: []
-      };
-    }
-
-    // Initialize status if not exists
-    if (!projects[projectName].statuses[statusName]) {
-      projects[projectName].statuses[statusName] = {
-        name: statusName,
-        color: statusColor,
-        count: 0,
-        tasks: []
-      };
-    }
-
-    // Add task to status
-    projects[projectName].statuses[statusName].count++;
-    projects[projectName].statuses[statusName].tasks.push({
-      id: taskId,
-      name: taskName,
-      status: statusName,
-      statusColor: statusColor,
-      project: projectName,
-      assignee: null
-    });
-
-    // Count total tasks
-    projects[projectName].totalTasks++;
-
-    // Count completed tasks
-    const isCompleted = statusName.toLowerCase().includes('complete') ||
-                       statusName.toLowerCase().includes('closed');
-    if (isCompleted) {
-      projects[projectName].completedTasks++;
-    }
-
-    // Add user from time entry as assignee
-    if (entry.user) {
-      const assigneeExists = projects[projectName].assignees.some(a => a.id === entry.user.id);
-      if (!assigneeExists) {
-        projects[projectName].assignees.push({
-          id: entry.user.id,
-          name: entry.user.username || entry.user.email,
-          profilePicture: entry.user.profilePicture || null,
-          initials: entry.user.initials || (entry.user.username?.substring(0, 2).toUpperCase() || '?')
-        });
-      }
-    }
-  });
-
-  logger.debug(`Project breakdown: ${Object.keys(projects).length} projects, ${processedTaskIds.size} unique tasks`);
-
-  return projects;
-}
-
-/**
  * Fast project breakdown calculation from time entries + TaskCacheV2
  * Uses entry.task_location.list_name for project info and enriches tasks from cache.
  * @param {Array} timeEntries - Time entries array
  * @param {Object} globalTaskCache - Pre-fetched task details cache (avoids duplicate API calls)
+ * @param {Set<string>|null} monitoredMemberIds - only these members appear as assignees
+ * @param {Object|null} statusRules - settings.clickup.statusRules (which statuses count as done)
+ * @param {Array|null} trackedProjects - settings.clickup.projectsToTrack; when set, work is grouped
+ *   under those lists/folders (display name + color from Settings) and the rest under "Other"
  * @returns {Object} Project breakdown with status pills
  */
-export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {}, monitoredMemberIds = null) {
+export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {}, monitoredMemberIds = null, statusRules = null, trackedProjects = null) {
   const projects = {};
+  const resolveProject = createProjectResolver(trackedProjects);
 
   // Debug: Log ALL unique list names seen in time entries to diagnose missing projects
   if (timeEntries.length > 0) {
@@ -270,9 +66,9 @@ export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {},
     // Use time entry directly - has all needed data via task_location and task.status
     // Fall back to cached task's list name if task_location is missing (some ClickUp lists omit it)
     const cachedTaskForProject = globalTaskCache[taskId] || taskCacheV2.get(taskId);
-    const projectName = entry.task_location?.list_name
-      || cachedTaskForProject?.list?.name
-      || 'Unknown';
+    const location = entryLocation(entry, cachedTaskForProject);
+    const resolved = resolveProject ? resolveProject(location) : null;
+    const projectName = resolved ? resolved.key : (location.listName || 'Unknown');
     const statusName = entry.task?.status?.status || cachedTaskForProject?.status?.status || 'unknown';
     const statusType = entry.task?.status?.type || cachedTaskForProject?.status?.type || '';
 
@@ -318,7 +114,8 @@ export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {},
       if (!projects[projectName]) {
         projects[projectName] = {
           name: projectName,
-          color: '#3b82f6',
+          color: resolved?.color || DEFAULT_PROJECT_COLOR,
+          tracked: resolved ? resolved.tracked : true,
           trackedToday: 0,
           totalTasks: new Set(),
           completedTasks: 0,
@@ -435,10 +232,8 @@ export function calculateFastProjectBreakdown(timeEntries, globalTaskCache = {},
             clickUpUrl: cachedTask?.url || `https://app.clickup.com/t/${taskId}`
           });
 
-          // Count completed tasks - use status.type === 'closed' as definitive indicator
-          const isCompleted = statusType === 'closed' ||
-                              statusName.toLowerCase().includes('complete') ||
-                              statusName.toLowerCase().includes('closed');
+          // Count completed tasks with the same rule as member cards (AUDIT A-010 / A-061)
+          const isCompleted = isDoneStatus({ status: statusName, type: statusType }, statusRules);
           if (isCompleted) {
             projects[projectName].completedTasks++;
           }

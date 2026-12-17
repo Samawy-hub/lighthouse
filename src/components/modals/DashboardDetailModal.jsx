@@ -3,6 +3,8 @@ import { tabularNumberStyle, getFontFamily, getAdaptiveFontFamily } from '../../
 import { formatHoursToHM } from '../../utils/timeFormat';
 import { useWindowSize } from '../../hooks/useWindowSize';
 import ModalShell, { ModalHero, ModalSection, StatRow, ProgressBar, EmptyState } from './ModalShell';
+import { memberHoursBand, hoursBandColor, hoursBandLabel } from '../../utils/hoursBand';
+import { teamCompletion } from '../../utils/teamCompletion';
 
 /**
  * Dashboard Detail Modal - Shows detailed breakdowns for Time/Tasks/Score cards
@@ -22,16 +24,15 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
   const timeData = useMemo(() => {
     if (!members || members.length === 0) return null;
 
-    const workingDays = dateRangeInfo?.workingDays || 1;
+    const workingDays = dateRangeInfo?.workingDays ?? 1;
     const totalTracked = members.reduce((sum, m) => {
       const t = (typeof m.tracked === 'number' && isFinite(m.tracked)) ? m.tracked : 0;
       return sum + t;
     }, 0);
-    const totalTarget = members.reduce((sum, m) => {
-      const dailyTarget = m.target || 6.5;
-      const mWorkingDays = m.workingDays || workingDays;
-      return sum + (dailyTarget * mWorkingDays);
-    }, 0);
+    const totalTarget = members.reduce(
+      (sum, m) => sum + memberHoursBand(m, m.workingDays ?? workingDays).maxTarget, 0);
+    const totalMinTarget = members.reduce(
+      (sum, m) => sum + memberHoursBand(m, m.workingDays ?? workingDays).minTarget, 0);
     const progress = totalTarget > 0 ? Math.min((totalTracked / totalTarget) * 100, 100) : 0;
 
     const totalDoneForAvg = members.reduce((s, m) => s + (m.done || 0), 0);
@@ -40,15 +41,17 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
       : null;
 
     const memberBreakdown = members.map(m => {
-      const dailyTarget = m.target || 6.5;
-      const memberTarget = dailyTarget * (m.workingDays || workingDays);
       const tracked = (typeof m.tracked === 'number' && isFinite(m.tracked)) ? m.tracked : 0;
+      const hours = memberHoursBand({ ...m, tracked }, m.workingDays ?? workingDays);
+      const memberTarget = hours.maxTarget;
       return {
         id: m.id,
         name: m.name,
         status: m.status,
         tracked,
         target: memberTarget,
+        minTarget: hours.minTarget,
+        hoursState: hours.state,
         timer: m.timer || 0,
         percent: memberTarget > 0 ? Math.min(Math.round((tracked / memberTarget) * 100), 100) : 0,
       };
@@ -60,7 +63,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
     }, {});
 
     return {
-      totalTracked, totalTarget, progress, memberBreakdown, statusCounts,
+      totalTracked, totalTarget, totalMinTarget, progress, memberBreakdown, statusCounts,
       avgTimePerTask, workingDays,
       activeCount: members.filter(m => m.status === 'working').length,
       totalMembers: members.length
@@ -71,19 +74,19 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
   const tasksData = useMemo(() => {
     if (!members || members.length === 0) return null;
 
-    const workingDays = dateRangeInfo?.workingDays || 1;
+    const workingDays = dateRangeInfo?.workingDays ?? 1;
 
     const memberBreakdown = members.map(m => ({
       name: m.name,
       done: m.done || 0,
       total: m.tasks || 0,
-      percent: m.tasks > 0 ? Math.round(((m.done || 0) / m.tasks) * 100) : 0
+      percent: teamCompletion([m]).denominator > 0 ? Math.round(teamCompletion([m]).ratio) : 0
     })).sort((a, b) => b.done - a.done);
 
     const totalDone = memberBreakdown.reduce((sum, m) => sum + m.done, 0);
     const totalTasks = memberBreakdown.reduce((sum, m) => sum + m.total, 0);
-    const progress = totalTasks > 0 ? Math.min((totalDone / totalTasks) * 100, 100) : 0;
-    const avgTasksPerMember = members.length > 0 ? (totalTasks / members.length / workingDays) : 0;
+    const progress = teamCompletion(members).ratio; // AUDIT A-019
+    const avgTasksPerMember = members.length > 0 && workingDays > 0 ? (totalTasks / members.length / workingDays) : 0;
 
     return { totalDone, totalTasks, progress, memberBreakdown, inProgress: totalTasks - totalDone, avgTasksPerMember, workingDays };
   }, [members, dateRangeInfo]);
@@ -93,11 +96,20 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
     if (!members || members.length === 0 || !scoreMetrics) return null;
 
     const totalScore = scoreMetrics.total || 0;
+    // Weights come from the score mode (classic uses Settings weights). Indicators mode has no
+    // combined score, so its points column is left empty.
+    const W = scoreMetrics.weights || { TIME: 0.4, WORKLOAD: 0.2, COMPLETION: 0.3, COMPLIANCE: 0.1 };
+    const isIndicators = scoreMetrics.mode === 'indicators';
+    const item = (icon, label, weight, ratio) => ({
+      icon, label, ratio,
+      weight: isIndicators ? null : Math.round(weight * 100),
+      points: isIndicators ? null : ratio * weight,
+    });
     const breakdown = [
-      { icon: '⏱️', label: 'Time Tracked', weight: 40, ratio: scoreMetrics.time || 0, points: (scoreMetrics.time || 0) * 0.4 },
-      { icon: '📋', label: 'Workload', weight: 20, ratio: scoreMetrics.workload || 0, points: (scoreMetrics.workload || 0) * 0.2 },
-      { icon: '✅', label: 'Completion', weight: 30, ratio: scoreMetrics.tasks || 0, points: (scoreMetrics.tasks || 0) * 0.3 },
-      { icon: '🎯', label: 'Compliance', weight: 10, ratio: scoreMetrics.compliance || 0, points: (scoreMetrics.compliance || 0) * 0.1 }
+      item('⏱️', 'Time Tracked', W.TIME, scoreMetrics.time || 0),
+      item('📋', 'Workload', W.WORKLOAD, scoreMetrics.workload || 0),
+      item('✅', 'Completion', W.COMPLETION, scoreMetrics.tasks || 0),
+      item('🎯', 'Compliance', W.COMPLIANCE, scoreMetrics.compliance || 0),
     ];
     const rankings = members
       .map(m => ({ name: m.name, score: m.score || 0 }))
@@ -105,7 +117,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
       .map((m, i) => ({ ...m, rank: i + 1 }));
     const grade = totalScore >= 90 ? 'A' : totalScore >= 80 ? 'B' : totalScore >= 70 ? 'C' : totalScore >= 60 ? 'D' : 'F';
 
-    return { totalScore, breakdown, rankings, grade };
+    return { totalScore, breakdown, rankings, grade, isIndicators };
   }, [members, scoreMetrics]);
 
   const getModalInfo = () => {
@@ -157,7 +169,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
               theme={theme}
               label="Total Time Tracked"
               value={formatHoursToHM(timeData.totalTracked)}
-              subValue={`/ ${formatHoursToHM(timeData.totalTarget)} target`}
+              subValue={`/ ${timeData.totalMinTarget === timeData.totalTarget ? formatHoursToHM(timeData.totalTarget) : `${formatHoursToHM(timeData.totalMinTarget)}–${formatHoursToHM(timeData.totalTarget)}`} target`}
               progress={timeData.progress}
               progressColor="var(--color-working)"
               rightContent={
@@ -183,13 +195,13 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
                       style={{ borderBottom: i < timeData.memberBreakdown.length - 1 ? '1px solid var(--color-border-light)' : 'none' }}>
                       <div className="flex justify-between items-center mb-[6px]">
                         <span className="text-[13px] font-semibold text-[var(--color-text)]" style={{ fontFamily: getAdaptiveFontFamily(m.name) }}>{m.name}</span>
-                        <span className="text-xs font-bold" style={{ color: getPerformanceColor(m.percent), ...tabularNumberStyle }}>{m.percent}%</span>
+                        <span className="text-xs font-bold" style={{ color: hoursBandColor(m.hoursState), ...tabularNumberStyle }}>{m.hoursState === 'over' ? hoursBandLabel('over') : `${m.percent}%`}</span>
                       </div>
                       <div className="flex justify-between items-center mb-[6px]">
                         <span className="text-[11px] text-[var(--color-text-muted)]">Tracked: <span className="text-[var(--color-text)] font-semibold" style={tabularNumberStyle}>{formatHoursToHM(m.tracked)}</span></span>
-                        <span className="text-[11px] text-[var(--color-text-muted)]">Target: <span className="text-[var(--color-text-secondary)]" style={tabularNumberStyle}>{formatHoursToHM(m.target)}</span></span>
+                        <span className="text-[11px] text-[var(--color-text-muted)]">Target: <span className="text-[var(--color-text-secondary)]" style={tabularNumberStyle}>{m.minTarget === m.target ? formatHoursToHM(m.target) : `${formatHoursToHM(m.minTarget)}–${formatHoursToHM(m.target)}`}</span></span>
                       </div>
-                      <ProgressBar theme={theme} value={m.tracked} max={m.target} color={getPerformanceColor(m.percent)} height={4} />
+                      <ProgressBar theme={theme} value={m.tracked} max={m.target} color={hoursBandColor(m.hoursState)} height={4} />
                     </div>
                   ))}
                 </div>
@@ -204,10 +216,10 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
                       style={{ gridTemplateColumns: '2fr 70px 80px 100px', borderBottom: i < timeData.memberBreakdown.length - 1 ? '1px solid var(--color-border-light)' : 'none' }}>
                       <span className="text-xs font-medium text-[var(--color-text)]" style={{ fontFamily: getAdaptiveFontFamily(m.name) }}>{m.name}</span>
                       <span className="text-[11px] font-semibold text-[var(--color-text)] text-right" style={tabularNumberStyle}>{formatHoursToHM(m.tracked)}</span>
-                      <span className="text-[10px] text-[var(--color-text-secondary)] text-right" style={tabularNumberStyle}>{formatHoursToHM(m.target)}</span>
+                      <span className="text-[10px] text-[var(--color-text-secondary)] text-right" style={tabularNumberStyle}>{m.minTarget === m.target ? formatHoursToHM(m.target) : `${formatHoursToHM(m.minTarget)}–${formatHoursToHM(m.target)}`}</span>
                       <div className="flex items-center gap-[6px] justify-end">
-                        <ProgressBar theme={theme} value={m.tracked} max={m.target} color={getPerformanceColor(m.percent)} height={4} />
-                        <span className="text-[10px] font-semibold min-w-7 text-right" style={{ color: getPerformanceColor(m.percent), ...tabularNumberStyle }}>{m.percent}%</span>
+                        <ProgressBar theme={theme} value={m.tracked} max={m.target} color={hoursBandColor(m.hoursState)} height={4} />
+                        <span className="text-[10px] font-semibold min-w-7 text-right" style={{ color: hoursBandColor(m.hoursState), ...tabularNumberStyle }}>{m.hoursState === 'over' ? hoursBandLabel('over') : `${m.percent}%`}</span>
                       </div>
                     </div>
                   ))}
@@ -284,7 +296,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
                         <span className="text-[11px] text-[var(--color-text-muted)]">Done: <span className="text-[var(--color-success)] font-semibold" style={tabularNumberStyle}>{m.done}</span></span>
                         <span className="text-[11px] text-[var(--color-text-muted)]">Total: <span className="text-[var(--color-text-secondary)]" style={tabularNumberStyle}>{m.total}</span></span>
                       </div>
-                      <ProgressBar theme={theme} value={m.done} max={m.total} color={getPerformanceColor(m.percent)} height={4} />
+                      <ProgressBar theme={theme} value={m.done} max={m.total} color={hoursBandColor(m.hoursState)} height={4} />
                     </div>
                   ))}
                 </div>
@@ -301,7 +313,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
                       <span className="text-xs font-semibold text-[var(--color-success)] text-right" style={tabularNumberStyle}>{m.done}</span>
                       <span className="text-[11px] text-[var(--color-text-secondary)] text-right" style={tabularNumberStyle}>{m.total}</span>
                       <div className="flex items-center gap-[6px] justify-end">
-                        <ProgressBar theme={theme} value={m.done} max={m.total} color={getPerformanceColor(m.percent)} height={4} />
+                        <ProgressBar theme={theme} value={m.done} max={m.total} color={hoursBandColor(m.hoursState)} height={4} />
                         <span className="text-[10px] font-semibold min-w-7 text-right" style={{ color: getPerformanceColor(m.percent), ...tabularNumberStyle }}>
                           {m.percent}%{m.percent >= 80 && ' ⭐'}
                         </span>
@@ -323,7 +335,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
           <>
             <ModalHero
               theme={theme}
-              label="Team Score"
+              label={scoreMetrics?.mode === 'indicators' ? 'Team Hours' : 'Team Score'}
               value={Math.round(scoreData.totalScore)}
               subValue={`/ 100 · Grade: ${scoreData.grade}`}
               progress={scoreData.totalScore}
@@ -353,12 +365,20 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
                   <div className="text-sm mb-[3px]">{item.icon}</div>
                   <div className="font-bold font-mono" style={{ fontSize: isMobile ? '14px' : '16px', color: getPerformanceColor(item.ratio) }}>{Math.round(item.ratio)}%</div>
                   <div className="text-[10px] text-[var(--color-text-muted)] mt-[2px]">{item.label}</div>
-                  <div className="text-[9px] text-[var(--color-text-muted)] mt-[1px]">weight {item.weight}%</div>
+                  {item.weight != null && <div className="text-[9px] text-[var(--color-text-muted)] mt-[1px]">weight {item.weight}%</div>}
                 </div>
               ))}
             </div>
 
             {/* Score Breakdown */}
+            {scoreData.isIndicators ? (
+              <ModalSection theme={theme} title="Indicators" icon="📊">
+                <div className="text-xs text-[var(--color-text-muted)]">
+                  The indicators mode shows hours, workload, completion and compliance on their own, with no combined score.
+                  The headline number is team hours against the daily minimum.
+                </div>
+              </ModalSection>
+            ) : (
             <ModalSection theme={theme} title="Score Formula Breakdown" icon="📊">
               {scoreData.breakdown.map((item, i) => (
                 <div key={i} style={{ marginBottom: i < scoreData.breakdown.length - 1 ? '14px' : '0' }}>
@@ -381,6 +401,7 @@ const DashboardDetailModal = ({ isOpen, onClose, type, theme, members, scoreMetr
                 </span>
               </div>
             </ModalSection>
+            )}
 
             {/* Member Rankings */}
             <ModalSection theme={theme} title="Member Rankings" icon="🏅" noPadding>

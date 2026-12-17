@@ -6,61 +6,77 @@
 
 import { logger } from './logger';
 
+async function clickUpGet(apiKey, path) {
+  // Read-only: this helper only ever issues GET requests.
+  const response = await fetch(`https://api.clickup.com/api/v2${path}`, {
+    method: 'GET',
+    headers: { Authorization: apiKey },
+  });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+  }
+  return response.json();
+}
+
+function toList(list, space, folder) {
+  return {
+    id: String(list.id),
+    name: list.name,
+    task_count: list.task_count || 0,
+    folder: folder ? folder.name : null,
+    folderId: folder ? String(folder.id) : null,
+    space: space.name,
+  };
+}
+
 /**
- * Fetch all available lists/projects from ClickUp
+ * Load the workspace hierarchy (spaces → folders → lists) with read-only calls.
+ * The /team/{id}/space response does not include folders or lists, so each
+ * space needs its own /folder and folderless /list request.
+ *
  * @param {string} apiKey - ClickUp API key
- * @param {string} teamId - ClickUp team ID
- * @returns {Promise<Array>} Array of lists with id, name, task_count
+ * @param {string} teamId - ClickUp workspace (team) ID
+ * @returns {Promise<Array<{id,name,folders:Array<{id,name,lists:Array}>,lists:Array}>>}
  */
-export const fetchClickUpLists = async (apiKey, teamId) => {
+export const fetchWorkspaceHierarchy = async (apiKey, teamId) => {
   try {
-    const response = await fetch(
-      `https://api.clickup.com/api/v2/team/${teamId}/space`,
-      {
-        headers: { Authorization: apiKey }
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    const { spaces = [] } = await clickUpGet(apiKey, `/team/${teamId}/space?archived=false`);
+    const result = [];
+    for (const space of spaces) {
+      const [folderData, listData] = await Promise.all([
+        clickUpGet(apiKey, `/space/${space.id}/folder?archived=false`),
+        clickUpGet(apiKey, `/space/${space.id}/list?archived=false`),
+      ]);
+      result.push({
+        id: String(space.id),
+        name: space.name,
+        folders: (folderData.folders || []).map(folder => ({
+          id: String(folder.id),
+          name: folder.name,
+          lists: (folder.lists || []).map(list => toList(list, space, folder)),
+        })),
+        lists: (listData.lists || []).map(list => toList(list, space, null)),
+      });
     }
-
-    const data = await response.json();
-
-    // Flatten spaces -> folders -> lists
-    const allLists = [];
-
-    data.spaces?.forEach(space => {
-      // Add lists directly in space
-      space.lists?.forEach(list => {
-        allLists.push({
-          id: list.id,
-          name: list.name,
-          task_count: list.task_count || 0,
-          folder: null,
-          space: space.name
-        });
-      });
-
-      // Add lists in folders
-      space.folders?.forEach(folder => {
-        folder.lists?.forEach(list => {
-          allLists.push({
-            id: list.id,
-            name: list.name,
-            task_count: list.task_count || 0,
-            folder: folder.name,
-            space: space.name
-          });
-        });
-      });
-    });
-
-    return allLists;
+    return result;
   } catch (error) {
-    logger.error('Failed to fetch ClickUp lists:', error);
+    logger.error('Failed to fetch ClickUp hierarchy:', error);
     throw error;
   }
+};
+
+/**
+ * Fetch all lists in the workspace as a flat array.
+ * @param {string} apiKey - ClickUp API key
+ * @param {string} teamId - ClickUp team ID
+ * @returns {Promise<Array>} Array of lists with id, name, task_count, folder, space
+ */
+export const fetchClickUpLists = async (apiKey, teamId) => {
+  const spaces = await fetchWorkspaceHierarchy(apiKey, teamId);
+  return spaces.flatMap(space => [
+    ...space.lists,
+    ...space.folders.flatMap(folder => folder.lists),
+  ]);
 };
 
 /**

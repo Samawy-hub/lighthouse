@@ -28,7 +28,7 @@ import { test, expect } from '@playwright/test';
 
 // ─── Auth seed data ───────────────────────────────────────────────────────────
 const MOCK_AUTH_USER = {
-  user_id: '87650455',
+  user_id: '10000005',
   user_name: 'ihab.omar',
   email: 'admin@test.com',
   apiKey: 'pk_test_mock_key_for_e2e_tests',
@@ -40,14 +40,14 @@ const MOCK_AUTH_USER = {
 
 // ─── Member seed data ─────────────────────────────────────────────────────────
 const MOCK_MEMBERS = [
-  { id: 1, clickUpId: '87657591', name: 'Dalia Ismail',  initials: 'DI', color: '#6366f1', status: 'working',    tracked: 3.5, target: 6.5, score: 72, tasks: 4, done: 2, complianceHours: 3.5 },
-  { id: 2, clickUpId: '93604849', name: 'Amira Samir',  initials: 'AS', color: '#8b5cf6', status: 'break',      tracked: 5.0, target: 6.5, score: 85, tasks: 6, done: 5, complianceHours: 5.0 },
-  { id: 3, clickUpId: '93604850', name: 'Noha Mostafa',  initials: 'NM', color: '#ec4899', status: 'offline',    tracked: 6.5, target: 6.5, score: 90, tasks: 7, done: 6, complianceHours: 6.5 },
-  { id: 4, clickUpId: '93604848', name: 'Nour Adel',      initials: 'NA', color: '#f59e0b', status: 'offline',    tracked: 4.2, target: 6.5, score: 65, tasks: 5, done: 3, complianceHours: 4.0 },
-  { id: 5, clickUpId: '87650455', name: 'Ihab Omar',  initials: 'IO', color: '#10b981', status: 'working',    tracked: 2.0, target: 6.5, score: 48, tasks: 3, done: 1, complianceHours: 2.0 },
-  { id: 6, clickUpId: '87657592', name: 'Rima',         initials: 'RI', color: '#3b82f6', status: 'noActivity', tracked: 0,   target: 6.5, score: 0,  tasks: 0, done: 0, complianceHours: 0   },
-  { id: 7, clickUpId: '87657593', name: 'Sara Mahmoud',   initials: 'SA', color: '#ef4444', status: 'offline',    tracked: 5.8, target: 6.5, score: 82, tasks: 6, done: 5, complianceHours: 5.5 },
-  { id: 8, clickUpId: '87708246', name: 'Mai Farid',   initials: 'MF', color: '#14b8a6', status: 'noActivity', tracked: 0,   target: 6.5, score: 0,  tasks: 0, done: 0, complianceHours: 0   },
+  { id: 1, clickUpId: '10000001', name: 'Dalia Ismail',  initials: 'DI', color: '#6366f1', status: 'working',    tracked: 3.5, target: 6.5, score: 72, tasks: 4, done: 2, complianceHours: 3.5 },
+  { id: 2, clickUpId: '10000002', name: 'Amira Samir',  initials: 'AS', color: '#8b5cf6', status: 'break',      tracked: 5.0, target: 6.5, score: 85, tasks: 6, done: 5, complianceHours: 5.0 },
+  { id: 3, clickUpId: '10000003', name: 'Noha Mostafa',  initials: 'NM', color: '#ec4899', status: 'offline',    tracked: 6.5, target: 6.5, score: 90, tasks: 7, done: 6, complianceHours: 6.5 },
+  { id: 4, clickUpId: '10000004', name: 'Nour Adel',      initials: 'NA', color: '#f59e0b', status: 'offline',    tracked: 4.2, target: 6.5, score: 65, tasks: 5, done: 3, complianceHours: 4.0 },
+  { id: 5, clickUpId: '10000005', name: 'Ihab Omar',  initials: 'IO', color: '#10b981', status: 'working',    tracked: 2.0, target: 6.5, score: 48, tasks: 3, done: 1, complianceHours: 2.0 },
+  { id: 6, clickUpId: '10000006', name: 'Rima',         initials: 'RI', color: '#3b82f6', status: 'noActivity', tracked: 0,   target: 6.5, score: 0,  tasks: 0, done: 0, complianceHours: 0   },
+  { id: 7, clickUpId: '10000007', name: 'Sara Mahmoud',   initials: 'SA', color: '#ef4444', status: 'offline',    tracked: 5.8, target: 6.5, score: 82, tasks: 6, done: 5, complianceHours: 5.5 },
+  { id: 8, clickUpId: '10000008', name: 'Mai Farid',   initials: 'MF', color: '#14b8a6', status: 'noActivity', tracked: 0,   target: 6.5, score: 0,  tasks: 0, done: 0, complianceHours: 0   },
 ];
 
 // ─── Bootstrap: intercept indexedDB.open to inject seeds ─────────────────────
@@ -146,7 +146,7 @@ async function mockClickUpAPI(page) {
     if (url.includes('/user')) {
       return route.fulfill({
         status: 200, contentType: 'application/json',
-        body: JSON.stringify({ user: { id: 87650455, username: 'ihab.omar', email: 'admin@test.com', profilePicture: null } }),
+        body: JSON.stringify({ user: { id: 10000005, username: 'ihab.omar', email: 'admin@test.com', profilePicture: null } }),
       });
     }
     if (url.includes('/time_entries')) {
@@ -162,7 +162,7 @@ async function mockClickUpAPI(page) {
   await page.route('https://api.clickup.com/**', (route) => {
     const url = route.request().url();
     if (url.includes('/user')) {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: { id: 87650455, username: 'ihab.omar', email: 'admin@test.com', profilePicture: null } }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: { id: 10000005, username: 'ihab.omar', email: 'admin@test.com', profilePicture: null } }) });
     }
     if (url.includes('/time_entries')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
@@ -390,5 +390,58 @@ test.describe('Core Flow — Dashboard', () => {
     if (bgBefore === bgAfter) {
       console.log(`Note: bg unchanged after theme toggle (${bgAfter}) — headless CSS var may not render`);
     }
+  });
+
+  // ── Test 7: Hours band on member cards ───────────────────────────────────
+  test('7. Member cards show the daily hours band', async ({ page }) => {
+    await waitForDashboard(page);
+    const bands = page.locator('[data-testid="hours-band"]');
+    await expect(bands.first()).toBeVisible({ timeout: 5000 });
+    const states = await bands.evaluateAll(els => els.map(e => e.getAttribute('data-band')));
+    expect(states.every(s => ['under', 'onTarget', 'over', 'none'].includes(s))).toBe(true);
+  });
+
+  // ── Test 8: Settings hold the hours band and the status mapping ─────────
+  test('8. Settings show the hours band and task status mapping', async ({ page }) => {
+    await waitForDashboard(page);
+    const btn = page.locator('[data-testid="settings-button"], button[title*="Settings" i], button[aria-label*="Settings" i]').first();
+    if (!(await btn.isVisible({ timeout: 1500 }).catch(() => false))) {
+      console.log('Settings button not found — skipping');
+      return;
+    }
+    await btn.click();
+    // The header button may open the profile menu first
+    const menuItem = page.getByRole('button', { name: /⚙️ Settings/ });
+    if (await menuItem.isVisible({ timeout: 800 }).catch(() => false)) await menuItem.click();
+    await page.getByRole('button', { name: /📅 Calendar/ }).first().click();
+    await expect(page.getByLabel('Minimum daily hours')).toHaveValue('6');
+    await expect(page.getByLabel('Maximum daily hours')).toHaveValue('6.5');
+    await page.getByRole('button', { name: /📊 Score/ }).first().click();
+    await expect(page.locator('[data-testid="status-rules-editor"]')).toBeVisible();
+  });
+
+  // ── Test 9: Score mode switch changes the team card ─────────────────────
+  test('9. Switching the score formula to indicators updates the team card', async ({ page }) => {
+    await waitForDashboard(page);
+    const card = page.locator('[data-testid="overview-card-team-score"]').first();
+    if (!(await card.isVisible({ timeout: 3000 }).catch(() => false))) {
+      console.log('Team score card not visible — skipping');
+      return;
+    }
+    await expect(card).toHaveAttribute('data-score-mode', 'classic');
+    const btn = page.locator('[data-testid="settings-button"], button[title*="Settings" i], button[aria-label*="Settings" i]').first();
+    await btn.click();
+    const menuItem = page.getByRole('button', { name: /⚙️ Settings/ });
+    if (await menuItem.isVisible({ timeout: 800 }).catch(() => false)) await menuItem.click();
+    await page.getByRole('button', { name: /📊 Score/ }).first().click();
+    await page.locator('[data-testid="score-mode"] input[value="indicators"]').check();
+    await page.keyboard.press('Escape');
+    await expect(card).toHaveAttribute('data-score-mode', 'indicators');
+    await expect(card).toContainText('Team Hours');
+    // Projects editor is in the ClickUp tab
+    await btn.click();
+    if (await menuItem.isVisible({ timeout: 800 }).catch(() => false)) await menuItem.click();
+    await page.getByRole('button', { name: /ClickUp/ }).first().click();
+    await expect(page.locator('[data-testid="tracked-projects-editor"]')).toBeVisible();
   });
 });

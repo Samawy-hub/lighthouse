@@ -275,18 +275,24 @@ export function useClickUpSync(config = {}) {
   const setYesterdaySnapshot = useAppStore(state => state.setYesterdaySnapshot);
   const dateRange = useAppStore(state => state.dateRange);
 
-  // Keep store scoreWeights in sync with settings.score.weights
-  // Destructure primitive weight values as dependencies to avoid firing on every settings change
+  // Keep store score mode and weights in sync with settings.score, then re-score at once.
+  // Primitive values as dependencies so the effect does not fire on every settings change.
+  const setScoreMode = useAppStore(state => state.setScoreMode);
   useEffect(() => {
     if (settings?.score?.weights) {
       setScoreWeights(settings.score.weights);
     }
+    setScoreMode(settings?.score?.mode);
+    updateStats();
   }, [
+    settings?.score?.mode,
     settings?.score?.weights?.trackedTime,
     settings?.score?.weights?.tasksWorked,
     settings?.score?.weights?.tasksDone,
     settings?.score?.weights?.compliance,
     setScoreWeights,
+    setScoreMode,
+    updateStats,
   ]);
 
   // On mount, load yesterday's snapshot for daily score comparison

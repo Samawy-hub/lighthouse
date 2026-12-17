@@ -226,12 +226,23 @@ describe('calculateTasksAndDone()', () => {
     expect(result.completionDenominator).toBe(2);
   });
 
-  it('identifies "ready" tasks — status name includes "ready"', () => {
+  it('a custom-type "ready for review" is in progress unless Settings maps it (A-010)', () => {
     const entries = [
       { task: { id: 'task-1', status: { type: 'custom', status: 'ready for review' } } },
     ];
+    expect(calculateTasksAndDone(entries).done).toBe(0);
+    const rules = { statuses: { 'ready for review': 'done' } };
+    expect(calculateTasksAndDone(entries, rules).done).toBe(1);
+  });
+
+  it('counts ClickUp "done"-type review steps as done (A-010)', () => {
+    const entries = [
+      { task: { id: 'task-1', status: { type: 'done', status: 'author review' } } },
+      { task: { id: 'task-2', status: { type: 'custom', status: 'processing' } } },
+    ];
     const result = calculateTasksAndDone(entries);
     expect(result.done).toBe(1);
+    expect(result.completionDenominator).toBe(2);
   });
 
   it('identifies "ready" tasks — status name includes "complete"', () => {
@@ -301,10 +312,10 @@ describe('calculateWorkingDays()', () => {
     expect(calculateWorkingDays(d, d)).toBe(1);
   });
 
-  it('returns 1 (minimum enforced) for same start and end date that is a Saturday (weekend)', () => {
+  it('returns 0 for a single Saturday (weekend, A-015)', () => {
     // 2026-02-21 is a Saturday
     const d = new Date('2026-02-21T00:00:00');
-    expect(calculateWorkingDays(d, d)).toBe(1);
+    expect(calculateWorkingDays(d, d)).toBe(0);
   });
 
   it('respects custom workDays [0,1,2,3,4] (Sun-Thu Egyptian work week)', () => {

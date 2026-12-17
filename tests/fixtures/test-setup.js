@@ -237,7 +237,7 @@ export async function mockClickUpAPI(page, responses = {}) {
     timeEntries = [],
     tasks = [],
     team = { members: [] },
-    user = { id: 87650455, username: 'ihab.omar', email: 'admin@test.com', profilePicture: null },
+    user = { id: 10000005, username: 'ihab.omar', email: 'admin@test.com', profilePicture: null },
   } = responses;
 
   const handleRoute = (route) => {

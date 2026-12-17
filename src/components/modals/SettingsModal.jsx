@@ -11,7 +11,7 @@
  * - Display Preferences
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { logger } from '../../utils/logger';
 import { useSettings } from '../../hooks/useSettings';
 import { useTheme } from '../../hooks/useTheme';
@@ -29,10 +29,13 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
 import { useIsAdmin } from '../../stores/useAppStore';
-import { fetchTeamMembers, fetchClickUpLists } from '../../utils/clickupHelpers';
+import { fetchTeamMembers } from '../../utils/clickupHelpers';
+import TrackedProjectsEditor from '../settings/TrackedProjectsEditor';
 import { hexToRgba } from '../../utils/colorHelpers';
 import { lockScroll, unlockScroll } from '../../utils/scrollLock';
 import { getAdaptiveFontFamily } from '../../utils/typography';
+import { getHoursBand } from '../../utils/hoursBand';
+import StatusRulesEditor from '../settings/StatusRulesEditor';
 
 // Egyptian Public Holidays 2026
 const EGYPTIAN_HOLIDAYS_2026 = [
@@ -142,6 +145,11 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
   const { settings, updateSettings, resetSettings } = useSettings();
   const { isMobile } = useWindowSize();
   const storeMembers = useAppStore(state => state.members);
+  const projectBreakdown = useAppStore(state => state.projectBreakdown);
+  const seenStatuses = useMemo(
+    () => Object.values(projectBreakdown || {}).flatMap((p) => Object.keys(p?.statuses || {})),
+    [projectBreakdown]
+  );
   const isAdmin = useIsAdmin();
   const auditLogs = useLiveQuery(
     () => db.auditLogs.orderBy('login_time').reverse().limit(200).toArray(),
@@ -163,10 +171,6 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
   const [membersError, setMembersError] = useState(null);
 
-  // ClickUp projects/lists state
-  const [clickUpLists, setClickUpLists] = useState([]);
-  const [isLoadingLists, setIsLoadingLists] = useState(false);
-  const [listsError, setListsError] = useState(null);
 
   // Handle ESC key and body scroll lock
   useEffect(() => {
@@ -317,22 +321,6 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
       setApiValidation({ status: 'idle', message: '', user: null });
       showToast('Settings reset to defaults');
     }
-  };
-
-  const handleFetchLists = async () => {
-    if (!settings.clickup.apiKey || !settings.clickup.teamId) { setListsError('API key and Team ID required'); return; }
-    setIsLoadingLists(true);
-    setListsError(null);
-    try {
-      const lists = await fetchClickUpLists(settings.clickup.apiKey, settings.clickup.teamId);
-      setClickUpLists(lists);
-    } catch (error) { setListsError(error.message); }
-    finally { setIsLoadingLists(false); }
-  };
-
-  const handleToggleProject = (listId, checked) => {
-    const cur = settings.clickup?.projectsToTrack || [];
-    updateSettings({ clickup: { ...settings.clickup, projectsToTrack: checked ? [...cur, listId] : cur.filter(id => id !== listId) } });
   };
 
   const handleFetchMembers = async () => {
@@ -541,31 +529,15 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
               {/* Projects to Track */}
               <div>
                 <FieldLabel theme={theme}>Projects to Track</FieldLabel>
-                <FieldHint theme={theme}>Select ClickUp lists to monitor in the dashboard</FieldHint>
+                <FieldHint theme={theme}>Lists or folders the dashboard groups work under. Give each one a display name and color.</FieldHint>
                 <div style={{ marginTop: '12px' }}>
-                  <PrimaryButton onClick={handleFetchLists} disabled={isLoadingLists || !settings.clickup.apiKey || !settings.clickup.teamId} small>
-                    {isLoadingLists ? 'Loading...' : 'Load Projects from ClickUp'}
-                  </PrimaryButton>
+                  <TrackedProjectsEditor
+                    value={settings.clickup?.projectsToTrack}
+                    onChange={(projectsToTrack) => updateSettings({ clickup: { ...settings.clickup, projectsToTrack } })}
+                    apiKey={settings.clickup.apiKey}
+                    teamId={settings.clickup.teamId}
+                  />
                 </div>
-                {listsError && <div style={{ padding: '8px 12px', borderRadius: '6px', fontSize: '13px', background: 'rgba(239,68,68,0.1)', color: '#EF4444', marginTop: '12px' }}>{listsError}</div>}
-                {clickUpLists.length > 0 && (
-                  <div style={{ background: 'var(--color-inner-bg)', border: `1px solid var(--color-border)`, borderRadius: '8px', padding: '12px', maxHeight: 'min(280px, 40vh)', overflowY: 'auto', marginTop: '12px' }}>
-                    {clickUpLists.map((list) => {
-                      const isSelected = (settings.clickup?.projectsToTrack || []).includes(list.id);
-                      return (
-                        <div key={list.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px', borderRadius: '6px', marginBottom: '4px', background: isSelected ? 'var(--color-accent-subtle-sm)' : 'transparent', cursor: 'pointer' }}
-                          onClick={() => handleToggleProject(list.id, !isSelected)}>
-                          <input type="checkbox" checked={isSelected} onChange={(e) => handleToggleProject(list.id, e.target.checked)} style={{ cursor: 'pointer' }} />
-                          <div style={{ flex: 1 }}>
-                            <span style={{ fontSize: '14px', color: 'var(--color-text)' }}>{list.name}</span>
-                            {list.folder && <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginLeft: '8px' }}>({list.folder})</span>}
-                          </div>
-                          <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>{list.task_count} tasks</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
 
               {/* Leave & WFH List IDs */}
@@ -638,8 +610,28 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                     })}
                   </div>
                 )}
+                {selectedCount === 0 && (
+                  <p data-testid="members-empty-note" style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginTop: '8px' }}>
+                    No members picked: the dashboard shows everyone in the workspace. Pick members to show only them and to make each sync lighter.
+                  </p>
+                )}
+                {totalCount === 0 && selectedCount > 0 && (
+                  <div data-testid="monitored-members" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+                    {(settings.team?.membersToMonitor || []).map((memberId) => {
+                      const storeMember = storeMembers.find(m => String(m.clickUpId) === String(memberId) || String(m.id) === String(memberId));
+                      const memberName = storeMember?.name || `Member ${memberId}`;
+                      return (
+                        <span key={memberId} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 8px', borderRadius: '999px', border: '1px solid var(--color-border)', background: 'var(--color-inner-bg)', fontSize: '12px', color: 'var(--color-text)', fontFamily: getAdaptiveFontFamily(memberName) }}>
+                          {memberName}
+                          <button type="button" onClick={() => handleToggleMember(memberId, false)} aria-label={`Remove ${memberName}`}
+                            style={{ background: 'transparent', border: 'none', color: 'var(--color-text-muted)', cursor: 'pointer', fontSize: '12px', padding: 0 }}>✕</button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
                 {totalCount === 0 && !isLoadingMembers && (
-                  <p style={{ fontSize: '13px', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>Click "Load Members" to fetch team members from ClickUp</p>
+                  <p style={{ fontSize: '13px', color: 'var(--color-text-muted)', fontStyle: 'italic', marginTop: '8px' }}>Click "Load Members" to add or remove members from your ClickUp workspace</p>
                 )}
               </div>
 
@@ -749,6 +741,34 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
           {/* ========== SCORE TAB ========== */}
           {activeTab === 'score' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+              {/* Score formula mode (PLAN 3.3, docs/SCORE_ANALYSIS.md) */}
+              <div data-testid="score-mode">
+                <FieldLabel theme={theme}>Score formula</FieldLabel>
+                <div role="radiogroup" aria-label="Score formula" style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}>
+                  {[
+                    { value: 'classic', label: 'Classic', hint: 'The weights below. Time and compliance are measured against the daily maximum.' },
+                    { value: 'v2', label: 'v2 (recommended)', hint: 'Fixed weights 40 / 15 / 35 / 10. A day inside the hours band gets full time credit; extra hours earn nothing more.' },
+                    { value: 'indicators', label: 'Indicators', hint: 'No combined score. Hours, workload, completion and compliance are shown on their own; ranking uses hours.' },
+                  ].map((opt) => {
+                    const selected = (settings.score?.mode || 'classic') === opt.value;
+                    return (
+                      <label key={opt.value} style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', padding: '10px 12px', borderRadius: '8px', cursor: 'pointer', border: '1px solid var(--color-border)', background: selected ? 'var(--color-accent-subtle-sm)' : 'var(--color-inner-bg)' }}>
+                        <input type="radio" name="score-mode" value={opt.value} checked={selected}
+                          onChange={() => updateSettings({ score: { ...settings.score, mode: opt.value } })}
+                          style={{ marginTop: '3px', cursor: 'pointer' }} />
+                        <span>
+                          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text)' }}>{opt.label}</span>
+                          <span style={{ display: 'block', fontSize: '12px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>{opt.hint}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {(settings.score?.mode || 'classic') !== 'classic' && (
+                  <FieldHint theme={theme}>The weights below apply to the classic formula only.</FieldHint>
+                )}
+              </div>
+
               {/* Formula preview */}
               <div style={{ padding: '16px', background: 'var(--color-inner-bg)', borderRadius: '10px', border: `1px solid var(--color-border)` }}>
                 <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--color-text-muted)', textTransform: 'uppercase', marginBottom: '10px' }}>Score Formula</div>
@@ -840,6 +860,13 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                   </div>
                 );
               })}
+
+              {/* Task statuses: which count as done (AUDIT A-010) */}
+              <StatusRulesEditor
+                value={settings.clickup.statusRules}
+                onChange={(statusRules) => updateSettings({ clickup: { ...settings.clickup, statusRules } })}
+                seenStatuses={seenStatuses}
+              />
 
               {/* Task Baseline */}
               <div style={{ padding: '16px', background: 'var(--color-inner-bg)', borderRadius: '10px', border: `1px solid var(--color-border)` }}>
@@ -1002,13 +1029,28 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                     style={inputStyle(theme, '150px')} />
                 </div>
                 <div>
-                  <FieldLabel theme={theme}>Daily Target</FieldLabel>
+                  <FieldLabel theme={theme}>Daily Hours (min to max)</FieldLabel>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <input type="number" min="1" max="24" step="0.5" value={settings.schedule.dailyTargetHours}
-                      onChange={(e) => updateSettings({ schedule: { ...settings.schedule, dailyTargetHours: parseFloat(e.target.value) || 6.5 } })}
-                      style={inputStyle(theme, '80px')} />
+                    <input type="number" min="0.5" max="24" step="0.25" aria-label="Minimum daily hours"
+                      value={getHoursBand(settings.schedule).min}
+                      onChange={(e) => {
+                        const max = getHoursBand(settings.schedule).max;
+                        const min = Math.min(parseFloat(e.target.value) || max, max);
+                        updateSettings({ schedule: { ...settings.schedule, minDailyHours: min } });
+                      }}
+                      style={inputStyle(theme, '70px')} />
+                    <span style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>to</span>
+                    <input type="number" min="0.5" max="24" step="0.25" aria-label="Maximum daily hours"
+                      value={getHoursBand(settings.schedule).max}
+                      onChange={(e) => {
+                        const band = getHoursBand(settings.schedule);
+                        const max = parseFloat(e.target.value) || band.max;
+                        updateSettings({ schedule: { ...settings.schedule, maxDailyHours: max, dailyTargetHours: max, minDailyHours: Math.min(band.min, max) } });
+                      }}
+                      style={inputStyle(theme, '70px')} />
                     <span style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>hours</span>
                   </div>
+                  <div style={{ fontSize: '11px', marginTop: '4px', color: 'var(--color-text-muted)' }}>Below min is under target, above max is overtime.</div>
                 </div>
               </div>
 

@@ -4,6 +4,9 @@
  * Validation functions for settings values and API key verification
  */
 
+import { normalizeTrackedProjects } from './trackedProjects';
+import { normalizeScoreMode } from './teamScore';
+
 /**
  * Validate ClickUp API key by calling the /user endpoint
  *
@@ -164,6 +167,33 @@ export function sanitizeSettings(settings, defaults) {
     } else {
       sanitized[key] = settings[key] !== undefined ? settings[key] : defaults[key];
     }
+  }
+
+  // Schedule hours band: older settings only stored dailyTargetHours (one target).
+  // Treat it as the maximum, keep min <= max and keep the legacy alias in sync.
+  if (sanitized.schedule && defaults.schedule && 'maxDailyHours' in defaults.schedule) {
+    const stored = (settings && settings.schedule) || {};
+    const valid = (v) => Number.isFinite(v) && v > 0;
+    let max = valid(stored.maxDailyHours)
+      ? stored.maxDailyHours
+      : valid(stored.dailyTargetHours)
+        ? stored.dailyTargetHours
+        : defaults.schedule.maxDailyHours;
+    let min = valid(stored.minDailyHours) ? stored.minDailyHours : Math.min(defaults.schedule.minDailyHours, max);
+    if (min > max) min = max;
+    sanitized.schedule = { ...sanitized.schedule, minDailyHours: min, maxDailyHours: max, dailyTargetHours: max };
+  }
+
+  // Tracked projects: older settings stored plain list IDs. Keep them as list entries.
+  if (sanitized.clickup && 'projectsToTrack' in sanitized.clickup) {
+    sanitized.clickup = {
+      ...sanitized.clickup,
+      projectsToTrack: normalizeTrackedProjects(sanitized.clickup.projectsToTrack),
+    };
+  }
+
+  if (sanitized.score) {
+    sanitized.score = { ...sanitized.score, mode: normalizeScoreMode(sanitized.score.mode) };
   }
 
   return sanitized;

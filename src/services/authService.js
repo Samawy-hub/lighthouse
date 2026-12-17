@@ -1,8 +1,15 @@
 import { db } from '../db';
 import { logger } from '../utils/logger';
 
-// The workspace owner is the admin (can see audit logs)
-const ADMIN_CLICKUP_ID = '87650455';
+// ClickUp workspace roles: 1 = owner, 2 = admin, 3 = member, 4 = guest/viewer.
+// Owners and admins of the workspace are app admins (they see the audit log).
+// No user ID is needed in code (PLAN 3.4).
+const ADMIN_CLICKUP_ROLES = new Set([1, 2]);
+
+/** @param {number|string|null} clickUpRole */
+export function appRoleForClickUpRole(clickUpRole) {
+  return ADMIN_CLICKUP_ROLES.has(Number(clickUpRole)) ? 'admin' : 'user';
+}
 
 const CLICKUP_API_BASE = 'https://api.clickup.com/api/v2';
 
@@ -64,13 +71,13 @@ export async function validateAndAuthenticate(apiKey, teamId) {
   }
 
   // Step 2: Check team membership
-  const { isMember, error: teamError } = await checkTeamMembership(apiKey, teamId, user.id);
+  const { isMember, clickUpRole, error: teamError } = await checkTeamMembership(apiKey, teamId, user.id);
   if (!isMember) {
     return { authenticated: false, role: null, user: null, error: teamError || 'Not a workspace member' };
   }
 
-  // Step 3: Determine app role (admin = workspace owner, user = everyone else)
-  const role = String(user.id) === ADMIN_CLICKUP_ID ? 'admin' : 'user';
+  // Step 3: Determine app role from the ClickUp workspace role
+  const role = appRoleForClickUpRole(clickUpRole);
 
   return { authenticated: true, role, user, error: null };
 }

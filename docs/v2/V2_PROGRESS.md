@@ -26,7 +26,7 @@ Branches: integration `v2` (from `main` @ `5765ff9`); one branch per phase named
 
 Phase 0 self-review:
 - The only runtime code touched is a comment change in `defaults.js`, `authService.js`, `orchestrator.js`, `useAppStore.js`; behavior is unchanged.
-- Real ClickUp user IDs (numbers, no names) are still in `defaults.js`, `authService.js` (admin ID) and test fixtures. They keep the app working at the new address until Phase 3.4 makes members fully settings-driven (D-009).
+- Real ClickUp user IDs (numbers, no names) were still in `defaults.js`, `authService.js` (admin ID) and test fixtures until Phase 3.4 (D-009, closed by D-015).
 - Wider Playwright suites (`tests/visual`, `qa-*`, `verify-*`) are not in the gate. Grid and Leaves visual suites were run after the rename: 27/27.
 - Build still warns that the main chunk is over 500 KB (Phase 1.4).
 
@@ -77,11 +77,26 @@ Phase 2 gate (2026-12-17): unit 292/292 (TZ=Africa/Cairo), build OK, e2e 6/6, se
 
 ## Phase 3 — Numbers that match reality (`v2-phase-3-accuracy`)
 
-- [ ] 3.1 Hours band 6h–6.5h
-- [ ] 3.2 Tracked projects from Settings
-- [ ] 3.3 Score mode (classic default)
-- [ ] 3.4 Members from Settings (no IDs needed in code)
-- [ ] 3.5 Docs; Gate; merge
+- [x] 3.1 Hours band 6h–6.5h (settings, migration, transform, cards, list, modals, team totals)
+- [x] 3.2 Tracked projects from Settings (lists or folders, display name, color, read-only picker, "Other")
+- [x] 3.3 Score mode (classic default, v2, indicators) in one module for store, dashboard and sync
+- [x] 3.4 Members from Settings (no IDs needed in code), admin from the ClickUp role, fictional test IDs
+- [x] 3.5 Docs (CLAUDE.md formulas, D-011…D-016, audit status); Gate; merge
+
+Phase 3 gate (2026-12-17): unit 395/395 (TZ=Africa/Cairo), build OK, e2e 9/9, secret scan passed.
+
+Also fixed in Phase 3: A-010, A-012, A-013, A-014, A-015, A-016, A-019, A-020, A-073, A-075 (settings now shared
+across the app), card work window from Settings, score detail modal weights.
+
+Phase 3 self-review:
+- `classic` gives the same scores as before for the same inputs (unit test compares with the original formula);
+  nothing changes on screen until Islam switches the mode or adds projects.
+- Every new ClickUp call (workspace hierarchy, truth checker members) is a GET.
+- No real names, IDs, hours or tasks in code, tests or docs; real IDs in fixtures and archived notes replaced.
+- Known limits: v2 has no "moved forward a status" credit yet (D-016); a fresh browser (new site address) shows every
+  workspace member until members are picked (D-015); `App.jsx` and the cards were changed only where a number or
+  label depended on the new rules.
+
 
 ## Phase 4 — At-risk tasks (`v2-phase-4-at-risk`)
 

@@ -322,9 +322,9 @@ test.describe('GROUP 4 — Member Filter via Settings Injection', () => {
   test('3-member filter: dashboard shows ≤3 member cards (Dalia, Amira, Noha M)', async ({ page }) => {
     const getErrors = collectConsoleErrors(page);
 
-    // Dalia=87657591 (working), Amira=93604849 (working), Noha M=93604850 (break)
+    // Dalia=10000001 (working), Amira=10000002 (working), Noha M=10000003 (break)
     // Expected: at most 3 full member cards visible (may be fewer if sync clears data)
-    await setupWithMemberFilter(page, ['87657591', '93604849', '93604850']);
+    await setupWithMemberFilter(page, ['10000001', '10000002', '10000003']);
 
     // Full member cards should be ≤ 3 (not 6 or 8)
     const fullCards = page.locator('[data-testid="member-card"]');
@@ -362,8 +362,8 @@ test.describe('GROUP 4 — Member Filter via Settings Injection', () => {
   test('single noActivity member filter (Ihab Omar): at most 1 member element visible', async ({ page }) => {
     const getErrors = collectConsoleErrors(page);
 
-    // Ihab Omar (87650455) = noActivity in MOCK_MEMBERS → renders as CompactMemberRow
-    await setupWithMemberFilter(page, ['87650455']);
+    // Ihab Omar (10000005) = noActivity in MOCK_MEMBERS → renders as CompactMemberRow
+    await setupWithMemberFilter(page, ['10000005']);
 
     // Full member cards should be 0 (noActivity renders as compact row)
     const fullCards = page.locator('[data-testid="member-card"]');

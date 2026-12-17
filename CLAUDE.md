@@ -27,106 +27,50 @@ It is a single-user tool: one manager views it; team members do not log in.
 | Work week | Sunday to Thursday (`schedule.workDays`) |
 | Time zone | Africa/Cairo |
 | Work window (compliance) | 08:00 to 18:00 (`schedule.startTime` / `endTime`) |
-| Daily hours | Minimum 6h, maximum 6.5h. Code today has one target, 6.5h (`schedule.dailyTargetHours`); the 6h–6.5h band arrives in v2 Phase 3.1 |
+| Daily hours | Band: `schedule.minDailyHours` 6h to `schedule.maxDailyHours` 6.5h (`dailyTargetHours` is a legacy alias of the max). Below min = under target, inside = on target, above max = overtime (`utils/hoursBand.js`) |
 | Member statuses | Working, Break, Offline, No activity, Leave |
-| Leave | Approved leave days are deducted from a member's target |
+| Leave | Approved leave days are deducted from a member's working days. A half day (Requested Days below 1, or a type/tag with "half" / "نصف") counts 0.5. A range with no working day has a zero target and never gives NaN |
 | Holidays | `schedule.publicHolidays` are not working days |
 
-ClickUp task statuses: pre-backlog → backlog → in progress → ready (done) | stopped (rejected) | hold (deferred) | help (needs assistance). Members take their next item from the backlog themselves.
+Task status classification (`utils/taskStatus.js`, Settings → Score → Task statuses), used by member scores and project cards alike:
+1. A per-status choice in Settings (`clickup.statusRules.statuses`: done / progress / excluded) wins.
+2. Names with the whole words stop, stopped, hold, on hold, help, block, blocked are excluded (not in the completion denominator).
+3. Exact names complete, completed, done, closed are done.
+4. ClickUp status type in `clickup.statusRules.doneTypes` (default `closed`, `done`) is done.
+5. Without a type, names containing complete / done / ready are done. Everything else is in progress.
 
-### Score (default weights 40 / 20 / 30 / 10)
+### Score (Settings → Score → Score formula, `score.mode`)
 
-```
-trackedScore     = min(tracked / 6.5, 1) × 40
-tasksWorkedScore = min(tasks / taskBaseline(3), 1) × 20
-tasksDoneScore   = ready / (ready + inProgress) × 30    // stopped, hold, help excluded
-complianceScore  = min(complianceHours / 6.5, 1) × 10   // hours inside the work window
-total            = sum, capped at 100
-```
-
-Weights are editable in Settings (`score.weights`). Source: `src/utils/scoreCalculation.js`. v2 Phase 1.2 reviews the formula; Phase 3.3 adds selectable modes with `classic` as default.
-
-### Member card states
-
-1. **Working**: emerald border, pulsing dot, live timer, current task. Over target shows the timer in orange.
-2. **Break**: amber border, "On break · Xm", last task dimmed.
-3. **Offline**: gray border, "last seen Xh ago".
-4. **No activity**: compact, no metrics.
-5. **Leave**: purple border, compact, leave badge.
-
-Default sort: Working (score desc) → Break (duration asc) → Offline (last seen asc) → No activity (name) → Leave (name).
-
----
-
-## Tech stack
-
-- React 18 + Vite 5, JavaScript (no TypeScript)
-- Tailwind CSS with CSS custom properties for theme colors; inline styles where values are dynamic
-- Zustand (state) + Dexie / IndexedDB (cache, auth, leaves)
-- ClickUp REST API polled from the browser (30s, 60s on mobile)
-- vite-plugin-pwa (auto update)
-- Vitest (unit) + Playwright (e2e, all ClickUp calls mocked)
-
-## Project structure
+All member and team numbers come from `src/utils/teamScore.js` (store, dashboard and sync share it).
 
 ```
-.github/workflows/deploy.yml   GitHub Pages deploy on push to main
-public/                        icons, fonts, 404.html (SPA fallback)
-scripts/                       scan-secrets.mjs, generate-icons.cjs (+ assets/)
-src/
-  components/                  auth, cards, layout, modals, table, ui, views
-  constants/                   defaults.js (settings), themes, status/project colors
-  db/index.js                  Dexie schema
-  hooks/                       useClickUpSync (polling), useSettings, useAuth, useTheme, ...
-  services/                    clickup.js (API client), sync/ (orchestrator, transform,
-                               calculations, projects), taskCache*, baselineService, authService
-  stores/useAppStore.js        Zustand store
-  utils/                       scoreCalculation, timeFormat, typography (RTL), metricColor,
-                               leaveHelpers, settingsValidation, logger
-  test/setupTimezone.js        pins unit tests to Africa/Cairo
-tests/
-  e2e/                         core flow (Phase Gate suite)
-  visual/, qa-*, verify-*      wider Playwright suites (mocked data)
-  fixtures/, scripts/          mock data, global setup, truth checker
-docs/v2/                       v2 plan, progress, decisions
-docs/archive/                  older plans and notes
+classic (default, weights from Settings, default 40/20/30/10, target = daily max 6.5h):
+  trackedScore     = min(tracked / (max × days), 1) × w.trackedTime
+  tasksWorkedScore = min(tasks / (taskBaseline × days), 1) × w.tasksWorked
+  tasksDoneScore   = done / completionDenominator × w.tasksDone     // excluded statuses left out
+  complianceScore  = min(complianceHours / (max × days), 1) × w.compliance
+  total            = sum, capped at 100
+v2 (fixed 40/15/35/10, target = daily min 6h): same parts; a day inside the band gets full
+  time credit and extra hours earn nothing more.
+indicators: no combined score; the headline is hours ÷ (min × days); ranking uses it.
+days = member working days after leave (can be 0 or fractional).
+Team completion = Σ done ÷ Σ completionDenominator (same rule as members, A-019).
+complianceHours = minutes inside schedule.startTime–endTime, clipped to the selected range.
 ```
 
-## Commands
+Projects: `clickup.projectsToTrack` holds lists or folders `{ id, type, name, displayName, color }` (`utils/trackedProjects.js`). With entries, project cards group work under them (a list match beats its folder) and the rest under "Other"; empty = group by list name. Old plain list IDs migrate in place.
 
-```bash
-npm run dev                               # dev server, http://localhost:5173/lighthouse/
-npm run build                             # production build
-npm run test:unit                         # unit tests (Cairo time zone is pinned)
-npx playwright test tests/e2e             # core e2e (mocked ClickUp)
-npm run scan:secrets                      # fails if a real key is in tracked files
-```
-
-Phase Gate: `npm run test:unit`, `npm run build`, `npx playwright test tests/e2e`, all green.
-
----
-
-## Sync and API budget
-
-ClickUp allows 100 requests per minute. Per sync cycle, for the monitored members only:
-
-- running timers: one call per member
-- time entries: 3 calls (90-day window in 30-day chunks, a ClickUp limit)
-- tasks: filtered `/team/{id}/task?assignees[]=…&date_updated_gt=…`, a few pages
-- baseline (3-month averages): cached 24h
-- full task history: first launch only, throttled to 1 request per 600 ms, refreshed weekly
-
-About 13–16 calls per cycle, roughly 26–32 per minute at a 30s interval. v2 Phase 1.3 re-measures this.
+Members: `team.membersToMonitor` is picked in Settings → Team; empty = everyone in the workspace. No member IDs live in code. App admin = ClickUp workspace owner or admin role.
 
 ## Settings
 
-`useSettings()` returns `{ settings, updateSettings, resetSettings, getSetting, setSetting }`, stored in localStorage key `lighthouse_settings`. Structure and defaults: `src/constants/defaults.js`.
+`useSettings()` returns `{ settings, updateSettings, resetSettings, getSetting, setSetting }` from ONE shared store (every component sees a change at once), saved in localStorage key `lighthouse_settings`. Structure and defaults: `src/constants/defaults.js`.
 
 Key settings: `team.membersToMonitor`, `clickup.projectsToTrack`, `clickup.leaveListId`, `schedule.*`, `thresholds.breakGapMinutes` (5), `thresholds.offlineMinutes` (60), `sync.intervalMs` (30000), `score.weights`, `display.theme` (`trueBlack` | `noirGlass`), `display.defaultView` (`grid` | `list`).
 
 Settings flow: localStorage → `useSettings` → `useClickUpSync` (pushes score weights to the store) → sync orchestrator and `calculations.js` → `App.jsx` filters members by `team.membersToMonitor`. The Zustand store is the source of truth for every screen, and all screens follow the store's date range.
 
-Date rules: "today" means `dateRange.preset === 'today'` or no start date. Ranges are ISO dates (`YYYY-MM-DD`). Time comparisons use Cairo local time. Working days respect `workDays` and `publicHolidays`; a member's target is the daily target × working days after leave.
+Date rules: "today" means `dateRange.preset === 'today'` or no start date. Ranges are ISO dates (`YYYY-MM-DD`). Time comparisons use Cairo local time. Working days respect `workDays` and `publicHolidays`; a member's band is min/max × working days after leave.
 
 ---
 

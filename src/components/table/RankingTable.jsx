@@ -4,15 +4,18 @@ import { useWindowSize } from '../../hooks/useWindowSize';
 import { getTextFontStyle, tabularNumberStyle, getFontFamily } from '../../utils/typography';
 import { formatHoursToHM } from '../../utils/timeFormat';
 import { getMetricColor } from '../../utils/metricColor';
+import { useAppStore } from '../../stores/useAppStore';
+import { scoreLabel } from '../../utils/teamScore';
 
 // Rank medal colors (fixed — not theme-dependent)
 const RANK_COLORS = ['#fbbf24', '#9ca3af', '#d97706'];
 
 const RankingTable = ({ members, theme, onMemberClick, dateRangeInfo }) => {
   const { isMobile } = useWindowSize();
-  const workingDays = dateRangeInfo?.workingDays || 1;
+  const workingDays = dateRangeInfo?.workingDays ?? 1;
   const lightMode = theme.type !== 'dark';
   const [sortBy, setSortBy] = useState('score');
+  const scoreTitle = scoreLabel(useAppStore(state => state.scoreMode));
   const [sortOrder, setSortOrder] = useState('desc');
   const [isMobileSortOpen, setIsMobileSortOpen] = useState(false);
 
@@ -99,9 +102,11 @@ const RankingTable = ({ members, theme, onMemberClick, dateRangeInfo }) => {
   const formatComplianceDisplay = (member) => {
     const compliance = member.complianceHours || 0;
     const dailyTarget = member.target || 6.5;
-    const mWorkingDays = member.workingDays || workingDays;
+    const mWorkingDays = member.workingDays ?? workingDays;
     const totalTarget = dailyTarget * mWorkingDays;
-    const pct = Math.min(Math.round((compliance / totalTarget) * 100), 100);
+    const pct = totalTarget > 0
+      ? Math.min(Math.round((compliance / totalTarget) * 100), 100)
+      : (compliance > 0 ? 100 : 0);
     return { pct, label: `${pct}%` };
   };
 
@@ -140,7 +145,7 @@ const RankingTable = ({ members, theme, onMemberClick, dateRangeInfo }) => {
               style={{ fontFamily: getFontFamily('english') }}
             >
               <span className="text-[11px]">↕</span>
-              {sortBy === 'score' ? 'Score' : sortBy === 'tracked' ? 'Tracked' : sortBy === 'tasks' ? 'Tasks' : sortBy === 'compliance' ? 'Compliance' : 'Done'}
+              {sortBy === 'score' ? scoreTitle : sortBy === 'tracked' ? 'Tracked' : sortBy === 'tasks' ? 'Tasks' : sortBy === 'compliance' ? 'Compliance' : 'Done'}
               <span className="text-[9px] opacity-50">▼</span>
             </button>
 
@@ -152,7 +157,7 @@ const RankingTable = ({ members, theme, onMemberClick, dateRangeInfo }) => {
                 />
                 <div className="absolute top-[calc(100%+4px)] right-0 z-[1099] bg-[var(--color-card-bg)] backdrop-blur-[var(--effect-backdrop-blur)] rounded-card border border-[var(--color-border)] shadow-[0_8px_32px_rgba(0,0,0,0.4)] min-w-[150px] overflow-hidden">
                   {[
-                    { id: 'score', label: 'Score' },
+                    { id: 'score', label: scoreTitle },
                     { id: 'tracked', label: 'Tracked' },
                     { id: 'tasks', label: 'Tasks' },
                     { id: 'done', label: 'Done' },
@@ -308,7 +313,7 @@ const RankingTable = ({ members, theme, onMemberClick, dateRangeInfo }) => {
                   onClick={() => handleSort('score')}
                   className="px-3 py-[14px] text-center text-xs font-semibold text-[var(--color-text-muted)] cursor-pointer select-none w-[80px] border-b-2 border-[var(--color-border)] whitespace-nowrap"
                 >
-                  Score<SortIcon column="score" />
+                  {scoreTitle}<SortIcon column="score" />
                 </th>
               </tr>
             </thead>
