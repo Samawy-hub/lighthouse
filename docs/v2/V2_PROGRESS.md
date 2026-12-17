@@ -32,17 +32,29 @@ Phase 0 self-review:
 
 ## Phase 1 — Full audit (`v2-phase-1-audit`)
 
-- [ ] 1.0 First trace: members flicker to "No activity" for 2–3 seconds, repeatedly (reported by Islam 2026-12-17)
-- [ ] 1.1 Data correctness
-- [ ] 1.2 Score formula analysis (`docs/SCORE_ANALYSIS.md`)
-- [ ] 1.3 Sync & API
-- [ ] 1.4 Performance
-- [ ] 1.5 Security & privacy
-- [ ] 1.6 UX/UI screens
-- [ ] 1.7 PWA
-- [ ] 1.8 Code health
-- [ ] 1.9 Hosting decision
-- [ ] 1.10 Ranked fix list; Gate; merge
+- [x] 1.0 First trace: members flicker to "No activity" for 2–3 seconds, repeatedly (reported by Islam 2026-12-17)
+- [x] 1.1 Data correctness
+- [x] 1.2 Score formula analysis (`docs/SCORE_ANALYSIS.md`)
+- [x] 1.3 Sync & API
+- [x] 1.4 Performance
+- [x] 1.5 Security & privacy
+- [x] 1.6 UX/UI screens
+- [x] 1.7 PWA
+- [x] 1.8 Code health
+- [x] 1.9 Hosting decision
+- [x] 1.10 Ranked fix list; Gate; merge
+
+Result: `docs/AUDIT_V2.md` (findings A-001 … A-074 and ranked list), `docs/SCORE_ANALYSIS.md`, hosting decision D-010.
+Root cause of the flicker (A-001): ClickUp helpers swallow errors and return empty data, which the sync then saves
+as "nobody worked". Most likely trigger: rate limiting with several open screens (A-030).
+
+Phase 1 self-review:
+- Only documentation and one capture spec (`tests/audit/screens.spec.js`, not in the gate) were added; no app code changed.
+- No real names, hours, tasks or IDs from the live workspace were written; live checks were aggregate (counts, status types).
+- Every finding names a file and a phase; Critical/High ones feed Phase 2 first.
+- Screenshots stay out of git (`docs/audit-screens/` ignored).
+
+Phase 1 gate (2026-12-17): unit 264/264 (TZ=Africa/Cairo), build OK, e2e 6/6, secret scan passed.
 
 ## Phase 2 — Fix confirmed bugs (`v2-phase-2-fixes`)
 
@@ -96,3 +108,4 @@ Phase 0 self-review:
 | Date (Cairo) | Session | Done | Next |
 |---|---|---|---|
 | 2026-12-17 | 1 | Repo moved to Samawy-hub; Phase 0 done and merged into `v2` | Phase 1 audit, starting with the No activity flicker |
+| 2026-12-17 | 1 | Phase 1 audit written; flicker root cause found | Phase 2: flicker fix with a test first |
