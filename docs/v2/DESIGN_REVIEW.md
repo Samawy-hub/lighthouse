@@ -79,3 +79,20 @@ attention), A-061, A-062 (mobile page ~7 000 px), A-044.
   in one screen, and can save or print it for his manager. Content: hours against the band per person and team,
   days under / on / over, leave taken, tasks done and moved, at-risk tasks that ended late, and what carries into
   next week. Design shown with the two directions.
+
+## Identity and the two directions (17 Dec 2026)
+
+Shared by both directions:
+- Name stays Lighthouse. Wordmark in Inter Semibold (fixes A-124). The mark is a small tower with an amber beam, also used as the app icon.
+- Type: Inter for the interface, IBM Plex Sans Arabic for Arabic task names, tabular figures everywhere. Arabic titles are cut on their left (A-118).
+- Colours carry one meaning each: Working green, Break amber, Offline grey, Leave violet, Beam amber for focus, Over band blue, and red only for overdue tasks.
+- One outline icon set beside words, no emoji (A-104, A-114). Themes named Light and Dark (A-125).
+- Voice: hours against the 6h to 6h 30m band, no efficiency percentages or verdicts (A-116, A-120). Header says "Updated 12 seconds ago" (A-102).
+- Navigation: Today, Week, Leaves, Weekly report. The empty Feed tab goes (A-101).
+
+Direction A, Daylight: light first, people as cards with a band bar and a pace tick, attention and leave in a side column.
+Direction B, Night watch: dark first, a side rail, and each person's day drawn as a timeline from 8:00 to 17:00 with a "now" line.
+
+Weekly report (A-130): journey of five steps (open, check, explain, share, manager reads), a five-screen flow, and an A4 page: headline sentence, four figures, hours by person per day, tasks that need a word, what moves to next week, and the team lead's notes. Notes stay in Lighthouse and never go to ClickUp.
+
+Waiting on Islam: pick A or B (or a mix).
