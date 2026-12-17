@@ -31,16 +31,18 @@ import { logger } from '../../utils/logger';
  * @param {number} avgTasksBaseline - 3-month average tasks per day for score calculation
  * @param {Object|null} settings - User settings (for thresholds, weights, etc.)
  * @param {number} workingDays - Number of working days in the date range (defaults to 1)
+ * @param {{startMs:number,endMs:number}|null} range - Selected range; tracked time is clipped to it
  * @returns {Object} Transformed member data
  */
-export function transformMember(member, runningEntry, taskDetails, timeEntries, taskDetailsCache = {}, avgTasksBaseline = 3, settings = null, workingDays = 1) {
+export function transformMember(member, runningEntry, taskDetails, timeEntries, taskDetailsCache = {}, avgTasksBaseline = 3, settings = null, workingDays = 1, range = null) {
   // Extract custom fields with defaults
   const customFields = taskDetails
     ? extractCustomFields(taskDetails)
     : { publisher: null, genre: null, project: null, tags: [] };
 
   // Calculate tracked hours from time entries
-  const tracked = calculateTrackedHours(timeEntries, runningEntry);
+  // Clipped to the selected range so cross-midnight entries are split (AUDIT A-011)
+  const tracked = calculateTrackedHours(timeEntries, runningEntry, range);
 
   // Derive status based on running timer and time entries
   const status = deriveStatus(runningEntry, timeEntries, settings);

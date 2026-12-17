@@ -453,3 +453,37 @@ describe('calculateBreaks()', () => {
     expect(result.total).toBe(25); // 10 + 15 minutes
   });
 });
+
+describe('calculateTrackedHours() with a date range (A-011)', () => {
+  const HOUR = 3_600_000;
+  const dayStart = new Date(2026, 11, 16, 0, 0, 0, 0).getTime();
+  const dayEnd = new Date(2026, 11, 16, 23, 59, 59, 999).getTime();
+  const range = { startMs: dayStart, endMs: dayEnd };
+  const entry = (startMs, endMs) => ({
+    id: String(startMs), start: String(startMs), end: String(endMs), duration: String(endMs - startMs),
+  });
+
+  it('counts only the part of a cross-midnight entry inside the day', () => {
+    // 23:00 the day before -> 01:00 this day: 1 hour belongs to this day
+    const e = entry(dayStart - HOUR, dayStart + HOUR);
+    expect(calculateTrackedHours([e], null, range)).toBeCloseTo(1, 5);
+  });
+
+  it('counts only the part of an entry that runs past midnight', () => {
+    const e = entry(dayEnd + 1 - HOUR, dayEnd + 1 + HOUR);
+    expect(calculateTrackedHours([e], null, range)).toBeCloseTo(1, 5);
+  });
+
+  it('counts a running timer started yesterday from midnight only', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(dayStart + 2 * HOUR);
+    const running = { start: String(dayStart - 3 * HOUR), duration: String(-(dayStart - 3 * HOUR)) };
+    expect(calculateTrackedHours([], running, range)).toBeCloseTo(2, 5);
+    vi.useRealTimers();
+  });
+
+  it('keeps the old behaviour when no range is given', () => {
+    const e = entry(dayStart - HOUR, dayStart + HOUR);
+    expect(calculateTrackedHours([e])).toBeCloseTo(2, 5);
+  });
+});

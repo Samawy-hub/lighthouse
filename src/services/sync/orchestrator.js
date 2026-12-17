@@ -244,7 +244,10 @@ async function syncSingleMember(member, todayTimeEntries, avgTasksBaseline = 3, 
     }
 
     // Transform and return updated member data
-    return transformMember(member, runningEntry, taskDetails, memberTimeEntries, taskDetailsCache, avgTasksBaseline, settings, memberWorkingDays);
+    const range = startDate && endDate
+      ? { startMs: new Date(startDate).getTime(), endMs: new Date(endDate).getTime() }
+      : null;
+    return transformMember(member, runningEntry, taskDetails, memberTimeEntries, taskDetailsCache, avgTasksBaseline, settings, memberWorkingDays, range);
   } catch (error) {
     logger.error(`Failed to sync member ${member.name}:`, error);
     // Return member unchanged on error
