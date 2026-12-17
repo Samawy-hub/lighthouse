@@ -5,6 +5,15 @@ import { getTextFontStyle, tabularNumberStyle } from '../../../utils/typography'
 import { formatHoursToHM, formatMinutesToHM } from '../../../utils/timeFormat';
 import { memberHoursBand, hoursBandColor, hoursBandLabel } from '../../../utils/hoursBand';
 
+// '08:00' -> '8:00 AM' (Settings store the work window in 24 h format)
+const formatClock = (hhmm) => {
+  const [h, m] = String(hhmm).split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+  const period = h >= 12 ? 'PM' : 'AM';
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}:${String(m).padStart(2, '0')} ${period}`;
+};
+
 /**
  * CardShell - Shared wrapper for all member card states
  * Provides consistent border, avatar, name, status badge, footer, and click handling
@@ -165,7 +174,7 @@ const CardShell = ({
             {/* Target Time */}
             <div className="mt-1">
               <span className="text-[9px] font-medium" style={{ color: 'var(--color-text-muted)' }}>
-                Target: 8:00 AM – 6:00 PM
+                Work hours: {formatClock(member?.workWindow?.start || '08:00')} – {formatClock(member?.workWindow?.end || '18:00')}
               </span>
             </div>
           </div>

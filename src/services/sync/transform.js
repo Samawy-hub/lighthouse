@@ -151,6 +151,11 @@ export function transformMember(member, runningEntry, taskDetails, timeEntries, 
     clickUpColor: member.clickUpColor || null,
     target: band.max, // daily maximum (legacy name)
     minTarget: band.min, // daily minimum
+    // Work window from Settings -> Calendar, shown on member cards
+    workWindow: {
+      start: settings?.schedule?.startTime || '08:00',
+      end: settings?.schedule?.endTime || '18:00',
+    },
     hoursBand, // 'under' | 'onTarget' | 'over' | 'none' for the whole range
     workingDays, // leave-deducted working days for this member's date range
     // Reset all synced fields to prevent stale data
