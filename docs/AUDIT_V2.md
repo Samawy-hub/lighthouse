@@ -263,6 +263,13 @@ members, prints no key), A-073 (no member IDs in code; admin from the ClickUp ro
 A-075 below, the project picker that could never load folders (D-014), and the score detail modal that showed
 40/20/30/10 whatever the Settings weights were.
 
+Status after Phase 5: A-070 (key can live on the server, proxy mode, D-018), A-071 (CSP at build) fixed with tests;
+A-031 eased by a 10 s shared answer on the server (full single poller deferred, D-018). Found and fixed: A-076 below.
+
+- **A-076 — Settings kept a second copy of the ClickUp key in localStorage — High → fixed in Phase 5.** The ClickUp tab
+  had its own key and Team ID fields saved with the settings, next to the sign-in copy in IndexedDB. Settings now use
+  the signed-in session and delete an old copy when they load.
+
 Status after Phase 4: new feature, no audit finding closed. Found and fixed while building it: the member badge
 was missing on idle rows (an idle member can still own overdue work) and assignee initials were unreadable on the
 True Black accent.

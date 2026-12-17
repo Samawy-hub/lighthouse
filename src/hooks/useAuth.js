@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '../stores/useAppStore';
 import { clickup } from '../services/clickup';
+import { isProxyMode, fetchProxyConfig } from '../services/apiTransport';
 import {
   validateAndAuthenticate,
   saveAuthUser,
@@ -59,6 +60,15 @@ export function useAuth() {
     setIsAuthenticating(true);
     setAuthError(null);
     try {
+      // Proxy mode: apiKey is the Lighthouse access token and the server names the workspace.
+      if (isProxyMode()) {
+        const server = await fetchProxyConfig(apiKey);
+        if (!server.ok || !server.teamId) {
+          setAuthError(server.error || 'The Lighthouse server did not return a workspace');
+          return false;
+        }
+        teamId = server.teamId;
+      }
       const result = await validateAndAuthenticate(apiKey, teamId);
       if (!result.authenticated) {
         setAuthError(result.error);

@@ -97,7 +97,7 @@ describe('at-risk requests (Phase 4)', () => {
     const result = await service().getOpenTeamTasksPage(['7', '8'], 2);
     const url = decodeURIComponent(fetchMock.mock.calls[0][0]);
     expect(url).toContain('/team/1/task?assignees[]=7&assignees[]=8&include_closed=false&subtasks=true&page=2');
-    expect(fetchMock.mock.calls[0][1].method).toBeUndefined();
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET');
     expect(result).toEqual({ tasks: [{ id: 'a' }], hasMore: true });
 
     vi.stubGlobal('fetch', vi.fn(() => respond(429, { err: 'Rate limit reached' })));

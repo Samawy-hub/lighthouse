@@ -7,6 +7,7 @@
 import { normalizeTrackedProjects } from './trackedProjects';
 import { normalizeScoreMode } from './teamScore';
 import { getRiskSettings } from '../services/risk/atRisk';
+import { fetchClickUp } from '../services/apiTransport';
 
 /**
  * Validate ClickUp API key by calling the /user endpoint
@@ -20,13 +21,7 @@ export async function validateClickUpApiKey(apiKey) {
   }
 
   try {
-    const response = await fetch('https://api.clickup.com/api/v2/user', {
-      method: 'GET',
-      headers: {
-        'Authorization': apiKey,
-        'Content-Type': 'application/json',
-      },
-    });
+    const response = await fetchClickUp('/user', apiKey);
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -195,6 +190,13 @@ export function sanitizeSettings(settings, defaults) {
 
   if (sanitized.score) {
     sanitized.score = { ...sanitized.score, mode: normalizeScoreMode(sanitized.score.mode) };
+  }
+
+  // Settings once kept a second copy of the ClickUp key and workspace ID in localStorage (A-076).
+  // The session holds them now, so drop any old copy.
+  if (sanitized.clickup) {
+    const { apiKey: _key, teamId: _team, ...clickupRest } = sanitized.clickup;
+    sanitized.clickup = clickupRest;
   }
 
   if (defaults.risk) {

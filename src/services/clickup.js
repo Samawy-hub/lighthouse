@@ -9,8 +9,7 @@
  */
 
 import { logger } from '../utils/logger.js';
-
-const CLICKUP_API_BASE = 'https://api.clickup.com/api/v2';
+import { fetchClickUp } from './apiTransport.js';
 
 // List IDs for bulk fetching (all workspace lists)
 // These will be populated dynamically from time entries or can be configured manually
@@ -24,7 +23,6 @@ class ClickUpService {
   constructor() {
     this.apiKey = null;
     this.teamId = null;
-    this.headers = {};
     this.requestCount = 0;        // Requests in current 60-second window
     this.requestWindow = Date.now();
     this.syncRequestCount = 0;    // Requests in current sync cycle (reset per sync)
@@ -36,16 +34,12 @@ class ClickUpService {
 
   /**
    * Initialize the service with API credentials
-   * @param {string} apiKey - ClickUp API key
+   * @param {string} apiKey - ClickUp API key, or the Lighthouse access token in proxy mode
    * @param {string} teamId - ClickUp team ID
    */
   initialize(apiKey, teamId) {
     this.apiKey = apiKey;
     this.teamId = teamId;
-    this.headers = {
-      'Authorization': apiKey,
-      'Content-Type': 'application/json'
-    };
     logger.info('ClickUp service initialized');
   }
 
@@ -151,13 +145,9 @@ class ClickUpService {
     await this.waitForBudget();
     this.checkRateLimit();
 
-    const url = `${CLICKUP_API_BASE}${endpoint}`;
-
     try {
-      const response = await fetch(url, {
-        ...options,
-        headers: this.headers
-      });
+      // apiKey holds the ClickUp key (direct mode) or the Lighthouse access token (proxy mode).
+      const response = await fetchClickUp(endpoint, this.apiKey, options);
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));

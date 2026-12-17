@@ -22,8 +22,7 @@ export const DEFAULT_SETTINGS = {
 
   // ClickUp Integration
   clickup: {
-    apiKey: '', // User must set this
-    teamId: '', // User must set this
+    // The key and workspace come from sign-in (stored with the session), not from Settings (A-076).
     projectsToTrack: [], // Lists/folders to monitor
     leaveListId: '', // ClickUp list for leave tracking
     wfhListId: '', // ClickUp list for WFH tracking

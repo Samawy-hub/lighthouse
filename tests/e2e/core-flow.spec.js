@@ -487,4 +487,33 @@ test.describe('Core Flow — Dashboard', () => {
     // The badge click must not open the member modal behind it
     await expect(page.locator('[data-testid="member-detail-modal"]')).toHaveCount(0);
   });
+
+  // ── Test 11: Settings keep no copy of the ClickUp key (A-076) ───────────
+  test('11. Settings show the signed-in connection and drop an old stored key', async ({ page }) => {
+    // An older version stored the key inside the settings; put one there before the app starts.
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('legacy-key-seeded')) return;
+      sessionStorage.setItem('legacy-key-seeded', '1');
+      const key = 'lighthouse_settings';
+      const s = JSON.parse(localStorage.getItem(key) || '{}');
+      s.clickup = { ...(s.clickup || {}), apiKey: 'pk_YOUR_KEY', teamId: '20000001' };
+      localStorage.setItem(key, JSON.stringify(s));
+    });
+    await page.reload();
+    await waitForDashboard(page);
+
+    const stored = await page.evaluate(() => localStorage.getItem('lighthouse_settings') || '');
+    expect(stored).not.toContain('pk_YOUR_KEY');
+    expect(stored).not.toContain('"apiKey"');
+
+    const btn = page.locator('[data-testid="settings-button"], button[title*="Settings" i], button[aria-label*="Settings" i]').first();
+    await btn.click();
+    const menuItem = page.getByRole('button', { name: /⚙️ Settings/ });
+    if (await menuItem.isVisible({ timeout: 800 }).catch(() => false)) await menuItem.click();
+    await page.getByRole('button', { name: /🔗 ClickUp/ }).first().click();
+    const connection = page.locator('[data-testid="settings-connection"]');
+    await expect(connection).toBeVisible();
+    await expect(connection).toContainText('Directly to ClickUp');
+    await expect(page.locator('input[placeholder="pk_..."]')).toHaveCount(0);
+  });
 });

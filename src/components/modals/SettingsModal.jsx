@@ -29,6 +29,8 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db';
 import { useIsAdmin } from '../../stores/useAppStore';
+import { isProxyMode } from '../../services/apiTransport';
+import { tabularNumberStyle } from '../../utils/typography';
 import { fetchTeamMembers } from '../../utils/clickupHelpers';
 import TrackedProjectsEditor from '../settings/TrackedProjectsEditor';
 import { hexToRgba } from '../../utils/colorHelpers';
@@ -146,6 +148,11 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
   const { settings, updateSettings, resetSettings } = useSettings();
   const { isMobile } = useWindowSize();
   const storeMembers = useAppStore(state => state.members);
+  // ClickUp calls in Settings use the signed-in connection; Settings keeps no copy of the key (A-076).
+  const connection = useAppStore(state => state.auth);
+  const credential = connection?.apiKey || '';
+  const workspaceId = connection?.teamId || '';
+  const proxyMode = isProxyMode();
   const projectBreakdown = useAppStore(state => state.projectBreakdown);
   const seenStatuses = useMemo(
     () => Object.values(projectBreakdown || {}).flatMap((p) => Object.keys(p?.statuses || {})),
@@ -224,9 +231,9 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
       }
 
       // 3. Try API fetch for latest data (non-blocking, enriches the list)
-      if (settings.clickup.apiKey && settings.clickup.teamId) {
+      if (credential && workspaceId) {
         try {
-          const apiMembers = await fetchTeamMembers(settings.clickup.apiKey, settings.clickup.teamId);
+          const apiMembers = await fetchTeamMembers(credential, workspaceId);
           if (apiMembers && apiMembers.length > 0) {
             // Normalize IDs to strings for consistency
             const normalized = apiMembers.map(m => ({
@@ -243,21 +250,21 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
     };
 
     loadMembers();
-  }, [isOpen, settings.clickup.apiKey, settings.clickup.teamId]);
+  }, [isOpen, credential, workspaceId]);
 
   if (!isOpen) return null;
 
   // === Handlers ===
 
   const handleValidateApiKey = async () => {
-    if (!settings.clickup.apiKey) {
-      setApiValidation({ status: 'error', message: 'API key is required' });
+    if (!credential) {
+      setApiValidation({ status: 'error', message: 'Sign in first' });
       return;
     }
     setIsValidating(true);
     setApiValidation({ status: 'validating', message: 'Validating...' });
     try {
-      const result = await validateClickUpApiKey(settings.clickup.apiKey);
+      const result = await validateClickUpApiKey(credential);
       if (result.valid) {
         setApiValidation({ status: 'success', message: `Connected as ${result.user.username}`, user: result.user });
       } else {
@@ -325,11 +332,11 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
   };
 
   const handleFetchMembers = async () => {
-    if (!settings.clickup.apiKey || !settings.clickup.teamId) { setMembersError('API key and Team ID required'); return; }
+    if (!credential || !workspaceId) { setMembersError('Sign in first'); return; }
     setIsLoadingMembers(true);
     setMembersError(null);
     try {
-      const members = await fetchTeamMembers(settings.clickup.apiKey, settings.clickup.teamId);
+      const members = await fetchTeamMembers(credential, workspaceId);
       setClickUpMembers(members);
     } catch (error) { setMembersError(error.message); }
     finally { setIsLoadingMembers(false); }
@@ -502,14 +509,19 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
           {/* ========== CLICKUP TAB ========== */}
           {activeTab === 'clickup' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-              <div>
-                <FieldLabel theme={theme}>ClickUp API Key</FieldLabel>
-                <div style={{ display: 'flex', gap: '8px', flexDirection: isMobile ? 'column' : 'row' }}>
-                  <input type="password" value={settings.clickup.apiKey}
-                    onChange={(e) => updateSettings({ clickup: { ...settings.clickup, apiKey: e.target.value } })}
-                    placeholder="pk_..." style={{ ...inputStyle(theme), flex: 1 }} />
-                  <PrimaryButton onClick={handleValidateApiKey} disabled={isValidating}>
-                    {isValidating ? 'Validating...' : 'Validate'}
+              <div data-testid="settings-connection">
+                <FieldLabel theme={theme}>Connection</FieldLabel>
+                <FieldHint theme={theme}>
+                  {proxyMode
+                    ? 'Through the Lighthouse server. The ClickUp key is kept on the server, not on this device.'
+                    : 'Directly to ClickUp with the key you signed in with. The key is kept on this device only.'}
+                </FieldHint>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '10px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>
+                    Workspace <span style={{ color: 'var(--color-text)', ...tabularNumberStyle }}>{workspaceId || 'not signed in'}</span>
+                  </span>
+                  <PrimaryButton onClick={handleValidateApiKey} disabled={isValidating || !credential} small>
+                    {isValidating ? 'Checking...' : 'Check connection'}
                   </PrimaryButton>
                 </div>
                 {apiValidation.status !== 'idle' && (
@@ -519,13 +531,7 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                     color: apiValidation.status === 'success' ? '#10B981' : apiValidation.status === 'error' ? '#EF4444' : 'var(--color-text-secondary)',
                   }}>{apiValidation.message}</div>
                 )}
-              </div>
-
-              <div>
-                <FieldLabel theme={theme}>Team ID</FieldLabel>
-                <input type="text" value={settings.clickup.teamId}
-                  onChange={(e) => updateSettings({ clickup: { ...settings.clickup, teamId: e.target.value } })}
-                  placeholder="9012345678" style={inputStyle(theme)} />
+                <FieldHint theme={theme}>To use another key or workspace, sign out and sign in again.</FieldHint>
               </div>
 
               {/* Projects to Track */}
@@ -536,8 +542,8 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
                   <TrackedProjectsEditor
                     value={settings.clickup?.projectsToTrack}
                     onChange={(projectsToTrack) => updateSettings({ clickup: { ...settings.clickup, projectsToTrack } })}
-                    apiKey={settings.clickup.apiKey}
-                    teamId={settings.clickup.teamId}
+                    apiKey={credential}
+                    teamId={workspaceId}
                   />
                 </div>
               </div>
@@ -566,7 +572,7 @@ const SettingsModal = ({ isOpen, onClose, theme }) => {
               <div>
                 <SectionHeader title="Team Members" description="Select members to appear on dashboard and affect team averages" theme={theme} />
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap' }}>
-                  <PrimaryButton onClick={handleFetchMembers} disabled={isLoadingMembers || !settings.clickup.apiKey || !settings.clickup.teamId} small>
+                  <PrimaryButton onClick={handleFetchMembers} disabled={isLoadingMembers || !credential || !workspaceId} small>
                     {isLoadingMembers ? 'Loading...' : 'Load Members'}
                   </PrimaryButton>
                   {totalCount > 0 && (

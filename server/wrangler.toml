@@ -1,0 +1,16 @@
+# Cloudflare Worker for the Lighthouse API (read-only ClickUp proxy).
+# Secrets are NOT kept here. Set them once with:
+#   npx wrangler@3 secret put CLICKUP_API_KEY
+#   npx wrangler@3 secret put ACCESS_TOKEN_SHA256
+#   npx wrangler@3 secret put CLICKUP_TEAM_ID
+# Full steps in Arabic: docs/DEPLOY.md
+name = "lighthouse-api"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+[vars]
+# The app's address (scheme + host, no path). Add more separated by commas.
+ALLOWED_ORIGINS = "https://samawy-hub.github.io"
+# Seconds that identical requests share one ClickUp answer (0 = off).
+CACHE_SECONDS = "10"
