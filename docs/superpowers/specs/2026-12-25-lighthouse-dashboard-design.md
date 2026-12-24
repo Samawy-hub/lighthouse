@@ -1,0 +1,360 @@
+# Lighthouse dashboard: design
+
+Date: 2026-12-25. Status: draft, waiting for the owner's approval. Reviewed once by an independent model; its findings
+are worked in.
+
+This repository is public. This document holds no real names, workspace IDs, list IDs or team numbers. They live in the
+private status file and in the server's settings. All examples are invented.
+
+## 1. Why
+
+One person leads a remote team that digitizes books, makes audiobooks and sells publishing services (covers,
+typesetting). They open Lighthouse several times a day, on a computer and on a phone, to answer five questions fast:
+
+1. Is everyone working?
+2. Who is behind on the week?
+3. Which books are stuck?
+4. Which services wait for us?
+5. Who is off, and which leave needs an answer?
+
+ClickUp holds the facts but answers none of these in one look. Success: the lead sees what needs them within
+seconds of opening the page, acts from there, and trusts the numbers enough not to check ClickUp.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals.** Answer the five questions on one screen. Act in one or two presses: message a person, answer a leave request,
+log leave for someone. Keep the history that ClickUp does not keep. Stay honest when data is old or missing.
+
+**Non-goals.** Pages for team members, scores or rankings, editing books, live notifications, reading chat, an AI
+summary, half days of leave (ClickUp has none), who moved a book (ClickUp does not say).
+
+**Anti-goals: a failure even if it works.** A tool that polices people or marks single days red. A message the lead did
+not see and send. A number that looks current when it is not. A crowded or loud screen.
+
+## 3. Constraints
+
+- The look and behaviour of prototype version 15 are approved and frozen (D-17). It is one HTML file kept outside this
+  public repo; every build brief gets its path. Where this document and the prototype differ, this document wins.
+  Section 7 lists every known difference.
+- Interface in English. Book titles are Arabic and English mixed. Dark opens first, light is available.
+- Time zone Africa/Cairo by name, never a fixed offset: Egypt changes its clock in summer.
+- Free plans only. On Cloudflare's free plan one run of the server gets 10 ms of processor time and 50 outgoing
+  requests. Waiting for an answer does not count as processor time. Large lists must not be processed on the server.
+- One ClickUp key. The lower ClickUp plans allow 100 requests a minute.
+- Only one email can open it (D-07, which replaces D-019 in `docs/v2/DECISIONS.md`).
+- The current site stays up, untouched, until the owner approves the new one.
+
+## 4. Approaches
+
+| Approach | Gives | Costs |
+|---|---|---|
+| A. New look on the old app | Least new code at first | The old screens are built around scores the owner removed. The old leave, status and stuck rules contradict section 6. Nothing is recorded while the page is closed |
+| B. Server that reads and stores everything, day and night | The page opens on ready numbers | Processing whole lists does not fit 10 ms. The most parts to build and to break |
+| **C. New screens and new rules in the page, with a small server** | The page does the heavy work on the device. The server guards the key, makes the three writes, and records only what ClickUp forgets | The first load of the day takes a few seconds while the page reads ClickUp |
+
+**Chosen: C.** This is the builder's call, not the owner's. An earlier draft chose B. The independent review argued
+that only one thing really needs a server working while the page is closed, the day a service's Current Action changed,
+and the processor limit confirmed it. Unexplained days (section 8) are worked out when the page opens.
+
+## 5. Parts
+
+```
+phone / computer ──> Cloudflare Access (one email) ──> Worker ──> ClickUp (named reads, three writes)
+ rules, screens,                                         │
+ last data                                               └──> D1 store (settings, action history, writes)
+                          a run every 10 minutes ──> Worker ──> records action changes, counts long lists
+```
+
+### 5.1 Access
+- The app and its API share one address, so there is no cross-origin setup and no token to type. Cloudflare Access asks
+  for the email and a code.
+- The Worker also verifies the signed Access header on every API request: signature against Access's public keys, issuer,
+  audience, expiry, and the one allowed email. A mistake in the Access setup must not open the data. Otherwise: 403.
+- When the session ends, Access answers a background request with a redirect the page cannot follow. The page must
+  recognise this and say "Sign in again", never "no connection".
+
+### 5.2 Store
+One D1 database: settings, the action history, counts of long lists, dismissed days, and the log of writes. The phone
+and the computer therefore show the same settings. The ClickUp key is a Worker secret and never reaches the store, a log
+or the page. The workspace, the leave list and the services folder are server configuration, not editable settings.
+
+### 5.3 Reading ClickUp while the page is open
+
+| What | How often |
+|---|---|
+| Running timers (one request per person), today's time entries (one request for all) | every 30 seconds |
+| Open books and services, leave requests, days at home | every 60 seconds |
+| Older time entries, back to the start of last week | on opening, then hourly, for late edits |
+
+- The page asks for named data ("timers", "leave"), never for a ClickUp address. The server builds the ClickUp request
+  itself and passes the answer through without processing it.
+- Reading stops while the tab is hidden and starts again at once when it is shown.
+- Every list is read to its last page. (The old code stops at the first 100 leave requests.)
+- Each source stands alone. One failing source never blanks the others.
+- The page keeps the last good data of each source on the device, with its time. It opens on that data, marked as old,
+  while new data loads. `Sign out` deletes it.
+- When ClickUp says "slow down", the page waits as told and shows the age of its data. Normal use of two devices
+  together must stay under 60 requests a minute.
+
+### 5.4 What the server records on its own
+A run every 10 minutes does one small job:
+
+- **Action changes.** It reads one services list per run, so each list is read about once an hour, and notes each
+  service's Current Action and when it was first seen. Before the first day the waiting time is unknown and shows as
+  "since at least 3 Jan", never as an exact number.
+- **Long waiting lists** (backlog, files waiting for a fix). Counted once a day, at night, over several runs. ClickUp
+  gives no count per status, so pages must be read. The number shows the day it was counted.
+- A run that fails is tried again by the next one. Settings shows the time of the last good run, and the page says so
+  when it is more than 3 hours old.
+
+### 5.5 API
+
+| Route | Does |
+|---|---|
+| `GET /api/read/:source` | One named source from ClickUp, page by page |
+| `GET /api/store` | Settings, action history, counts, dismissed days, recent writes |
+| `PUT /api/settings` | Saves settings, validated on the server |
+| `POST /api/message` | Sends a private chat message |
+| `POST /api/leave/answer` | Approves or declines a request |
+| `POST /api/leave/log` | Creates an approved request |
+| `POST /api/day/dismiss` | Hides one unexplained day |
+
+The old pass-through routes are removed. Every route that changes something also requires the app's own `Origin`,
+`Sec-Fetch-Site: same-origin` and a JSON body, so another site cannot use the open session.
+
+### 5.6 The three writes
+The rule "read-only toward ClickUp" in `CLAUDE.md` changes to "exactly three writes". Nothing else can be written.
+
+| Write | Server checks first |
+|---|---|
+| Private message (D-06) | The person is a member of the workspace and monitored. Text is present and at most 2,000 characters |
+| Change a leave request's status to approved or rejected (D-08) | It reads the request from ClickUp at that moment: it is in the leave list, belongs to a monitored member, and still waits. A request logged from Lighthouse may also go from approved to rejected |
+| Create a request in the leave list (D-18) | Monitored member, valid dates and type, no overlap with a waiting or approved request, read at that moment |
+
+- The page waits 5 seconds with Undo before it calls the server. Pointer or deliberate focus on the toast pauses it.
+- If the page is closed in those 5 seconds, nothing is sent. The device keeps it, and the next opening says "Not sent:
+  the page was closed" with `Send now` and `Discard`.
+- Every write carries its own ID. The server saves the ID before it calls ClickUp and refuses one it has seen, so a
+  retry never sends twice.
+- If ClickUp's answer never arrives, the write is marked "unknown" and never repeated blindly. For leave the server
+  reads ClickUp again to find out. For a message the page says "Not sure it was sent", with a link to the chat.
+- The page shows success only after ClickUp confirms.
+- The log keeps kind, person, task, time and result. It never keeps the text of a message.
+- A message to several people is one write per person. The result names anyone it did not reach.
+
+### 5.7 Page
+React, in the same repository. New screens built from the prototype: Today, Week, Leaves, Settings, and the person panel.
+The rules in section 6 are written new. From the old code only the time formatting (`timeFormat.js`) and right-to-left
+text (`typography.js`) helpers are kept, with their tests. Everything else on the page side is removed once the new
+screens replace it: scores, ranking, list view, at-risk rules, compliance, old sync, cache and themes, key and token
+sign-in.
+
+## 6. Rules
+
+### Time
+- A week runs Sunday to Saturday. Working days are Sunday to Thursday (Settings). Friday and Saturday hours count
+  toward the same week. A time entry that crosses midnight is split between the two days.
+- Daily share = weekly hours ÷ the number of working days set in Settings, normally 5, whatever holidays the week has.
+- The week's target is the sum of the shares of its working days, without holidays and approved leave days. A day is
+  removed only once it is in ClickUp as approved leave, or is a listed holiday. A day at home removes nothing.
+- **Behind** = the smaller of these two, shown when it is an hour or more:
+  - shares of the working days already finished − hours done before today;
+  - the week's target − all hours done this week, today included.
+  So someone who has met the week is never behind. Hours done today on a day off count at once.
+- Someone on leave today is never "behind".
+- **Ramadan:** a switch with a first day, a last day and weekly hours, typed by the owner. Each day inside those dates
+  takes its share from the Ramadan hours, each day outside from the normal ones. Off until switched on.
+
+### Live state
+The first line that fits wins:
+
+1. **On leave:** approved leave covers today. If a timer runs, the card also says so.
+2. **Working:** a timer runs, or stopped less than 5 minutes ago.
+3. **On break:** the last timer stopped 5 to 60 minutes ago.
+4. **Finished:** it stopped 60 minutes ago or more.
+5. **Not started:** no timer today, on a working day. Grey for the first hour of the working day, then red (D-11).
+6. **Day off:** no timer today, on a day off or a holiday. Neutral, never red.
+
+The 5 and the 60 are in Settings. A day at home does not change the state.
+
+### Stuck
+A book is stuck for either reason:
+
+- **Due date:** today or past, and the book is not finished.
+- **Time in its step:** it reached the step's limit.
+
+Limits count working days after the day it arrived. A book that arrives on Thursday with a limit of 1 is stuck from
+Sunday morning. One that arrives on a day off counts as arriving on the next working day.
+
+Finished, not started and parked books are never stuck, not even by due date: closed statuses, backlog, blocked, hold,
+and services On Hold. A step marked "none" has no time limit, but its due date still counts.
+
+"Stuck today" counts books that became stuck today, by either reason. One list, most recently stuck first (D-13), then
+earlier due date, then title.
+
+| Where | Step: limit in working days |
+|---|---|
+| Digitization | in progress 3, qc 2, help 1 |
+| Audiobooks | in progress 2, pending review 2, qc 2, in production none |
+| Services, by Current Action | Working on it 3, Ready for Review 2, Ready for Client 1, Client Feedback Received 1, Awaiting Client 7, Revisions Required 1, Applying Revisions 1, Applying Client Feedback 1, Approved 1, Ready To Package 1 |
+| Services with no Current Action | none |
+| Files Exceptions | Never stuck. Shown as counts only |
+
+All limits are editable.
+
+### Services
+Checked in this order:
+
+1. Status final or delivered: finished, whatever the action says, because nobody clears the action after delivery.
+2. Status blocked: not started. Status hold, or action On Hold: on hold.
+3. Current Action decides the stage:
+
+| Stage | Current Action |
+|---|---|
+| In work | Working on it, Ready for Review, Revisions Required, Applying Revisions, Applying Client Feedback, Ready To Package |
+| Ready to send, our turn | Ready for Client |
+| With the client | Awaiting Client |
+| Client replied, our turn | Client Feedback Received, Approved |
+
+4. No action: in progress, sample and qc are "In work". author review is shown apart as "No Current Action".
+
+- qc and author review are typed "done" in ClickUp. Lighthouse must not treat them as finished, in services or elsewhere.
+- An action or status Lighthouse does not know is shown by its own name under "No Current Action", never dropped.
+- A service takes its due date from its project. The project is found by the Project field, else by the Book Title field,
+  else by the task name without its service word ("Cover: The Quiet Port" becomes "The Quiet Port"). Titles must match
+  exactly after spaces are tidied. No match or more than one: no date.
+
+### Leave
+- Type names are ClickUp's own: Sick, Without Cause, Family Affairs, Other. Sick uses the sick balance, the rest use the
+  annual balance. There is no "Annual" type and no "Bonus". Read the option's name, never its position.
+- Days are working days inside the range, without holidays. ClickUp's own field counts calendar days, so it is not used.
+- A request across two years is split by day, each day in its own year.
+- A day covered by two requests counts once. If one of them is Sick, it counts as Sick. Only approved requests use balance.
+- Each person has three numbers in Settings: annual days a year (including days carried over), sick days a year, and days
+  at home a month. The most that carries over is a setting, and Leaves shows who loses days on 31 December.
+- Days at home are shown apart against their monthly number and never use leave balance.
+
+## 7. Screens
+
+All as in prototype 15. Points a builder must not lose:
+
+- **Today.** Blue panel with five counters in a fixed place: not started, behind, stuck today, services that need us,
+  leave requests. Each opens its list. Then people, stuck books, projects, services. On a phone these four are tabs.
+- **Week.** Five days per person, total against target, last week read-only.
+- **Leaves.** Requests first when any wait, with who else is off and what the balance becomes; four-week calendar; books
+  due while someone is away; balances.
+- **Settings.** One page: hours, Ramadan, limits, messages, people, live state, leave and holidays, ClickUp lists.
+- **Person panel.** The day, the week, leave and a message box.
+
+**Where the build differs from the prototype:**
+
+| Prototype | Build |
+|---|---|
+| Its own sign-in screen | Cloudflare's, with our name, logo, colours and text |
+| Ramadan is on, as an example | Off until switched on |
+| Leave types include Annual and Bonus | ClickUp's four names |
+| Five service actions have no limit | One working day each |
+| Files Exceptions can be stuck | Counts only |
+| No way to log leave | `Log leave` on the card and in the person panel, `Cancel this leave` on leave logged there |
+| Nothing about unexplained days | The quiet line in section 8 |
+| Long lists are counted hourly | Once a day, with the day shown |
+| "It changes only two things" in Settings | Three things |
+| Steps for a new key mention a settings file and a restart | Make a new key in ClickUp, save it as the server's secret |
+
+## 8. Leave that was not filed
+
+Most leave reaches ClickUp days after the absence, so on the day itself nobody can tell "off" from "late".
+
+**The lead knows (D-18, the owner's choice).** A card that is not started has `Log leave` beside `Message`. It opens a
+small menu: the day (today already chosen, or other dates) and the four types. Choosing a type sends it. After the
+5 seconds, ClickUp has an approved request with the member as assignee, and the card says "On leave". The person panel
+has `Log leave` too, for any date.
+
+**The member is told (proposal).** They get a short private message: "I logged {dates} as {type} leave for you. Tell me
+if anything is wrong." The menu shows this text with a switch to skip it. It is sent only after the leave is confirmed.
+
+**The lead does not know (proposal).** The "not started" message ends with the link to the team's leave form. The link
+is in Settings, must start with `https://forms.clickup.com/`, and can be emptied.
+
+**The day passed (proposal).** A past working day with no hours, no leave, no waiting request and no holiday is
+"unexplained". A quiet line under the blue panel shows it: "Nour, Sun 20 Dec: no hours, no leave", with `Log leave`,
+`Ask` and `Dismiss`. It covers this week and last week, and is not a sixth counter. It leaves by itself when hours or
+leave arrive. The weekly target does not change until then.
+
+**Corrections.** `Cancel this leave` in the person panel turns a request logged from Lighthouse to rejected. Anything
+else is edited in ClickUp. If the member files the same day too, the request says "Already logged by you" and suggests
+Decline; the day counts once.
+
+**Known side effect.** The leave list already has an automation that sends the lead a private message for every new
+request. It will also fire for leave the lead logs. Changing it is the owner's choice, in ClickUp.
+
+## 9. When something fails
+
+| State | The page shows |
+|---|---|
+| Loading for the first time on a device | Shapes in place of content |
+| One source failed | A note naming it. Its numbers say "not known", never zero |
+| ClickUp does not answer | Last data, grey, with its time. Writing is off |
+| The key is refused | A red note with the steps to replace it |
+| The page cannot reach the server | Same as no answer, with a different sentence |
+| The Access session ended | "Sign in again". Typed text stays on the device |
+| The recording run stopped | A note in Settings and beside the services' waiting times |
+| A write failed | It says so, nothing changes on screen, and the text is kept |
+
+## 10. Quality
+
+- Rules in section 6 are plain functions with unit tests written first. Cases that must exist: clock change, leave across
+  a week and across a year, half a Ramadan week, a holiday week, overlapping requests, work on a day off, someone who met
+  the week early, exactly 5 and 60 minutes, a book arriving on Thursday and on Friday, an overdue book on hold, blocked
+  with an old action.
+- Server tests: no Access header, wrong email, wrong audience, expired; a request from another origin; every write that
+  must be refused; the same ID twice at once; a lost answer; more than 100 requests; one failing source.
+- The recording run is measured on the free plan with real list sizes before anything is built on it.
+- Screens: the prototype's checks are carried over at 390, 820 and 1440 wide, dark and light. Text contrast 4.5:1, touch
+  targets 44px, full keyboard use.
+- Tests never call ClickUp. Test data is invented.
+- Before release: one real phone, Safari and Firefox, which the prototype never had.
+
+## 11. Order of work
+
+Each step ends with something that can be checked.
+
+1. The recording run and its store, on a trial address behind Access. First, because action history begins the day it
+   runs, and because it answers the open questions in section 13.
+2. Rules and their tests.
+3. The named reads, then Today and the person panel, reading only.
+4. Week, Leaves and Settings.
+5. The three writes. The first real write of each kind is done with the owner present: the message goes to the owner,
+   and the leave request is made for the owner and then cancelled.
+6. The owner uses the trial address for a week beside the old site. Then the old site is replaced and the leftover
+   files with old settings are removed from the main branch.
+
+## 12. Calls made by the builder, for the owner to check
+
+What the owner will notice:
+
+- The short message to a member when their leave is logged.
+- The form link in the "not started" message, and the line for unexplained days.
+- Limits count working days, not calendar days.
+- The one-day limit also applies to Revisions Required, Approved and Ready To Package. Audiobooks in production has none.
+- Closing the page within the 5 seconds stops the send and asks again next time.
+- Long lists are counted once a day instead of hourly.
+- The last data stays on the device until `Sign out`.
+
+Inside the build:
+
+- Approach C and the reading times in 5.3 and 5.4. Settings live on the server and are shared by all devices.
+- Rules are written new instead of reusing the old ones.
+- Messages stop at 2,000 characters. Books on hold are never stuck, even past their due date.
+
+## 13. To check during step 1
+
+None of these changes what the owner sees, except where a fallback is named.
+
+1. The recording run fits 10 ms with real list sizes. Fallback: fewer services per run.
+2. The key can use ClickUp's chat routes, which ClickUp still calls experimental. Fallback: the button copies the text
+   and opens the chat.
+3. ClickUp accepts status, assignee, dates, type and supervisor when a request is created. Fallback: the supervisor is
+   set by a second call on the request just created.
+4. Which request limit the ClickUp plan has, and whether one request returns everyone's running timers.
+5. Access's behaviour for background requests after the session ends.
