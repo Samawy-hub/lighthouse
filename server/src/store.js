@@ -102,6 +102,21 @@ export async function readSettings(db) {
   return body === null ? null : JSON.parse(body);
 }
 
+/** `saved` is null and `version` 0 before settings were first saved. */
+export async function readSettingsRow(db) {
+  const row = await db.prepare('SELECT body, version FROM settings WHERE id = 1').first();
+  return { saved: row ? JSON.parse(row.body) : null, version: row?.version ?? 0 };
+}
+
+/** The next version, or null when `version` is not the saved one. One statement, so of two saves at once one wins. */
+export async function saveSettings(db, settings, version) {
+  const { results } = await db.prepare(`INSERT INTO settings (id, body, version)
+    SELECT 1, ?, ? + 1 WHERE ? = COALESCE((SELECT version FROM settings WHERE id = 1), 0)
+    ON CONFLICT (id) DO UPDATE SET body = excluded.body, version = excluded.version RETURNING version`)
+    .bind(JSON.stringify(settings), version, version).all();
+  return results[0]?.version ?? null;
+}
+
 /** Saves a write as pending. Null when its ID is new, else the row that has it: {kind, user, taskId, state, code, at}. */
 export async function claimWrite(db, { id, kind, user, taskId, rule, trial, day, now }) {
   const { results } = await db.prepare(`INSERT INTO writes (id, kind, user_id, task_id, rule, trial, state, day, created_at)

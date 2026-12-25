@@ -189,7 +189,7 @@ test.describe('Week: this week and last week', () => {
     // Target link navigates to /settings#b-hours
     await page.click('[data-at="b-hours"]');
     await expect(page).toHaveURL(/\/settings#b-hours$/);
-    await expect(page.locator('#app h2')).toHaveText('Settings');
+    await expect(page.locator('#app .bar h2')).toHaveText('Settings');
   });
 
   test('Last week: /week?last=1 URL, read-only, sums, shortfall classes, sorting, leave agreement, footer total, and way back', async ({

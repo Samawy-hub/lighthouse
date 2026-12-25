@@ -73,7 +73,7 @@ test.describe('new shell', () => {
 
     await page.click('#gear');
     await expect(page).toHaveURL(/\/settings$/);
-    await expect(page.locator('#app h2')).toHaveText('Settings');
+    await expect(page.locator('#app .bar h2')).toHaveText('Settings');
     await expect(page.locator('#gear')).toHaveAttribute('aria-current', 'page');
 
     await page.goBack();

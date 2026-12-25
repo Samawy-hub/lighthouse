@@ -185,4 +185,22 @@ describe('lastWeekModel', () => {
     expect(p1.week.days).toHaveLength(5);
     expect(p1.week.days[4]).toEqual({ day: '2027-02-11', minutes: 0, leave: null });
   });
+
+  it('someone whose hours were not read is not known, never 0 or behind, and the others stay as they are', () => {
+    const data = baseData({
+      entries: [entry('e1', '101', '2026-12-14', 300), entry('f1', '102', '2026-12-18', 60)],
+    });
+    const all = lastWeekModel({ ...data, hoursFor: undefined }, baseSettings(), NOW);
+    expect(all[1].week.days).toHaveLength(6);
+
+    const [p1, p2, p3] = lastWeekModel({ ...data, hoursFor: ['101', '103'] }, baseSettings(), NOW);
+    expect(p2.week).toEqual({ done: null, target: null, behind: null, days: null });
+    expect(p1.week).toEqual({ ...all[0].week, days: all[0].week.days.slice(0, 5) });
+    expect(p3.week.behind).toBe(all[2].week.behind);
+  });
+
+  it('returns null when the hours were read for nobody shown', () => {
+    expect(lastWeekModel(baseData({ hoursFor: null }), baseSettings(), NOW)).toBeNull();
+    expect(lastWeekModel(baseData({ hoursFor: ['104'] }), baseSettings(), NOW)).toBeNull();
+  });
 });
