@@ -130,7 +130,7 @@ Worker configuration, all secrets (`wrangler secret put`), because the repo is p
 | `src/ui/` | `App`, `Header`, `parts/`, `today/`, `week/`, `leaves/`, `settings/`, `person/` |
 | `src/styles/app.css` | the prototype's CSS |
 | `server/src/` | `index` (routes, cron), `access`, `guard`, `config`, `clickup`, `store`, `read`, `record`, `writes`, `rules` |
-| `server/migrations/0001_start.sql`, `server/test/d1.mjs` | the store, and its stand-in for tests |
+| `server/migrations/`, `server/test/d1.mjs` | the store, and its stand-in for tests |
 | `tests/app/` | Playwright: `fake-api.js` (an invented team) and one spec per screen |
 
 ---

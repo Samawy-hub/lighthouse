@@ -120,9 +120,9 @@ database_id = "<الرقم الطويل>"
 npx wrangler@4 d1 migrations apply lighthouse --remote --config wrangler.local.toml
 ```
 
-هيعرض `0001_start.sql` ويسألك تكمل؟ اكتب `y`.
+هيعرض `0001_start.sql` و`0002_rules.sql` ويسألك تكمل؟ اكتب `y`.
 
-**المفروض تشوف:** علامة ✅ جنب `0001_start.sql`.
+**المفروض تشوف:** علامة ✅ جنب الاتنين.
 **لو قال `No migrations to apply`:** الجداول معمولة خلاص، كمل.
 **لو قال `Couldn't find a D1 DB`:** ارجع للخطوة 4.2 وراجع الأسماء.
 
