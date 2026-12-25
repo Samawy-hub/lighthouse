@@ -1,144 +1,482 @@
-# نشر خادم Lighthouse وتحويل التطبيق له
+# تشغيل Lighthouse على Cloudflare
 
-الدليل ده بيشرح خطوة بخطوة إزاي تشغّل الخادم الصغير اللي بيحفظ مفتاح ClickUp بعيد عن المتصفح، وإزاي تحوّل التطبيق يستخدمه.
-محدش نشر حاجة لسه: كل الخطوات دي بتتعمل من عندك لما تقرر.
+الدليل ده ليك إنت، خطوة بخطوة. كل خطوة بتتعمل مرة واحدة: انسخ الأمر، شغله، وقارن اللي ظهر باللي مكتوب تحته.
+لو ظهر حاجة تانية ومش مكتوب حلها، وقف وابعت للمدير رقم الخطوة ونص الخطأ (من غير مفاتيح ولا إيميلات).
 
-## الفكرة في سطرين
+**كلمات هتقابلك:**
 
-- **دلوقتي (direct):** المتصفح بيكلم ClickUp مباشرة بالمفتاح اللي بتكتبه في شاشة الدخول، والمفتاح بيتحفظ على الجهاز.
-- **بعد التحويل (proxy):** المتصفح بيكلم خادم Lighthouse بـ"توكن دخول"، والخادم هو اللي معاه مفتاح ClickUp. المفتاح ما بيوصلش للمتصفح خالص.
+- **Cloudflare:** الشركة اللي هيشتغل عندها الموقع. الخطة المجانية كفاية.
+- **Worker:** برنامجنا الصغير هناك. بيشيل مفتاح ClickUp وبيعرض الصفحة.
+- **D1:** قاعدة البيانات، يعني المكان اللي بيتحفظ فيه السجل والإعدادات.
+- **Access:** البواب. بيطلب إيميلك وكود قبل ما الصفحة تفتح.
+- **سر (secret):** قيمة بتتكتب مرة واحدة عند Cloudflare ومحدش يقدر يقراها بعد كده.
+- **الورقة الخاصة:** ملف بيجهزه لك المدير بره المشروع، فيه القيم اللي هتلصقها.
 
-الخادم بيقرأ بس (GET)، ومسموح له بقائمة ثابتة من طلبات ClickUp اللي التطبيق محتاجها، وللورك سبيس بتاعك بس.
-الواجهة نفسها بتفضل على GitHub Pages زي ما هي.
+**قواعد مهمة:**
 
-## هتحتاج إيه
+- المشروع ده مكشوف للناس. ما تكتبش أي قيمة من الورقة الخاصة في ملف جوه المشروع ولا في الشات.
+- أي حاجة بين `<` و`>` بتتبدل بقيمتك، ومن غير العلامتين.
+- كل الأوامر في نافذة **PowerShell** واحدة. ما تقفلهاش بين الخطوات.
 
-| الحاجة | ملاحظة |
-|---|---|
-| حساب Cloudflare مجاني | الخطة المجانية فيها 100,000 طلب في اليوم، وده أكتر من كفاية (تحت في "التكلفة") |
-| جهاز كمبيوتر عليه Node.js 18 أو أحدث | `node --version` |
-| نسخة من المستودع | `git clone https://github.com/Samawy-hub/lighthouse.git` |
-| مفتاح ClickUp | الأفضل تعمل مفتاح جديد للخادم (الخطوة 9) |
-| رقم الورك سبيس (Team ID) | الرقم اللي في رابط ClickUp: `app.clickup.com/<الرقم>/...` |
+## 0. قبل ما تبدأ
 
-## الخطوات
+افتح PowerShell وادخل فولدر المشروع. المدير هيقولك مكانه، وهيكون مجهزه على النسخة الصح:
 
-### 1. اعمل حساب Cloudflare
-ادخل على `dash.cloudflare.com` واعمل حساب. مش محتاج تضيف دومين ولا وسيلة دفع.
-
-### 2. افتح مجلد الخادم وسجّل دخول Cloudflare من الجهاز
-```bash
-cd lighthouse/server
-npx wrangler@3 login
+```powershell
+cd "<مكان فولدر المشروع>"
 ```
-هيفتح المتصفح علشان توافق. بعد الموافقة ارجع للترمينال.
 
-### 3. اعمل توكن الدخول
-```bash
-npm run token
+اتأكد من نسخة Node، وهو البرنامج اللي بيشغل الأوامر:
+
+```powershell
+node --version
 ```
-هيطبع سطرين:
-- **Access token** (بيبدأ بـ `lh_`): ده اللي هتكتبه في شاشة دخول التطبيق. احفظه في مدير الباسوردات بتاعك، ومتبعتهوش لحد.
-- **ACCESS_TOKEN_SHA256**: بصمة التوكن. هي بس اللي بتتحفظ على Cloudflare.
 
-التوكن نفسه ما بيتحفظش في أي ملف.
+**المفروض تشوف:** `v22.13` أو رقم أكبر. لو أقل أو الأمر مش معروف، نزل نسخة LTS من `nodejs.org` وافتح PowerShell من جديد.
 
-### 4. حط الأسرار على Cloudflare
-كل أمر هيسألك عن القيمة، الصقها واضغط Enter:
-```bash
-npx wrangler@3 secret put CLICKUP_API_KEY      # مفتاح ClickUp (pk_...)
-npx wrangler@3 secret put ACCESS_TOKEN_SHA256  # البصمة من الخطوة 3
-npx wrangler@3 secret put CLICKUP_TEAM_ID      # رقم الورك سبيس
+**لو ظهر `running scripts is disabled` مع أي أمر بعد كده:** اكتب `npx.cmd` مكان `npx`، و`npm.cmd` مكان `npm`، وكمل عادي.
+
+## 1. حساب Cloudflare مجاني
+
+1. افتح `https://dash.cloudflare.com/sign-up` واعمل حساب بإيميلك.
+2. أكد الإيميل من الرسالة اللي هتوصلك.
+3. شغل التحقق بخطوتين من إعدادات حسابك (Two-Factor Authentication).
+
+**المفروض تشوف:** لوحة Cloudflare. مش محتاج تضيف دومين.
+
+## 2. ربط جهازك بالحساب
+
+ادخل فولدر الخادم. هتفضل فيه لحد الخطوة 6:
+
+```powershell
+cd server
 ```
-لو أول مرة، wrangler هيسألك تعمل الـ Worker، وافق.
 
-### 5. اتأكد من عنوان التطبيق المسموح له
-في `server/wrangler.toml`:
+```powershell
+npx wrangler@4 login
+```
+
+`wrangler` هو برنامج Cloudflare للأوامر. لو سألك `Ok to proceed?` اكتب `y` واضغط Enter.
+المتصفح هيفتح صفحة موافقة. وافق وارجع للنافذة.
+
+**المفروض تشوف:** `Successfully logged in`.
+**لو المتصفح ما فتحش:** انسخ الرابط اللي ظهر في النافذة وافتحه بنفسك.
+
+## 3. نسخة خاصة من ملف الإعداد
+
+رقم قاعدة البيانات هيتكتب في نسخة على جهازك بس، اسمها `wrangler.local.toml`. النسخة دي ما بتترفعش مع المشروع.
+
+```powershell
+Copy-Item wrangler.toml wrangler.local.toml
+```
+
+```powershell
+git status --short
+```
+
+**المفروض تشوف:** الأمر التاني ما يطلعش أي سطر فيه `wrangler.local.toml`. لو طلع، وقف وكلم المدير.
+
+## 4. قاعدة البيانات
+
+### 4.1 اعملها
+
+```powershell
+npx wrangler@4 d1 create lighthouse
+```
+
+**المفروض تشوف:** `Successfully created DB 'lighthouse'`، وتحته سطر زي ده:
+
 ```toml
-ALLOWED_ORIGINS = "https://samawy-hub.github.io"
+database_id = "<رقم طويل>"
 ```
-ده عنوان التطبيق على GitHub Pages (من غير `/lighthouse`). أي موقع تاني هيترفض. لو نقلت التطبيق لعنوان تاني، ضيفه هنا مفصول بفاصلة.
 
-### 6. انشر الخادم
-```bash
-npm run deploy
+لو قال إن الاسم موجود، يبقى اتعملت قبل كده. هات رقمها بالأمر ده وما تعملش واحدة تانية:
+
+```powershell
+npx wrangler@4 d1 list
 ```
-في الآخر هيطبع عنوان زي:
-`https://lighthouse-api.<اسمك>.workers.dev`
-احفظ العنوان ده.
 
-### 7. اتأكد إن الخادم شغال
-افتح في المتصفح:
-`https://lighthouse-api.<اسمك>.workers.dev/health`
-لازم يظهر:
+### 4.2 حط الرقم في مكانه
+
+```powershell
+notepad wrangler.local.toml
+```
+
+دور على `[[d1_databases]]`، وتحت سطر `database_name` ضيف سطر `database_id` بس. الباقي اللي ظهر في النافذة ما تنسخهوش.
+لازم الجزء ده يبقى كده بالظبط:
+
+```toml
+[[d1_databases]]
+binding = "DB"
+database_name = "lighthouse"
+database_id = "<الرقم الطويل>"
+```
+
+احفظ (Ctrl+S) واقفل.
+
+### 4.3 اعمل الجداول
+
+```powershell
+npx wrangler@4 d1 migrations apply lighthouse --remote --config wrangler.local.toml
+```
+
+هيعرض `0001_start.sql` ويسألك تكمل؟ اكتب `y`.
+
+**المفروض تشوف:** علامة ✅ جنب `0001_start.sql`.
+**لو قال `No migrations to apply`:** الجداول معمولة خلاص، كمل.
+**لو قال `Couldn't find a D1 DB`:** ارجع للخطوة 4.2 وراجع الأسماء.
+
+## 5. تجهيز الصفحة
+
+```powershell
+cd ..
+```
+
+```powershell
+npm ci
+```
+
+```powershell
+npm run build
+```
+
+`npm ci` بينزل اللي الصفحة محتاجاه وبياخد دقايق. `npm run build` بيجهز الصفحة في فولدر `dist`.
+
+**المفروض تشوف:** في آخر `npm run build` كلمة `built in` ووقت، ومفيش كلمة `error`.
+
+## 6. النشر
+
+```powershell
+cd server
+```
+
+```powershell
+npx wrangler@4 deploy --config wrangler.local.toml
+```
+
+أول مرة ممكن يطلب تختار اسم لعنوانك على `workers.dev`. اختار اسم مافيهوش اسمك ولا اسم الشركة، لأن أي حد يقدر يشوفه.
+
+**المفروض تشوف:** عنوان زي ده، وتحته `schedule: */10 * * * *`:
+
+```text
+https://lighthouse.<اسم الحساب>.workers.dev
+```
+
+اكتب العنوان ده في الورقة الخاصة. ده **عنوان الموقع** في باقي الخطوات.
+
+- ما تستعملش `npm run deploy`: مش بيقرا نسختك الخاصة.
+- دلوقتي الصفحة مفتوحة من غير بواب، بس فاضية: الخادم بيرفض أي طلب بيانات لحد ما الأسرار الستة كلها تتحط. كمل الخطوتين 7 و8 في نفس القعدة.
+
+## 7. أول أربع أسرار
+
+شغل أمر واحد في المرة. هيقولك `Enter a secret value`: الصق القيمة من الورقة الخاصة واضغط Enter. هتشوف نجوم بس.
+
+```powershell
+npx wrangler@4 secret put CLICKUP_API_KEY --config wrangler.local.toml
+```
+
+```powershell
+npx wrangler@4 secret put CLICKUP_CONFIG --config wrangler.local.toml
+```
+
+```powershell
+npx wrangler@4 secret put ALLOWED_EMAIL --config wrangler.local.toml
+```
+
+```powershell
+npx wrangler@4 secret put APP_ORIGIN --config wrangler.local.toml
+```
+
+| السر | القيمة |
+|---|---|
+| `CLICKUP_API_KEY` | مفتاح ClickUp، بيبدأ بـ `pk_` |
+| `CLICKUP_CONFIG` | سطر واحد طويل، بيبدأ بـ `{` وبينتهي بـ `}` |
+| `ALLOWED_EMAIL` | إيميلك اللي هتدخل بيه |
+| `APP_ORIGIN` | عنوان الموقع من الخطوة 6، بـ `https://` ومن غير `/` في الآخر |
+
+**المفروض تشوف بعد كل أمر:** `Success! Uploaded secret`.
+**لو غلطت في قيمة:** شغل نفس الأمر تاني، القيمة الجديدة بتاخد مكان القديمة.
+**لو سألك تعمل Worker جديد:** جاوب `n`. ده معناه إن النشر في الخطوة 6 ما كملش.
+
+## 8. البواب (Access)
+
+كل ده من لوحة `https://dash.cloudflare.com`. أسماء القوايم ممكن تتغير شوية. لو مش لاقي اسم، وقف واسأل المدير.
+
+### 8.1 افتح Zero Trust
+
+`Zero Trust` هو الجزء اللي فيه البواب.
+
+1. من القايمة اختار **Zero Trust**.
+2. اختار اسم فريق (team name): حروف إنجليزي صغيرة وأرقام و`-` بس. ده كمان بيبان للناس، فما تكتبش اسمك.
+3. اختار الخطة المجانية **Free**. Cloudflare بيطلب وسيلة دفع حتى مع المجانية، وبيقول إنه مش هيخصم حاجة. لو مش عايز تحطها، وقف وكلم المدير.
+4. اكتب اسم الفريق في الورقة الخاصة. هتلاقيه بعدين في **Zero Trust ← Settings**.
+
+### 8.2 شغل الدخول بكود
+
+1. **Zero Trust ← Integrations ← Identity providers**.
+2. **Add new identity provider**، وبعدها **One-time PIN**. ده كود بيوصل على الإيميل ويتستعمل مرة واحدة.
+
+**المفروض تشوف:** `One-time PIN` في القايمة. لو موجود من الأول، كمل.
+
+### 8.3 قاعدة: إيميلك إنت بس
+
+1. **Zero Trust ← Access controls ← Policies ← Add a policy**.
+2. **Policy name:** اكتب `Owner only`.
+3. **Action:** اختار `Allow`.
+4. **Session duration:** اختار شهر (`1 month`)، أو نفس مدة التطبيق لو ده الاختيار الموجود.
+5. في القواعد، تحت **Include**: اختار `Emails` واكتب إيميلك بس، نفس اللي في `ALLOWED_EMAIL`.
+6. **Save**.
+
+ما تختارش `Everyone` ولا `Emails ending in`: دول بيدخلوا ناس تانية.
+
+### 8.4 حط البواب على الموقع
+
+1. **Workers & Pages**، وافتح `lighthouse`.
+2. افتح **Access**، واضغط **Protect this Worker behind Access**.
+3. اختار **All traffic**.
+4. تحت **Authentication policy** اختار القاعدة `Owner only`، وشيل أي قاعدة تانية.
+5. لو فيه مدة جلسة (session duration) اختار شهر.
+6. **Apply Access**.
+
+### 8.5 راجع التطبيق وهات رقمه
+
+1. **Zero Trust ← Access controls ← Applications**. هتلاقي تطبيق جديد للموقع. اختار **Edit**.
+2. **الاسم:** `Lighthouse`.
+3. **القواعد (policies):** `Owner only` بس.
+4. **طرق الدخول (identity providers):** `One-time PIN` بس.
+5. **Session Duration:** شهر.
+6. من **Additional settings** انسخ **Application Audience (AUD) Tag** للورقة الخاصة. ده رقم التطبيق.
+7. احفظ.
+
+### 8.6 شكل صفحة الدخول
+
+1. **Zero Trust ← Reusable components ← Custom pages**.
+2. جنب **Access login page** اختار **Manage**.
+3. حط الاسم، ورابط الشعار، ولون الخلفية، والكلام اللي فوق وتحت، من الورقة الخاصة.
+4. بص على المعاينة، وبعدها **Save**.
+
+### 8.7 آخر سرين
+
+```powershell
+npx wrangler@4 secret put ACCESS_TEAM --config wrangler.local.toml
+```
+
+```powershell
+npx wrangler@4 secret put ACCESS_AUD --config wrangler.local.toml
+```
+
+| السر | القيمة |
+|---|---|
+| `ACCESS_TEAM` | اسم الفريق بس، من غير `.cloudflareaccess.com` |
+| `ACCESS_AUD` | رقم التطبيق من الخطوة 8.5 |
+
+اتأكد إن الستة موجودين. الأمر ده بيعرض الأسماء بس:
+
+```powershell
+npx wrangler@4 secret list --config wrangler.local.toml
+```
+
+**المفروض تشوف ستة أسماء:** `CLICKUP_API_KEY` و`CLICKUP_CONFIG` و`ALLOWED_EMAIL` و`APP_ORIGIN` و`ACCESS_TEAM` و`ACCESS_AUD`.
+
+## 9. اتأكد إن القفل شغال
+
+ما تكملش غير لما الأربعة ينجحوا.
+
+**1. نافذة خاصة.** افتح نافذة خاصة في المتصفح (Ctrl+Shift+N) وافتح عنوان الموقع.
+المفروض صفحة الدخول تطلب إيميل. لو الصفحة فتحت على طول، البواب مش شغال: ارجع للخطوة 8.4.
+
+**2. من غير دخول.** بدل العنوان وشغل:
+
+```powershell
+curl.exe -s -o NUL -w "%{http_code}" "https://lighthouse.<اسم الحساب>.workers.dev/api/health"
+```
+
+المفروض تشوف `302`، يعني اتحولت لصفحة الدخول. لو `200` وقف فورا وكلم المدير. لو `403` أو `500` يبقى الخادم رفض بس البواب مش قدامه: ارجع للخطوة 8.4.
+
+**3. إيميل تاني.** في نافذة خاصة جديدة اكتب إيميل تاني تقدر تفتحه.
+الصفحة هتقول إن الكود اتبعت في كل الأحوال، وده طبيعي. المهم إن **مفيش كود يوصل** للإيميل التاني. لو وصل، راجع الخطوة 8.3.
+
+**4. إيميلك.** ادخل بإيميلك والكود، وبعدها افتح:
+
+```text
+https://lighthouse.<اسم الحساب>.workers.dev/api/health
+```
+
+المفروض تشوف:
+
 ```json
-{"ok":true,"setUp":true}
+{"ok":true}
 ```
-لو `setUp` طلعت `false` يبقى فيه سر من الخطوة 4 ناقص.
 
-وتقدر تجرّب التوكن من الترمينال (حط التوكن مكان `lh_...`):
-```bash
-curl -H "Authorization: Bearer lh_..." https://lighthouse-api.<اسمك>.workers.dev/api/config
-```
-لازم يرجع رقم الورك سبيس.
-
-### 8. حوّل التطبيق لوضع الخادم
-1. في GitHub افتح المستودع، وبعدين **Settings ← Secrets and variables ← Actions ← Variables**.
-2. اعمل متغيرين (Variables مش Secrets، لأنهم مش سرّيين):
-   - `VITE_API_MODE` = `proxy`
-   - `VITE_API_URL` = عنوان الخادم من الخطوة 6
-3. النشر على GitHub Pages بيشتغل من فرع `main`. بعد ما تدمج `v2` في `main`، أو من **Actions ← Deploy to GitHub Pages ← Run workflow**، استنى لحد ما يخلص.
-4. افتح التطبيق، اعمل تسجيل خروج، وادخل تاني بالتوكن. شاشة الدخول هتطلب "Access token" بس، من غير Team ID.
-
-### 9. امسح المفتاح القديم
-المفتاح القديم كان محفوظ في المتصفح، فالأسلم:
-1. اعمل تسجيل خروج من التطبيق على كل جهاز (ده بيمسح المفتاح من الجهاز).
-2. من ClickUp اعمل مفتاح جديد (**Settings ← Apps ← API Token ← Regenerate**).
-3. حط المفتاح الجديد على الخادم بس:
-   ```bash
-   npx wrangler@3 secret put CLICKUP_API_KEY
-   ```
-من هنا ولقدّام المفتاح مش موجود غير على Cloudflare.
-
-## الرجوع للوضع القديم
-لو حصلت مشكلة: غيّر `VITE_API_MODE` لـ `direct` (أو امسحه) وشغّل النشر تاني من Actions، وادخل بالمفتاح زي الأول.
-الخادم ممكن يفضل شغال، مش بيضر.
-
-## تغيير التوكن
-لو حسيت إن التوكن اتعرف:
-```bash
-cd lighthouse/server
-npm run token
-npx wrangler@3 secret put ACCESS_TOKEN_SHA256
-```
-التوكن القديم بيبطل فورا. ادخل في التطبيق بالجديد.
-
-## لو نقلت التطبيق لـ Cloudflare Pages أو دومين خاص
-- حط `VITE_BASE` = `/` (التطبيق هيبقى على أول العنوان مش تحت `/lighthouse/`).
-- ضيف العنوان الجديد في `ALLOWED_ORIGINS` وانشر الخادم تاني (`npm run deploy`).
-
-## أمان إضافي بعدين (اختياري)
-- **Cloudflare Access** (مجاني لحد 50 شخص) يقدر يطلب دخول بالإيميل قبل ما أي حد يوصل للخادم. أسهل تطبيقه لما التطبيق والخادم يبقوا على نفس الدومين.
-- الخادم بيوقف أي عنوان IP يغلط في التوكن 10 مرات في 10 دقايق.
-
-## التكلفة
-- الخطة المجانية: 100,000 طلب في اليوم.
-- شاشة واحدة مفتوحة بتعمل بين 20 و36 طلب في الدقيقة تقريبا، يعني بين 12,000 و22,000 طلب في يوم شغل 10 ساعات.
-- لو فيه أكتر من شاشة مفتوحة، الطلبات المتطابقة بتاخد نفس الرد لمدة 10 ثواني (`CACHE_SECONDS`)، فالعدد ما بيتضاعفش بالكامل.
-- مفيش أي خدمة مدفوعة مطلوبة.
-
-## مشاكل ممكن تقابلك
-
-| اللي بيظهر | السبب | الحل |
+| لو ظهر | السبب | الحل |
 |---|---|---|
-| `Origin not allowed` | عنوان التطبيق مش في `ALLOWED_ORIGINS` | صلّحه في `wrangler.toml` وانشر تاني |
-| `Wrong access token` | التوكن غلط أو اتغير | استخدم التوكن الأخير، أو اعمل واحد جديد |
-| `Server is not set up` | سر ناقص | راجع الخطوة 4، و`/health` لازم يقول `setUp: true` |
-| `Not an allowed ClickUp path` | التطبيق طلب حاجة مش في القائمة | لو بعد تحديث للتطبيق، القائمة في `server/src/allowList.js` محتاجة تتحدّث |
-| `Too many wrong tokens` | 10 محاولات غلط | استنى 10 دقايق |
-| النشر على GitHub فشل وقال `VITE_API_MODE=proxy needs VITE_API_URL` | المتغير `VITE_API_URL` ناقص أو مش https | صلّح المتغير وشغّل النشر تاني |
+| `not_set_up` | سر من بتوع الدخول ناقص، أو اسم الفريق مكتوب غلط | راجع الخطوتين 7 و8.7 |
+| `refused` | `ACCESS_AUD` أو `ACCESS_TEAM` أو `ALLOWED_EMAIL` غلط | حط التلاتة تاني من الورقة |
+| الكود ما وصلش | ممكن في الرسايل المزعجة | دور على رسالة من `noreply@notify.cloudflare.com` |
 
-## للمطورين
-- اختبارات الخادم: `npm run test:server` من مجلد المشروع (من غير أي مكتبات إضافية).
-- تشغيل الخادم محليا: اعمل `server/.dev.vars` (git بيتجاهله) فيه الأسرار، وبعدين `npm run dev` من `server/`.
-- كل طلبات التطبيق بتعدي على `src/services/apiTransport.js`، وهو بيرفض أي طلب غير GET.
+## 10. تجربة ClickUp
+
+أداة صغيرة بتسأل ClickUp كام سؤال. المفتاح بتكتبه وقتها ومش بيتحفظ، واللي بيظهر أرقام ونعم/لا بس.
+
+### 10.1 جهز الملف الخاص، بره المشروع
+
+```powershell
+New-Item -ItemType Directory -Force C:\lighthouse-private
+```
+
+```powershell
+notepad C:\lighthouse-private\clickup-config.json
+```
+
+وافق إنه يعمل ملف جديد. الصق قيمة `CLICKUP_CONFIG` من الورقة الخاصة، واحفظ واقفل.
+
+### 10.2 شغل الأوامر
+
+ارجع لفولدر المشروع:
+
+```powershell
+cd ..
+```
+
+كل أمر هيطلب المفتاح: الصقه واضغط Enter. **مش هيظهر أي حاجة وإنت بتلصق، وده مقصود.**
+الأوامر التلاتة دي بتقرا بس:
+
+```powershell
+node server/scripts/probe.mjs limits --config C:\lighthouse-private\clickup-config.json
+```
+
+```powershell
+node server/scripts/probe.mjs overlap --config C:\lighthouse-private\clickup-config.json
+```
+
+```powershell
+node server/scripts/probe.mjs rules --config C:\lighthouse-private\clickup-config.json
+```
+
+شغل `limits` في وقت فيه اتنين على الأقل مشغلين التايمر.
+
+التلاتة دول شغلهم والمدير متابع معاك. كل واحد بيقولك هيعمل إيه، ومش بيبدأ غير لما تكتب `yes`:
+
+```powershell
+node server/scripts/probe.mjs chat --config C:\lighthouse-private\clickup-config.json
+```
+
+بيبعت رسالة تجربة واحدة ليك إنت بس. شوف هل موبايلك جاله إشعار.
+
+```powershell
+node server/scripts/probe.mjs leave --config C:\lighthouse-private\clickup-config.json
+```
+
+بيعمل طلب إجازة واحد باسمك في يناير 2035، وبعدها يحوله لمرفوض. ما تقفلش النافذة لحد ما يخلص.
+
+```powershell
+node server/scripts/probe.mjs action --config C:\lighthouse-private\clickup-config.json
+```
+
+بيطلب رقم خدمة واحدة، وهو آخر جزء في رابطها. إنت بتغير Current Action بإيدك، وبعدها **بترجعها زي ما كانت**.
+
+**المفروض تشوف:** سطور قصيرة فيها أرقام ونعم/لا. انسخها للمدير.
+
+| لو ظهر | الحل |
+|---|---|
+| `401` | المفتاح غلط أو ناقص. انسخه تاني |
+| `429` | طلبات كتير. استنى دقيقة وشغل الأمر تاني |
+| `مفيش رد` في أمر بيقرا | اتأكد من النت وجرب تاني |
+| `مش معروف` بعد إرسال أو إنشاء | **ما تعيدش الأمر.** بص في ClickUp الأول واعمل اللي مكتوب قدامك |
+
+### 10.3 امسح الملف الخاص
+
+بعد ما المدير يقول إن النتايج كفاية:
+
+```powershell
+Remove-Item C:\lighthouse-private\clickup-config.json
+```
+
+## 11. بعد 24 ساعة
+
+الخادم بيشتغل لوحده كل 10 دقايق. ارجع لفولدر الخادم:
+
+```powershell
+cd server
+```
+
+**1. القراءات ماشية؟**
+
+```powershell
+npx wrangler@4 d1 execute lighthouse --remote --config wrangler.local.toml --command "SELECT name, (unixepoch()*1000 - last_ok)/60000 AS minutes_ago, last_error FROM jobs ORDER BY name"
+```
+
+المفروض كل سطر بيبدأ بـ `actions:` يكون `minutes_ago` فيه أقل من 120، و`last_error` فاضي (`null`).
+
+**2. العدد صح؟**
+
+```powershell
+npx wrangler@4 d1 execute lighthouse --remote --config wrangler.local.toml --command "SELECT list_key, status, count, day FROM counts ORDER BY list_key, status"
+```
+
+قارن الأرقام بالعدد في ClickUp لنفس القايمة ونفس الحالة. العد بيحصل بين 1 و5 الفجر، ففرق بسيط من شغل النهارده طبيعي.
+
+**3. الوقت كفاية؟** في لوحة Cloudflare: **Workers & Pages ← lighthouse ← Observability**، واختار آخر 24 ساعة.
+دور على `exceededCpu`. المفروض ما تلاقيهاش. وشوف أعلى رقم في CPU time: لازم يكون أقل من 10 ms.
+
+ابعت للمدير النتيجة بالكلام: ماشي ولا لأ، وأعلى رقم. ما تنشرش الجداول نفسها.
+**لو فيه `last_error`، أو وقت أكبر من 120، أو `exceededCpu`:** ما تغيرش حاجة، وابعت للمدير اسم المشكلة.
+
+## 12. تغيير مفتاح ClickUp
+
+اعمل كده لو المفتاح اتعرف، أو لو الموقع قال إن ClickUp رفضه.
+
+1. في ClickUp: صورتك فوق، **Settings**، وبعدها **Apps**.
+2. تحت **API Token** اضغط **Regenerate** وانسخ المفتاح الجديد. اعتبر القديم وقف، ومعاه أي حاجة تانية كانت شغالة بيه.
+3. من فولدر `server`:
+
+```powershell
+npx wrangler@4 secret put CLICKUP_API_KEY --config wrangler.local.toml
+```
+
+**المفروض تشوف:** `Success! Uploaded secret CLICKUP_API_KEY`. مش محتاج تنشر تاني.
+بعد ساعة أو اتنين شغل أول أمر في الخطوة 11: المفروض `last_error` يبقى فاضي.
+
+## 13. نشر نسخة جديدة
+
+لما المدير يقول إن فيه نسخة جديدة وفولدر المشروع جاهز، من فولدر المشروع:
+
+```powershell
+npm ci
+```
+
+```powershell
+npm run build
+```
+
+```powershell
+cd server
+```
+
+```powershell
+npx wrangler@4 deploy --config wrangler.local.toml
+```
+
+لو المدير قال إن `wrangler.toml` اتغير، اعمل الخطوتين 3 و4.2 تاني الأول. رقم القاعدة بتجيبه بـ `npx wrangler@4 d1 list`.
+
+## 14. الرجوع للنسخة اللي قبلها
+
+لو نسخة جديدة فيها مشكلة، من فولدر `server`:
+
+```powershell
+npx wrangler@4 versions list --config wrangler.local.toml
+```
+
+هتشوف آخر النسخ بتواريخها، والأحدث غالبا في الآخر. كل تغيير سر بيعمل نسخة كمان، فاختار بالتاريخ: آخر نسخة كانت شغالة قبل النشر الجديد. انسخ `Version ID` بتاعها:
+
+```powershell
+npx wrangler@4 rollback <رقم النسخة> --config wrangler.local.toml
+```
+
+هيطلب رسالة (اضغط Enter)، وبعدها يسألك تتأكد: اكتب `y`.
+
+**المفروض تشوف:** `has been deployed to 100% of traffic`.
+
+- **لو قال إن أسرار اتغيرت من وقت النسخة دي** (`secrets have changed`): جاوب `n` وكلم المدير، عشان ما يرجعش مفتاح قديم.
+- الرجوع بيغير البرنامج بس. البيانات المحفوظة بتفضل زي ما هي.
+- لو الصفحة لسه بالشكل الجديد، اقفل كل نوافذ الموقع وافتحه تاني.
