@@ -1,7 +1,7 @@
 # Lighthouse dashboard: design
 
-Date: 2026-12-25. Status: draft, waiting for the owner's approval. Reviewed once by an independent model; its findings
-are worked in.
+Date: 2026-12-25. Status: approved by the owner (D-19), with the Arabic messages and standing rules added after it (D-20).
+Reviewed by an independent model; its findings are worked in.
 
 This repository is public. This document holds no real names, workspace IDs, list IDs or team numbers. They live in the
 private status file and in the server's settings. All examples are invented.
@@ -23,20 +23,21 @@ seconds of opening the page, acts from there, and trusts the numbers enough not 
 ## 2. Goals, non-goals, anti-goals
 
 **Goals.** Answer the five questions on one screen. Act in one or two presses: message a person, answer a leave request,
-log leave for someone. Keep the history that ClickUp does not keep. Stay honest when data is old or missing.
+log leave for someone. Let standing rules do the routine asking. Keep the history that ClickUp does not keep. Stay honest when data is old or missing.
 
 **Non-goals.** Pages for team members, scores or rankings, editing books, live notifications, reading chat, an AI
 summary, half days of leave (ClickUp has none), who moved a book (ClickUp does not say).
 
-**Anti-goals: a failure even if it works.** A tool that polices people or marks single days red. A message the lead did
-not see and send. A number that looks current when it is not. A crowded or loud screen.
+**Anti-goals: a failure even if it works.** A tool that polices people or marks single days red. A message that
+reaches the wrong person, or that nobody asked for: a message leaves only by the lead's press or by a rule the lead
+switched on. A number that looks current when it is not. A crowded or loud screen.
 
 ## 3. Constraints
 
 - The look and behaviour of prototype version 15 are approved and frozen (D-17). It is one HTML file kept outside this
   public repo; every build brief gets its path. Where this document and the prototype differ, this document wins.
   Section 7 lists every known difference.
-- Interface in English. Book titles are Arabic and English mixed. Dark opens first, light is available.
+- Interface in English. Messages to members in Egyptian Arabic (section 6, Messages). Book titles are Arabic and English mixed. Dark opens first, light is available.
 - Time zone Africa/Cairo by name, never a fixed offset: Egypt changes its clock in summer.
 - Free plans only. On Cloudflare's free plan one run of the server gets 10 ms of processor time and 50 outgoing
   requests. Waiting for an answer does not count as processor time. Large lists must not be processed on the server.
@@ -50,7 +51,7 @@ not see and send. A number that looks current when it is not. A crowded or loud 
 |---|---|---|
 | A. New look on the old app | Least new code at first | The old screens are built around scores the owner removed. The old leave, status and stuck rules contradict section 6. Nothing is recorded while the page is closed |
 | B. Server that reads and stores everything, day and night | The page opens on ready numbers | Processing whole lists does not fit 10 ms. The most parts to build and to break |
-| **C. New screens and new rules in the page, with a small server** | The page does the heavy work on the device. The server guards the key, makes the three writes, and records only what ClickUp forgets | The first load of the day takes a few seconds while the page reads ClickUp |
+| **C. New screens and new rules in the page, with a small server** | The page does the heavy work on the device. The server guards the key, makes the three writes, records only what ClickUp forgets, and runs two light rules | The first load of the day takes a few seconds while the page reads ClickUp |
 
 **Chosen: C.** This is the builder's call, not the owner's. An earlier draft chose B. The independent review argued
 that only one thing really needs a server working while the page is closed, the day a service's Current Action changed,
@@ -62,7 +63,7 @@ and the processor limit confirmed it. Unexplained days (section 8) are worked ou
 phone / computer ──> Cloudflare Access (one email) ──> Worker ──> ClickUp (named reads, three writes)
  rules, screens,                                         │
  last data                                               └──> D1 store (settings, action history, writes)
-                          a run every 10 minutes ──> Worker ──> records action changes, counts long lists
+                          a run every 10 minutes ──> Worker ──> action changes, long lists, standing rules
 ```
 
 ### 5.1 Access
@@ -74,7 +75,7 @@ phone / computer ──> Cloudflare Access (one email) ──> Worker ──> Cl
   recognise this and say "Sign in again", never "no connection".
 
 ### 5.2 Store
-One D1 database: settings, the action history, counts of long lists, dismissed days, and the log of writes. The phone
+One D1 database: settings (with each person's Arabic name and form), the action history, counts of long lists, dismissed days, and the log of writes. The phone
 and the computer therefore show the same settings. The ClickUp key is a Worker secret and never reaches the store, a log
 or the page. The workspace, the leave list and the services folder are server configuration, not editable settings.
 
@@ -104,6 +105,8 @@ A run every 10 minutes does one small job:
   "since at least 3 Jan", never as an exact number.
 - **Long waiting lists** (backlog, files waiting for a fix). Counted once a day, at night, over several runs. ClickUp
   gives no count per status, so pages must be read. The number shows the day it was counted.
+- **Standing rules** (section 6). When a rule's time comes, that run does only the rule and leaves the other jobs to the
+  next run.
 - A run that fails is tried again by the next one. Settings shows the time of the last good run, and the page says so
   when it is more than 3 hours old.
 
@@ -118,6 +121,7 @@ A run every 10 minutes does one small job:
 | `POST /api/leave/answer` | Approves or declines a request |
 | `POST /api/leave/log` | Creates an approved request |
 | `POST /api/day/dismiss` | Hides one unexplained day |
+| `POST /api/rules/skip` | Skips one person for today, or cancels one coming rule message |
 
 The old pass-through routes are removed. Every route that changes something also requires the app's own `Origin`,
 `Sec-Fetch-Site: same-origin` and a JSON body, so another site cannot use the open session.
@@ -131,7 +135,9 @@ The rule "read-only toward ClickUp" in `CLAUDE.md` changes to "exactly three wri
 | Change a leave request's status to approved or rejected (D-08) | It reads the request from ClickUp at that moment: it is in the leave list, belongs to a monitored member, and still waits. A request logged from Lighthouse may also go from approved to rejected |
 | Create a request in the leave list (D-18) | Monitored member, valid dates and type, no overlap with a waiting or approved request, read at that moment |
 
-- The page waits 5 seconds with Undo before it calls the server. Pointer or deliberate focus on the toast pauses it.
+- Messages sent by a standing rule pass the same checks, log and write IDs. Their ID is built from the rule, the person,
+  the Cairo date and the day or book they are about, so two runs cannot send the same one.
+- For a press, the page waits 5 seconds with Undo before it calls the server. Pointer or deliberate focus on the toast pauses it.
 - If the page is closed in those 5 seconds, nothing is sent. The device keeps it, and the next opening says "Not sent:
   the page was closed" with `Send now` and `Discard`.
 - Every write carries its own ID. The server saves the ID before it calls ClickUp and refuses one it has seen, so a
@@ -234,6 +240,71 @@ Checked in this order:
   at home a month. The most that carries over is a setting, and Leaves shows who loses days on 31 December.
 - Days at home are shown apart against their monthly number and never use leave balance.
 
+### Messages
+Every default text is Egyptian Arabic in the lead's own style: a greeting with the name, short lines, one question, no
+formal words. The lead can edit each one in Settings.
+
+- **Two forms.** Arabic verbs change with the person, so each text has a feminine and a masculine version. Settings holds,
+  per person, the Arabic name used in messages and the form. Both are typed once by the lead and never guessed from a name.
+- **Until both are filled in**, no rule sends to that person, and `Message` opens the text for the lead to complete.
+- **The right person.** A message is addressed by ClickUp user ID, never by name. The full name and photo show beside
+  `Send` and in the Undo toast. When two people share a first name, their full names show everywhere.
+- The greeting is صباح الفل before 12:00 Cairo time and مساء الفل after.
+- Words for numbers and days are built by code: يوم، يومين، ٣ أيام، ١١ يوم.
+
+| Message | Goes to | Feminine | Masculine |
+|---|---|---|---|
+| Not started, A | the person | صباح الفل يا نور / لسه ما ظهرتيش النهاردة، كله تمام؟ / لو إجازة سجليها من هنا: {form} | صباح الفل يا عمر / لسه ما ظهرتش النهاردة، كله تمام؟ / لو إجازة سجلها من هنا: {form} |
+| Not started, B | the person, in turn with A | صباح الفل يا نور، فينك النهاردة؟ / لو فيه حاجة قوليلي، ولو إجازة سجليها من هنا: {form} | صباح الفل يا عمر، فينك النهاردة؟ / لو فيه حاجة قولّي، ولو إجازة سجلها من هنا: {form} |
+| Unexplained day | whose day it is | صباح الفل يا نور / يوم الأحد مالوش ساعات ولا إجازة عندي / كنتي إجازة ولا نسيتي التايمر؟ / لو إجازة سجليها من هنا: {form} | صباح الفل يا عمر / يوم الأحد مالوش ساعات ولا إجازة عندي / كنت إجازة ولا نسيت التايمر؟ / لو إجازة سجلها من هنا: {form} |
+| Behind | the person | صباح الفل يا نور / ناقصك ٤ ساعات في الأسبوع ده لحد دلوقتي / لو فيه حاجة معطلاكي قوليلي نحلها سوا | صباح الفل يا عمر / ناقصك ٤ ساعات في الأسبوع ده لحد دلوقتي / لو فيه حاجة معطلاك قولّي نحلها سوا |
+| Stuck book | the book's assignee | صباح الفل يا نور / أخبار "قهوة الصباح" إيه؟ بقاله ٤ أيام في in progress / قوليلي وصلتي لفين، ولو مستنية حد عرفيني | صباح الفل يا عمر / أخبار "قهوة الصباح" إيه؟ بقاله ٤ أيام في in progress / قولّي وصلت لفين، ولو مستني حد عرفني |
+| Checking in | the person | مساء الفل يا نور / أخبارك إيه؟ الدنيا ماشية معاكي؟ / لو محتاجة حاجة أنا موجود | مساء الفل يا عمر / أخبارك إيه؟ الدنيا ماشية معاك؟ / لو محتاج حاجة أنا موجود |
+| Sick leave logged | whose leave it is | ألف سلامة عليكي يا نور / سجلتلك إجازة النهاردة، ارتاحي | ألف سلامة عليك يا عمر / سجلتلك إجازة النهاردة، ارتاح |
+| Other leave logged | whose leave it is | تمام يا نور، سجلتلك إجازة النهاردة / لو فيه حاجة غلط قوليلي | تمام يا عمر، سجلتلك إجازة النهاردة / لو فيه حاجة غلط قولّي |
+| Leave declined | whose request it is | معلش يا نور، مش هينفع الإجازة من ٢٩ لـ ٣١ ديسمبر / فيه حد تاني إجازة في نفس الأيام / شوفي أيام تانية وابعتيهالي | معلش يا عمر، مش هينفع الإجازة من ٢٩ لـ ٣١ ديسمبر / فيه حد تاني إجازة في نفس الأيام / شوف أيام تانية وابعتهالي |
+| Reminder | the lead only | عندك ٣ طلبات إجازة مستنية رد / و٢ خدمات جاهزة تتبعت للعميل | same |
+
+"/" is a line break. Names, dates, books and numbers are filled in. The names above are invented.
+
+- Stuck by due date: the middle sentence becomes ميعاده النهاردة or ميعاده كان امبارح, or gives the date.
+- A book with several assignees: the lead picks. With none: no `Message`, and the row says "No one assigned".
+- Leave belongs to the request's assignee, never its creator: some requests are created by an automation.
+
+### Standing rules
+The owner's choice (D-20). Each rule has a switch, a time and, for the first four, a way of sending: "by itself" or
+"prepared, I press". Times are Cairo time.
+
+| Rule | When | To | Default |
+|---|---|---|---|
+| Nobody seen | 10:30 on a working day, no timer yet | the person | by itself |
+| Unexplained day | 11:00 on the next working day, once per day missed | the person | by itself |
+| Behind | Wednesday 11:00, more than 3 hours | the person | prepared |
+| Stuck book | 11:00, once when it passes its limit. Several books of one person make one message | the assignee | prepared |
+| Waiting for the lead | 12:00, only when leave requests or services in "our turn" wait | the lead only | by itself |
+
+- **Prepared** messages are worked out in the page, which already holds the books and hours. From the rule's time they
+  show on Today as "Ready to send", with `Send`, `Edit` and `Skip`. They need the page open, and the server never reads
+  whole book lists for them. Stuck services in "Ready to send", "With the client" or "Client replied" are never drafted
+  to a member; they belong in the lead's reminder.
+- If the owner switches Behind or Stuck book to "by itself", the page sends them at the rule's time only while it is
+  open, and Settings says so.
+- **Coming messages show first.** From the start of the working day, Today says who a rule may write to and when, with
+  `Cancel`.
+- **`Skip today`** on a card stops every rule for that person until midnight, for someone who told the lead privately.
+  `Log leave` does the same.
+- **Right before sending**, the server reads that person's timers, today's entries, approved and waiting leave, and
+  holidays again. If they started or are off, nothing goes. If any read fails or is incomplete, nothing goes: missing
+  data must never look like "not started".
+- **Limits per person:** one rule message a day and two a week, over all rules. A message the lead sent that day also
+  counts. When several rules fit, the order is the table's. After two in a week, Today suggests talking in person.
+- **Hours:** never before 10:00 or after 15:00, never on a day off or holiday. A rule that misses its time by more than
+  45 minutes is skipped, not sent late, and Today says so.
+- **Trial.** A rule newly switched on writes to the lead only, on its first working day, with the member's name on top.
+  From the next day it writes to the team, unless the lead switches it off.
+- One switch stops all rules.
+- **Never by a rule:** approving or declining leave, logging leave, anything to a client.
+
 ## 7. Screens
 
 All as in prototype 15. Points a builder must not lose:
@@ -257,6 +328,9 @@ All as in prototype 15. Points a builder must not lose:
 | Files Exceptions can be stuck | Counts only |
 | No way to log leave | `Log leave` on the card and in the person panel, `Cancel this leave` on leave logged there |
 | Nothing about unexplained days | The quiet line in section 8 |
+| Message texts in English, one form | Egyptian Arabic, two forms per text |
+| No standing rules | A Rules box in Settings, "Ready to send" and coming messages on Today, `Skip today` on the card |
+| People has quotas only | Also the Arabic name and the form |
 | Long lists are counted hourly | Once a day, with the day shown |
 | "It changes only two things" in Settings | Three things |
 | Steps for a new key mention a settings file and a restart | Make a new key in ClickUp, save it as the server's secret |
@@ -270,13 +344,12 @@ small menu: the day (today already chosen, or other dates) and the four types. C
 5 seconds, ClickUp has an approved request with the member as assignee, and the card says "On leave". The person panel
 has `Log leave` too, for any date.
 
-**The member is told (proposal).** They get a short private message: "I logged {dates} as {type} leave for you. Tell me
-if anything is wrong." The menu shows this text with a switch to skip it. It is sent only after the leave is confirmed.
+**The member is told.** They get the "leave logged" message in section 6. The menu shows this text with a switch to skip it. It is sent only after the leave is confirmed.
 
-**The lead does not know (proposal).** The "not started" message ends with the link to the team's leave form. The link
+**The lead does not know.** The "not started" message ends with the link to the team's leave form. The link
 is in Settings, must start with `https://forms.clickup.com/`, and can be emptied.
 
-**The day passed (proposal).** A past working day with no hours, no leave, no waiting request and no holiday is
+**The day passed.** A past working day with no hours, no leave, no waiting request and no holiday is
 "unexplained". A quiet line under the blue panel shows it: "Nour, Sun 20 Dec: no hours, no leave", with `Log leave`,
 `Ask` and `Dismiss`. It covers this week and last week, and is not a sixth counter. It leaves by itself when hours or
 leave arrive. The weekly target does not change until then.
@@ -307,6 +380,9 @@ request. It will also fire for leave the lead logs. Changing it is the owner's c
   a week and across a year, half a Ramadan week, a holiday week, overlapping requests, work on a day off, someone who met
   the week early, exactly 5 and 60 minutes, a book arriving on Thursday and on Friday, an overdue book on hold, blocked
   with an old action.
+- Rule tests: each rule at its time, 44 and 46 minutes late, on a holiday, in both clock changes; someone who starts one
+  minute before; waiting leave; an incomplete read; two runs at once; the daily and weekly limits; two people with one
+  first name; a person without a form; every text in both forms with 1, 2, 3 and 11 days.
 - Server tests: no Access header, wrong email, wrong audience, expired; a request from another origin; every write that
   must be refused; the same ID twice at once; a lost answer; more than 100 requests; one failing source.
 - The recording run is measured on the free plan with real list sizes before anything is built on it.
@@ -326,19 +402,20 @@ Each step ends with something that can be checked.
 4. Week, Leaves and Settings.
 5. The three writes. The first real write of each kind is done with the owner present: the message goes to the owner,
    and the leave request is made for the owner and then cancelled.
-6. The owner uses the trial address for a week beside the old site. Then the old site is replaced and the leftover
+6. Standing rules, each through its trial day with the lead.
+7. The owner uses the trial address for a week beside the old site. Then the old site is replaced and the leftover
    files with old settings are removed from the main branch.
 
-## 12. Calls made by the builder, for the owner to check
+## 12. Calls made by the builder
 
-What the owner will notice:
+Approved with the design (D-19, D-20), and still easy to change. What the owner will notice:
 
-- The short message to a member when their leave is logged.
-- The form link in the "not started" message, and the line for unexplained days.
 - Limits count working days, not calendar days.
 - The one-day limit also applies to Revisions Required, Approved and Ready To Package. Audiobooks in production has none.
 - Closing the page within the 5 seconds stops the send and asks again next time.
 - Long lists are counted once a day instead of hourly.
+- Prepared messages and the page-side rules need the page open.
+- A rule's first working day goes to the lead only.
 - The last data stays on the device until `Sign out`.
 
 Inside the build:
@@ -358,3 +435,6 @@ None of these changes what the owner sees, except where a fallback is named.
    set by a second call on the request just created.
 4. Which request limit the ClickUp plan has, and whether one request returns everyone's running timers.
 5. Access's behaviour for background requests after the session ends.
+6. Whether ClickUp notifies the lead about a message sent with the lead's own key. Fallback: the reminder shows on Today
+   only.
+7. The two server rules fit 10 ms and 50 requests with the real team. Fallback: one person per run.
