@@ -183,7 +183,7 @@ test.describe('Today: blue panel, counters, people, feed, search, filters, panel
     // 6. Leave requests counter navigates to /leaves
     await page.click('.hero .k button[data-go="req"]');
     await expect(page).toHaveURL(/\/leaves$/);
-    await expect(page.locator('#app h2')).toHaveText('Leaves');
+    await expect(page.locator('#app #reqh')).toHaveText('Waiting for approval');
   });
 
   test('store failed at first load shows unknown state, never zeros or "Nothing needs you"', async ({ page }) => {
