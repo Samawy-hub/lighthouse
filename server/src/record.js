@@ -1,5 +1,6 @@
 /** What the Worker records on its own: changes of Current Action, and counts of long lists. One small job per run. */
 
+import { optionName } from '../../src/rules/option.js';
 import { cairoDay, cairoMinutes } from '../../src/rules/time.js';
 import { clickup, ClickUpError } from './clickup.js';
 import { listsOfKind, NotSetUp, readConfig } from './config.js';
@@ -12,6 +13,8 @@ const STALE_MS = 2 * 60 * 60 * 1000;
 const COUNT_FROM = 60; // 01:00 in Cairo
 const COUNT_TO = 300; // 05:00
 const PAGE_SIZE = 100;
+const MAX_REQUESTS = 45; // Cloudflare's free plan stops a run at 50, and then the failure could not be saved
+const MAX_SEARCH = 4096; // characters. "tasks" is the first key in ClickUp's answer
 const FINISHED = ['final', 'delivered'];
 
 const actionsJob = (list) => `actions:${list.key}`;
@@ -70,6 +73,7 @@ export function pickJob(now, state) {
 // Reading ClickUp. `run.requests` counts the requests for the log.
 
 function askPage(env, run, list, page, query) {
+  if (run.requests >= MAX_REQUESTS) throw new ClickUpError('clickup_down');
   run.requests += 1;
   return clickup(env, 'GET', `/list/${list.id}/task`, { query: { ...query, subtasks: 'false', page } });
 }
@@ -97,6 +101,7 @@ async function hasTasks(res) {
       if (done) break;
       text += decoder.decode(value, { stream: true });
       first = /"tasks"\s*:\s*\[\s*(\S)/.exec(text)?.[1];
+      if (!first && text.length > MAX_SEARCH) break;
     }
   } catch {
     // The connection broke: `first` is still unknown.
@@ -116,14 +121,8 @@ async function recorded(env, job, work) {
   }
 }
 
-/** The value is an option's ID, or its position. */
 function actionOf(task, fieldId) {
-  const field = task.custom_fields?.find(({ id }) => id === fieldId);
-  const value = field?.value ?? null;
-  if (value === null) return '';
-  const options = field.type_config?.options ?? [];
-  const option = options.find(({ id, orderindex }) => id === value || orderindex === value) ?? options[value];
-  return option?.name ?? '';
+  return optionName(task.custom_fields?.find(({ id }) => id === fieldId)) ?? '';
 }
 
 async function readOpenActions(env, run, list, fieldId) {

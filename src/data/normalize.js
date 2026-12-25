@@ -1,3 +1,4 @@
+import { optionName } from '../rules/option.js';
 import { cairoDay } from '../rules/time.js';
 
 function toMs(v) {
@@ -15,26 +16,6 @@ function findField(raw, fieldId) {
   if (!fieldId || !Array.isArray(raw?.custom_fields)) return null;
   const target = String(fieldId);
   return raw.custom_fields.find((f) => f && String(f.id) === target) || null;
-}
-
-function dropdownName(field) {
-  if (!field || field.value == null || field.value === '') return null;
-  const options = field.type_config?.options;
-  if (!Array.isArray(options)) return null;
-
-  const val = field.value;
-  if (typeof val === 'string') {
-    const byId = options.find((opt) => opt && String(opt.id) === val);
-    if (byId && typeof byId.name === 'string') return byId.name;
-  }
-
-  if (typeof val === 'number' || (typeof val === 'string' && /^\d+$/.test(val))) {
-    const idx = Number(val);
-    const byIndex = options.find((opt) => opt && Number(opt.orderindex) === idx);
-    if (byIndex && typeof byIndex.name === 'string') return byIndex.name;
-  }
-
-  return null;
 }
 
 export function toEntry(raw) {
@@ -87,7 +68,7 @@ export function toTask(raw, listKey, fields = {}, listKind = null) {
         .filter((s) => typeof s === 'string')
     : [];
 
-  const action = dropdownName(findField(raw, fields?.action));
+  const action = optionName(findField(raw, fields?.action));
 
   const projectField = findField(raw, fields?.project);
   let projectId = null;
@@ -132,7 +113,7 @@ export function toLeave(raw, { fields = {}, home = false, loggedHere = false } =
         ? 'rejected'
         : 'waiting';
 
-  const type = dropdownName(findField(raw, fields?.leaveType));
+  const type = optionName(findField(raw, fields?.leaveType));
   const from = toDay(findField(raw, fields?.leaveStart)?.value);
   const rawTo = toDay(findField(raw, fields?.leaveEnd)?.value);
   const to = from != null && rawTo == null ? from : rawTo;
