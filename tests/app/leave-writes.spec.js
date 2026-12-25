@@ -48,7 +48,11 @@ async function start(page, { path = '/', ready = '.cd', workspace = withLeave, a
 const startLeaves = (page, options) => start(page, { path: '/leaves', ready: '#req', ...options });
 const startPerson = (page, id, options) => start(page, { path: `/?person=${id}`, ready: '#dlg[open]', ...options });
 
-const pass = (page, ms) => page.clock.runFor(ms);
+/** The wait is for the answers of what was asked: real time, because the page's clock stands. */
+const pass = async (page, ms) => {
+  await page.clock.runFor(ms);
+  await page.waitForTimeout(100);
+};
 const toast = (page) => page.locator('#toast');
 const title = (page) => page.locator('#toast b').first();
 const undo = (page) => page.click('#toast [data-undo]');
@@ -719,7 +723,7 @@ for (const size of SIZES) {
           return found;
         }, size.width === 390);
         expect(problems, name).toEqual([]);
-        await page.screenshot({ path: join(SHOTS_DIR, `leave-${name}-${size.width}-${mode}.png`) });
+        if (test.info().project.name === 'chromium') await page.screenshot({ path: join(SHOTS_DIR, `leave-${name}-${size.width}-${mode}.png`) });
       };
 
       await line(page).scrollIntoViewIfNeeded();

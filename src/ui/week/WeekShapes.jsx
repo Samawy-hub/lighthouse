@@ -35,7 +35,7 @@ export default function WeekShapes({
         <div className="lw">
           <div role="status">
             <span className="dim">{statusText}</span>
-            <div className="pb">
+            <div className="pb" aria-hidden="true">
               <i style={{ width: `${Math.max(10, Math.min(100, progress))}%` }} />
             </div>
           </div>

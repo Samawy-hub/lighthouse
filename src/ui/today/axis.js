@@ -1,5 +1,4 @@
-import { addDays, cairoMinutes, weekStart } from '../../rules/time.js';
-import { isWorkDay } from '../../rules/hours.js';
+import { cairoMinutes } from '../../rules/time.js';
 import { formatHM } from '../parts/format.js';
 
 export const STATE_LABELS = {
@@ -76,14 +75,4 @@ export function stateMeta(person, now) {
     pill = 'On leave · timer';
   }
   return { label, color, pill };
-}
-
-export function previousWorkDayInWeek(today, settings) {
-  const start = weekStart(today);
-  let d = addDays(today, -1);
-  while (d >= start) {
-    if (isWorkDay(d, settings)) return d;
-    d = addDays(d, -1);
-  }
-  return null;
 }

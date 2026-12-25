@@ -23,7 +23,7 @@ export default function DayBars({
         {fallbackDays.map((day) => (
           <div key={day}>
             <b className="mut">?</b>
-            <i style={{ '--h': '0%' }} />
+            <i aria-hidden="true" style={{ '--h': '0%' }} />
             <small>{weekdayShort(day)}</small>
           </div>
         ))}
@@ -50,7 +50,7 @@ export default function DayBars({
           return (
             <div key={day}>
               <b>Leave</b>
-              <i style={{ '--h': '0%', '--c': 'var(--leave)' }} />
+              <i aria-hidden="true" style={{ '--h': '0%', '--c': 'var(--leave)' }} />
               <small>{weekdayShort(day)}</small>
             </div>
           );
@@ -61,7 +61,7 @@ export default function DayBars({
           return (
             <div key={day}>
               <b className="mut">Off</b>
-              <i style={{ '--h': '0%' }} />
+              <i aria-hidden="true" style={{ '--h': '0%' }} />
               <small>{weekdayShort(day)}</small>
             </div>
           );
@@ -72,7 +72,7 @@ export default function DayBars({
           return (
             <div key={day}>
               <Text as="b" className="mut one" title={holiday} text={holiday} />
-              <i style={{ '--h': '0%' }} />
+              <i aria-hidden="true" style={{ '--h': '0%' }} />
               <small>{weekdayShort(day)}</small>
             </div>
           );
@@ -83,7 +83,7 @@ export default function DayBars({
           return (
             <div key={day}>
               <b className="mut">–</b>
-              <i style={{ '--h': '0%' }} />
+              <i aria-hidden="true" style={{ '--h': '0%' }} />
               <small>{weekdayShort(day)}</small>
             </div>
           );
@@ -94,7 +94,7 @@ export default function DayBars({
         return (
           <div key={day}>
             <b>{formatHM(minutes)}</b>
-            <i style={{ '--h': `${pct}%`, '--c': barColor }} />
+            <i aria-hidden="true" style={{ '--h': `${pct}%`, '--c': barColor }} />
             {isTodayCell ? (
               <small className="nwd">Today</small>
             ) : (

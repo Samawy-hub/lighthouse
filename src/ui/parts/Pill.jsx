@@ -78,7 +78,7 @@ export function ActionPill({ name, count = null }) {
 export function StatePill({ label }) {
   return (
     <span className="pl">
-      <span className="dot" />
+      <span className="dot" aria-hidden="true" />
       {label}
     </span>
   );

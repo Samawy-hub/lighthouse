@@ -18,30 +18,22 @@ import {
   clockFromMinutes,
   formatClock,
   formatDayShort,
+  formatDateMonth,
   formatDateRange,
   formatDays,
   formatDue,
   formatNames,
   weekdayShort,
 } from '../parts/format.js';
+import { buildListStatusColors, previousWorkDayInWeek, priorityInfo } from '../parts/helpers.js';
 import {
   buildAxis,
   axisTicks,
   segmentMinutes,
   stateMeta,
-  previousWorkDayInWeek,
 } from '../today/axis.js';
 import { personLeave } from './personLeave.js';
 import { personItems } from './personItems.js';
-
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-const PRIORITY_COLORS = {
-  urgent: ['Urgent', 'var(--none)'],
-  high: ['High', 'light-dark(#946200,#ffcc00)'],
-  normal: ['Normal', 'var(--mut)'],
-  low: ['Low', 'var(--mut)'],
-};
 
 const STAGE_LABELS = {
   work: 'In work',
@@ -50,12 +42,6 @@ const STAGE_LABELS = {
   reply: 'Client replied',
   none: 'No Current Action',
 };
-
-function priorityInfo(raw) {
-  if (!raw) return null;
-  return PRIORITY_COLORS[String(raw).trim().toLowerCase()] || null;
-}
-
 
 function stripPersonParam() {
   const params = new URLSearchParams(window.location.search);
@@ -67,17 +53,9 @@ function stripPersonParam() {
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
-function formatSinceAtLeast(sinceMs) {
-  if (sinceMs == null || !Number.isFinite(sinceMs)) return '?';
-  const day = cairoDay(sinceMs);
-  const parts = day.split('-').map(Number);
-  if (parts.length !== 3) return '?';
-  return `since at least ${parts[2]} ${MONTHS_SHORT[parts[1] - 1] || ''}`;
-}
-
 function formatWait(since, exact, days) {
   if (since == null) return '?';
-  if (!exact) return formatSinceAtLeast(since);
+  if (!exact) return `since at least ${formatDateMonth(cairoDay(since))}`;
   if (days == null) return '?';
   return days === 0 ? 'Today' : formatDays(days);
 }
@@ -172,17 +150,7 @@ function PersonBody({ person, team, books, data, status, settings, now, screen }
   const nowMin = cairoMinutes(now);
   const isOff = !isWorkDay(today, settings);
 
-  const listStatusColors = useMemo(() => {
-    const map = new Map();
-    for (const [listKey, meta] of Object.entries(data?.lists || {})) {
-      for (const s of meta?.statuses || []) {
-        if (s?.status && s?.color) {
-          map.set(`${listKey}\0${s.status.toLowerCase()}`, s.color);
-        }
-      }
-    }
-    return map;
-  }, [data?.lists]);
+  const listStatusColors = useMemo(() => buildListStatusColors(data?.lists), [data?.lists]);
 
   const serviceKeys = useMemo(() => {
     const set = new Set();

@@ -9,6 +9,7 @@ import { offProps } from './Compose.jsx';
 import Panel from './Panel.jsx';
 import Photo from './Photo.jsx';
 import { formatDateRange, formatDayShort } from './format.js';
+import { langOf } from './helpers.js';
 import { messageAction, queueFrom, useWriting } from './writing.js';
 
 // As they are named in ClickUp. The server looks the name up in the list's own options.
@@ -146,9 +147,9 @@ function LogWindow({ person, day, onClose }) {
       {willTell && texts ? (
         <div className="lgm">
           <span className="hint">For Sick</span>
-          <p dir="auto">{texts.sick.text}</p>
+          <p dir="auto" lang={langOf(texts.sick.text)}>{texts.sick.text}</p>
           <span className="hint">For the other types</span>
-          <p dir="auto">{texts.other.text}</p>
+          <p dir="auto" lang={langOf(texts.other.text)}>{texts.other.text}</p>
         </div>
       ) : null}
       {off ? <p className="warn sm">{off}</p> : null}

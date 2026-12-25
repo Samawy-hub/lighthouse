@@ -280,15 +280,13 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
     await expect(page.locator('.nb')).toContainText(/set up|configuration/i);
   });
 
-  test('signed_out shows "Sign in again" linking to /api/login', async ({ page }) => {
+  test('signed_out shows "Sign in again" linking to /api/login', async ({ page, browserName }) => {
     await page.clock.install({ time: DEFAULT_NOW });
-    await page.route('**/api/**', (route) =>
-      route.fulfill({
-        status: 302,
-        headers: { location: '/cdn-cgi/access/login' },
-        body: '',
-      }),
-    );
+    // Playwright can't answer with a redirect in WebKit.
+    const signedOut = browserName === 'webkit'
+      ? { status: 401, contentType: 'application/json', body: '{"error":{"code":"signed_out"}}' }
+      : { status: 302, headers: { location: '/cdn-cgi/access/login' }, body: '' };
+    await page.route('**/api/**', (route) => route.fulfill(signedOut));
     await page.goto('/');
 
     const nb = page.locator('.nb');

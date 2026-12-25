@@ -102,8 +102,7 @@ test.describe('Week: this week and last week', () => {
     await expect(page.locator('input[type="range"]')).toHaveCount(0);
 
     // Most behind first (Nour Salem 6h, Nour Hamed 4h 30m), then alphabetically by name
-    const rowNames = await page.locator('.wk .wh b').allInnerTexts();
-    expect(rowNames).toEqual([
+    await expect(page.locator('.wk .wh b')).toHaveText([
       'Nour Salem',
       'Nour Hamed',
       'Eliot Marsh',
@@ -212,8 +211,7 @@ test.describe('Week: this week and last week', () => {
     await expect(page.locator('#app')).not.toContainText('Today');
 
     // Most behind first (Nour Salem 3h, Nour Hamed 1h 30m), then alphabetically by name
-    const rowNames = await page.locator('.wk .wh b').allInnerTexts();
-    expect(rowNames).toEqual([
+    await expect(page.locator('.wk .wh b')).toHaveText([
       'Nour Salem',
       'Nour Hamed',
       'Eliot Marsh',
@@ -505,7 +503,7 @@ test.describe('Week: this week and last week', () => {
           expect(fit.panelsFit, `${label} ${width} ${mode} panel overflow`).toBe(true);
           expect(fit.todayNoWrap, `${label} ${width} ${mode} Today wrap`).toBe(true);
 
-          await page.screenshot({
+          if (test.info().project.name === 'chromium') await page.screenshot({
             path: join(SHOTS_DIR, `${label}-${width}-${mode}.png`),
             fullPage: true,
           });

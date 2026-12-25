@@ -411,7 +411,7 @@ export default function Hero({
           <span className="dim">
             of {formatHM(barGoal)} {barLabel}
           </span>
-          <div className="pb">
+          <div className="pb" aria-hidden="true">
             <i style={{ width: `${barPct}%` }} />
           </div>
         </div>

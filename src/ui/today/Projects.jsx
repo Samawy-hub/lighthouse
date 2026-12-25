@@ -4,9 +4,9 @@ import { useModel } from '../useModel.js';
 import { StatusPill, statusColor } from '../parts/Pill.jsx';
 import { WarnIcon } from '../parts/Icons.jsx';
 import { Bar } from '../parts/Shapes.jsx';
-import { formatClock } from '../parts/format.js';
-import { canOfferRetry } from './helpers.js';
-import { openStuckWith, dayDiff, formatDateMonth } from './StuckList.jsx';
+import { formatClock, formatDateMonth } from '../parts/format.js';
+import { canOfferRetry } from '../parts/helpers.js';
+import { openStuckWith, dayDiff } from './StuckList.jsx';
 import './lower.css';
 
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

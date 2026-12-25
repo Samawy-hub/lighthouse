@@ -6,6 +6,7 @@ import { useModel } from '../useModel.js';
 import { navigate, usePanel } from '../route.js';
 import { BulkMessage } from '../parts/Compose.jsx';
 import { formatDateRange, formatHM, weekdayShort } from '../parts/format.js';
+import { previousWorkDayInWeek } from '../parts/helpers.js';
 import WeekRow from './WeekRow.jsx';
 import WeekShapes from './WeekShapes.jsx';
 
@@ -21,16 +22,6 @@ function weekRangeDays(firstDay, settings) {
 function defaultWorkDays(firstDay, settings) {
   const workSet = new Set(settings?.hours?.workDays || [0, 1, 2, 3, 4]);
   return eachDay(firstDay, addDays(firstDay, 6)).filter((d) => workSet.has(weekday(d)));
-}
-
-function previousWorkDay(today, settings) {
-  const start = weekStart(today);
-  let d = addDays(today, -1);
-  while (d >= start) {
-    if (isWorkDay(d, settings)) return d;
-    d = addDays(d, -1);
-  }
-  return null;
 }
 
 function sortByNeed(rows) {
@@ -74,7 +65,7 @@ export default function Week() {
   );
 
   const isOff = !isWorkDay(today, settings);
-  const prevWorkDay = previousWorkDay(today, settings);
+  const prevWorkDay = previousWorkDayInWeek(today, settings);
   const upToDay = prevWorkDay ? weekdayShort(prevWorkDay) : null;
 
   const teamLoaded = data?.store != null && Array.isArray(team);
@@ -203,7 +194,8 @@ export default function Week() {
     const sortedRows = sortByNeed(rawRows);
     const hoursKnown = Array.isArray(lastWeek);
     const targetsKnown = hoursKnown && sortedRows.every((p) => p.week?.target != null);
-    const teamDone = hoursKnown ? sortedRows.reduce((sum, p) => sum + p.week.done, 0) : null;
+    const doneKnown = hoursKnown && sortedRows.every((p) => p.week?.done != null);
+    const teamDone = doneKnown ? sortedRows.reduce((sum, p) => sum + p.week.done, 0) : null;
     const teamTarget = targetsKnown ? sortedRows.reduce((sum, p) => sum + p.week.target, 0) : null;
 
     return (

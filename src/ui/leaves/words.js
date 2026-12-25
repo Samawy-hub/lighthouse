@@ -1,8 +1,6 @@
 import { cairoDay } from '../../rules/time.js';
 import { formatDayShort, formatDays, formatNames } from '../parts/format.js';
 
-export const dayMonth = (day) => formatDayShort(day).split(' ').slice(1).join(' ');
-
 export function leaveName(leave) {
   return leave.home ? 'Home' : leave.type || 'Leave';
 }

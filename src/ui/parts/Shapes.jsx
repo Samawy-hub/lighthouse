@@ -2,7 +2,7 @@ import React from 'react';
 import { formatDayLong } from './format.js';
 
 export function Bar({ width = '100%', height = 12, className = '' }) {
-  return <i className={`sk${className ? ` ${className}` : ''}`} style={{ width, height }} />;
+  return <i className={`sk${className ? ` ${className}` : ''}`} aria-hidden="true" style={{ width, height }} />;
 }
 
 export function TodayShapes({ today, stepText = 'Reading your workspace…', progress = 35, count = 6 }) {
@@ -16,12 +16,12 @@ export function TodayShapes({ today, stepText = 'Reading your workspace…', pro
           </div>
           <div role="status">
             <span className="dim">{stepText}</span>
-            <div className="pb">
+            <div className="pb" aria-hidden="true">
               <i style={{ width: `${Math.max(8, Math.min(100, progress))}%` }} />
             </div>
           </div>
         </div>
-        <div className="ch">
+        <div className="ch" aria-hidden="true">
           <Bar width="100%" height={104} />
         </div>
         <div className="k" style={{ '--n': 5 }}>
@@ -44,7 +44,7 @@ export function TodayShapes({ today, stepText = 'Reading your workspace…', pro
         {Array.from({ length: count }, (_, i) => (
           <div className="cd pn" key={i}>
             <div className="hd">
-              <span className="rn" style={{ '--p': '0%' }}>
+              <span className="rn" aria-hidden="true" style={{ '--p': '0%' }}>
                 <i className="sk ph" style={{ '--z': '46px', height: '46px' }} />
               </span>
               <div style={{ flex: 1 }}>

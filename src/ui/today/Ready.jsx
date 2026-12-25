@@ -9,6 +9,7 @@ import Photo from '../parts/Photo.jsx';
 import Text from '../parts/Text.jsx';
 import { CalIcon, SendIcon } from '../parts/Icons.jsx';
 import { clockFromMinutes, formatDayShort, formatHM } from '../parts/format.js';
+import { langOf } from '../parts/helpers.js';
 import {
   isTrialDay, lastRuleMessage, PAGE_RULES, queueFrom, RULE_NAMES, RULE_REASONS, ruleAction, ruleTrouble, useWriting,
 } from '../parts/writing.js';
@@ -83,7 +84,7 @@ function Message({ item, person, onSkipped }) {
             }}
           />
         ) : (
-          <p className="rmt" dir="auto">
+          <p className="rmt" dir="auto" lang={langOf(text)}>
             {text}
           </p>
         )}

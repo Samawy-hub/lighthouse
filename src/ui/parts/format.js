@@ -2,7 +2,7 @@ import { cairoMinutes, weekday } from '../../rules/time.js';
 
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_LONG = [
   'January',
   'February',
@@ -61,6 +61,12 @@ export function formatDayShort(day) {
   const p = parseDayParts(day);
   if (!p) return '?';
   return `${DAYS_SHORT[weekday(day)]} ${p.d} ${MONTHS_SHORT[p.m - 1]}`;
+}
+
+/** Without the weekday: 24 Dec. */
+export function formatDateMonth(day) {
+  const p = parseDayParts(day);
+  return p ? `${p.d} ${MONTHS_SHORT[p.m - 1]}` : '?';
 }
 
 export function formatDayLong(day) {

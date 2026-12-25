@@ -11,6 +11,7 @@ import { SendIcon, TickIcon } from './Icons.jsx';
 import Panel from './Panel.jsx';
 import Photo from './Photo.jsx';
 import { formatClock, formatHM } from './format.js';
+import { langOf } from './helpers.js';
 import { behindText, lastMessage, messageAction, queueFrom, suggestText, useWriting } from './writing.js';
 
 const MAX_TEXT = 2000; // the server refuses more
@@ -338,7 +339,7 @@ export function BulkMessage({ people }) {
               <div>
                 <b>{person.name}</b> <span className="sm mut">{formatHM(person.week.behind)} behind</span>
                 {complete ? (
-                  <p dir="auto">{text}</p>
+                  <p dir="auto" lang={langOf(text)}>{text}</p>
                 ) : (
                   <div className="sm warn">
                     Not included: no Arabic name and form in Settings yet.{' '}

@@ -2,8 +2,8 @@ import { addDays, weekStart } from '../../rules/time.js';
 import { isWorkDay } from '../../rules/hours.js';
 import { balance, workDaysIn, dueWhileAway } from '../../rules/leave.js';
 import { DEFAULT_SETTINGS } from '../../rules/settings.js';
+import { MONTHS_SHORT } from '../parts/format.js';
 
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function isDay(value) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { addDays, cairoDay, dayStart } from '../../rules/time.js';
 import { isWorkDay } from '../../rules/hours.js';
 import { useModel } from '../useModel.js';
@@ -6,9 +6,10 @@ import { usePanel, openPerson, closePanel, navigate } from '../route.js';
 import { TodayShapes } from '../parts/Shapes.jsx';
 import Panel from '../parts/Panel.jsx';
 import Photo from '../parts/Photo.jsx';
-import { formatHM } from '../parts/format.js';
+import { formatHM, formatNames } from '../parts/format.js';
+import { buildListStatusColors } from '../parts/helpers.js';
+import { PHONE, useMediaMatches } from '../parts/useMediaMatches.js';
 import { buildAxis, segmentMinutes } from './axis.js';
-import { buildListStatusColors } from './helpers.js';
 import Hero from './Hero.jsx';
 import People from './People.jsx';
 import Unexplained from './Unexplained.jsx';
@@ -29,21 +30,9 @@ const LOAD_STEPS = [
   ['leave', 'leave'],
 ];
 
-function useMediaMatches(query) {
-  const [matches, setMatches] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false,
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
-    const mq = window.matchMedia(query);
-    const update = () => setMatches(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, [query]);
-
-  return matches;
+function NotKnown({ people }) {
+  if (people.length === 0) return null;
+  return <p className="mut sm">Not known for {formatNames(people.map((p) => p.name))}.</p>;
 }
 
 function ListPanel({ panel, team, teamLoaded }) {
@@ -60,6 +49,7 @@ function ListPanel({ panel, team, teamLoaded }) {
   } else if (open) {
     let title = '';
     let body = null;
+    let rest = []; // whose hours are not known
 
     if (name === 'not-started') {
       if (!teamLoaded) {
@@ -67,7 +57,9 @@ function ListPanel({ panel, team, teamLoaded }) {
         body = <p className="mut sm">People didn&apos;t load.</p>;
       } else {
         const list = team.filter((p) => p.state === 'none' && p.red);
-        title = `Not started, ${list.length}`;
+        const unknown = team.filter((p) => p.state === null);
+        title = `Not started, ${unknown.length > 0 ? '?' : list.length}`;
+        rest = unknown;
         body =
           list.length > 0 ? (
             <ul className="sl">
@@ -84,9 +76,9 @@ function ListPanel({ panel, team, teamLoaded }) {
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : unknown.length === 0 ? (
             <p className="mut sm">Everyone has started.</p>
-          );
+          ) : null;
       }
     } else if (name === 'behind') {
       if (!teamLoaded) {
@@ -96,7 +88,9 @@ function ListPanel({ panel, team, teamLoaded }) {
         const list = team
           .filter((p) => p.state !== 'leave' && p.week?.behind > 0)
           .sort((a, b) => (b.week?.behind || 0) - (a.week?.behind || 0));
-        title = `Behind this week, ${list.length}`;
+        const unknown = team.filter((p) => p.state !== 'leave' && p.week?.behind == null);
+        title = `Behind this week, ${unknown.length > 0 ? '?' : list.length}`;
+        rest = unknown;
         body =
           list.length > 0 ? (
             <ul className="sl">
@@ -115,9 +109,9 @@ function ListPanel({ panel, team, teamLoaded }) {
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : unknown.length === 0 ? (
             <p className="mut sm">Everyone is on track.</p>
-          );
+          ) : null;
       }
     }
 
@@ -130,6 +124,7 @@ function ListPanel({ panel, team, teamLoaded }) {
           </button>
         </div>
         {body}
+        <NotKnown people={rest} />
       </>
     );
   }
@@ -144,7 +139,7 @@ function ListPanel({ panel, team, teamLoaded }) {
 export default function Today() {
   const { now, data, status, settings, team, books } = useModel();
   const panel = usePanel();
-  const isPhone = useMediaMatches('(max-width: 640px)');
+  const isPhone = useMediaMatches(PHONE);
   const [lowTab, setLowTab] = useState('people');
 
   const today = cairoDay(now);

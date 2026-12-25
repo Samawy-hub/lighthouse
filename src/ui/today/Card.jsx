@@ -17,19 +17,8 @@ import {
   formatNames,
   weekdayShort,
 } from '../parts/format.js';
-import { axisTicks, segmentMinutes, stateMeta, previousWorkDayInWeek } from './axis.js';
-
-const PRIORITY_COLORS = {
-  urgent: ['Urgent', 'var(--none)'],
-  high: ['High', 'light-dark(#946200,#ffcc00)'],
-  normal: ['Normal', 'var(--mut)'],
-  low: ['Low', 'var(--mut)'],
-};
-
-function priorityInfo(raw) {
-  if (!raw) return null;
-  return PRIORITY_COLORS[String(raw).trim().toLowerCase()] || null;
-}
+import { previousWorkDayInWeek, priorityInfo } from '../parts/helpers.js';
+import { axisTicks, segmentMinutes, stateMeta } from './axis.js';
 
 function subtitleFor(person, today, todayStart) {
   if (person.firstAt != null) {

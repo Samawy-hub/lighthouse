@@ -7,19 +7,11 @@ import { StatusPill, ActionPill } from '../parts/Pill.jsx';
 import Text from '../parts/Text.jsx';
 import { ExtIcon, FlagIcon, CalIcon, FindIcon, WarnIcon } from '../parts/Icons.jsx';
 import { AskButton, openCompose } from '../parts/Compose.jsx';
-import { formatDays, formatDue } from '../parts/format.js';
+import { formatDateMonth, formatDays, formatDue } from '../parts/format.js';
+import { buildListStatusColors, priorityInfo } from '../parts/helpers.js';
+import { PHONE, useMediaMatches } from '../parts/useMediaMatches.js';
 import { matchesSearch } from './axis.js';
-import { buildListStatusColors } from './helpers.js';
 import './lower.css';
-
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-const PRIORITY_COLORS = {
-  urgent: ['Urgent', 'var(--none)'],
-  high: ['High', 'light-dark(#946200,#ffcc00)'],
-  normal: ['Normal', 'var(--mut)'],
-  low: ['Low', 'var(--mut)'],
-};
 
 const EMPTY_FILTER = Object.freeze({ q: '', who: '', pj: '', st: '', td: false });
 
@@ -43,12 +35,6 @@ export function dayDiff(laterDay, earlierDay) {
   return Math.round(a - b);
 }
 
-export function formatDateMonth(day) {
-  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return '?';
-  const [, m, d] = day.split('-').map(Number);
-  return `${d} ${MONTHS_SHORT[m - 1]}`;
-}
-
 export function safeExternalUrl(url) {
   return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
 }
@@ -58,11 +44,6 @@ export function formatStatusOption(status) {
   if (!s) return '';
   if (s.toLowerCase() === 'qc') return 'QC';
   return s[0].toUpperCase() + s.slice(1);
-}
-
-function priorityInfo(raw) {
-  if (!raw) return null;
-  return PRIORITY_COLORS[String(raw).trim().toLowerCase()] || null;
 }
 
 function whyText(item, today) {
@@ -217,24 +198,9 @@ export const StuckRow = React.memo(function StuckRow({ item, teamById, listStatu
   );
 });
 
-function usePhoneNarrow() {
-  const [narrow, setNarrow] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 640px)').matches : false,
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
-    const mq = window.matchMedia('(max-width: 640px)');
-    const update = () => setNarrow(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, []);
-  return narrow;
-}
-
 export default function StuckList({ onClose = closePanel }) {
   const { now, data, team, books } = useModel();
-  const isPhone = usePhoneNarrow();
+  const isPhone = useMediaMatches(PHONE);
   const today = cairoDay(now);
 
   const [filter, setFilter] = useState(() => pendingFilter ?? EMPTY_FILTER);
