@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { installFakeApi, DEFAULT_NOW } from './fake-api.js';
 import {
   FRIDAY_NOW,
+  SUNDAY_NOW,
   withLastWeekShortfalls,
   withLastWeekSaturday,
   withFridayDayOff,
+  withSundayStart,
   withHoliday,
   withWeeklyTarget,
   withOnlyShown,
@@ -393,6 +395,38 @@ test.describe('Week: this week and last week', () => {
     await expect(tueCell.locator('b')).toHaveText('Winter Solstice');
     await expect(tueCell).not.toContainText('0h');
     await expect(tessaRow.locator('.tot .mut')).toHaveText('of 24h');
+  });
+
+  test('future days on Sunday show quiet "–" with empty bar, while leave and holidays keep their names', async ({
+    page,
+  }) => {
+    await setupClockAndApi(page, {
+      now: SUNDAY_NOW,
+      workspace: withSundayStart,
+    });
+    await page.goto('/week');
+    await expect(page.locator('.wk')).toHaveCount(8);
+
+    const tessaRow = page.locator('.wk', { hasText: 'Tessa Holt' });
+    const cells = tessaRow.locator('.dy > div');
+    await expect(cells).toHaveCount(5);
+
+    // Sun (today): shows Today
+    await expect(cells.nth(0).locator('small')).toHaveText('Today');
+
+    // Mon & Thu (future workdays): quiet en dash with class mut and empty bar, never 0h
+    for (const idx of [1, 4]) {
+      await expect(cells.nth(idx).locator('b')).toHaveText('–');
+      await expect(cells.nth(idx).locator('b')).toHaveClass(/\bmut\b/);
+      const style = await cells.nth(idx).locator('i').getAttribute('style');
+      expect(style).toContain('--h: 0%');
+    }
+
+    // Tue (future approved leave): keeps "Leave"
+    await expect(cells.nth(2).locator('b')).toHaveText('Leave');
+
+    // Wed (future listed holiday): keeps holiday name
+    await expect(cells.nth(3).locator('b')).toHaveText('Winter Break');
   });
 
   test('failed leave source shows ? for target and behind, never 0', async ({ page }) => {

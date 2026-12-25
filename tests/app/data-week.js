@@ -1,6 +1,7 @@
 import { cairoMs, TEAM } from './fake-api.js';
 
 export const FRIDAY_NOW = cairoMs('2026-12-25', '13:30'); // Fri 25 Dec 2026 13:30 Cairo (day off)
+export const SUNDAY_NOW = cairoMs('2026-12-20', '13:30'); // Sun 20 Dec 2026 13:30 Cairo (start of week)
 
 function makeRawEntry(id, user, day, startHHMM, durationMinutes) {
   const start = cairoMs(day, startHHMM);
@@ -124,4 +125,53 @@ export function withOnlyShown(ws, keepId) {
   for (const m of TEAM) {
     ws.store.settings.people[m.id].show = m.id === keepId;
   }
+}
+
+/**
+ * Sets up Sunday 2026-12-20 with Mon-Thu still in the future:
+ * - removes entries after Sun 2026-12-20
+ * - Tessa (103) has approved leave on Tue 2026-12-22
+ * - Wed 2026-12-23 is a listed holiday ("Winter Break")
+ */
+export function withSundayStart(ws) {
+  const monStart = cairoMs('2026-12-21', '00:00');
+  ws.entries = ws.entries.filter((e) => Number(e.start) < monStart);
+  for (const uid of Object.keys(ws.timers)) {
+    ws.timers[uid] = null;
+  }
+  ws.timers['103'] = makeRunningEntry('sun_run_103', '103', '2026-12-20', '11:00');
+  ws.store.settings.holidays = [
+    ...(ws.store.settings.holidays || []),
+    { day: '2026-12-23', name: 'Winter Break' },
+  ];
+  ws.tasks.leave.push({
+    id: 'lv_sun_tue_103',
+    name: 'Tessa Holt Tuesday Leave',
+    url: 'https://app.clickup.com/t/lv_sun_tue_103',
+    list: { id: 'lst_lv' },
+    status: { status: 'approved', type: 'closed' },
+    assignees: [{ id: 103 }],
+    due_date: null,
+    priority: null,
+    tags: [],
+    custom_fields: [
+      {
+        id: 'fld_leave_type',
+        name: 'Leave Type',
+        value: 'opt_lv_2',
+        type_config: {
+          options: [
+            { id: 'opt_lv_0', name: 'Sick', orderindex: 0 },
+            { id: 'opt_lv_1', name: 'Without Cause', orderindex: 1 },
+            { id: 'opt_lv_2', name: 'Family Affairs', orderindex: 2 },
+            { id: 'opt_lv_3', name: 'Other', orderindex: 3 },
+          ],
+        },
+      },
+      { id: 'fld_leave_start', name: 'Start Date', value: String(cairoMs('2026-12-22', '00:00')) },
+      { id: 'fld_leave_end', name: 'End Date', value: String(cairoMs('2026-12-22', '00:00')) },
+    ],
+    date_updated: String(SUNDAY_NOW - 60_000),
+    date_created: String(SUNDAY_NOW - 86_400_000),
+  });
 }
