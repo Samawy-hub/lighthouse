@@ -104,13 +104,22 @@ test('the first read of a list writes one row per open service, not exact', asyn
   assert.equal(url.searchParams.get('subtasks'), 'false');
 });
 
-test('an action is read by option ID, by position number, and by place when there is no number', async () => {
+test('an action is read by option ID and by position number', async () => {
   const shuffled = [OPTIONS[2], OPTIONS[0], OPTIONS[1]];
-  const bare = OPTIONS.map(({ id, name }) => ({ id, name }));
   await record([
-    service('t1', 'opt-a'), service('t2', 2, 'qc', shuffled), service('t3', 1, 'qc', bare),
+    service('t1', 'opt-a'), service('t2', 2, 'qc', shuffled), service('t3', 1, 'qc'),
   ], NOON);
   assert.deepEqual((await rows()).map(({ action }) => action), ['Awaiting Client', 'Awaiting Client', 'Ready for Client']);
+});
+
+test('a position given as text is read in reordered options', async () => {
+  await record([service('t1', '2', 'qc', [OPTIONS[2], OPTIONS[0], OPTIONS[1]])], NOON);
+  assert.equal((await rows())[0].action, 'Awaiting Client');
+});
+
+test('a deleted option is no action, not the option now in its place', async () => {
+  await record([service('t1', 1, 'qc', [OPTIONS[0], OPTIONS[2]])], NOON);
+  assert.equal((await rows())[0].action, '');
 });
 
 test('the same actions an hour later write nothing', async () => {
@@ -302,6 +311,37 @@ test('a chunk may end anywhere, and the rest of a page is not read', async () =>
     assert.ok(first.seen.cancelled);
     assert.ok(first.seen.sent < 100, `${first.seen.sent} bytes`);
   }
+});
+
+test('a very long answer without tasks is given up early', async () => {
+  const long = chunked(`{"note":"${'x'.repeat(300_000)}"}`, 1000);
+  stubFetch(() => long.response);
+  await assert.rejects(countStatus(env, NIGHT, SCANS, 'backlog'), { code: 'clickup_down' });
+  assert.ok(long.seen.sent < 10_000, `${long.seen.sent} bytes`);
+  assert.ok(long.seen.cancelled);
+  assert.equal(await count(), null);
+});
+
+test('when ClickUp ignores the page number, the run ends before the limit of requests', async () => {
+  const tasks = Array.from({ length: 100 }, (_, i) => service(`t${i}`, 'opt-w'));
+  const jobs = {
+    'actions:covers': (run) => recordActions(env, NOON, COVERS, run),
+    'count:scans:backlog': (run) => countStatus(env, NIGHT, SCANS, 'backlog', run),
+  };
+  for (const [name, work] of Object.entries(jobs)) {
+    asked = [];
+    stubFetch(() => {
+      if (asked.length > 100) throw new Error('the loop does not end');
+      return { tasks, last_page: false };
+    });
+    const run = { requests: 0 };
+    await assert.rejects(work(run), (error) => error instanceof ClickUpError && error.code === 'clickup_down');
+    assert.equal(asked.length, 45, name);
+    assert.equal(run.requests, 45, name);
+    assert.deepEqual(await job(name), { last_ok: null, last_error: 'clickup_down' }, name);
+  }
+  assert.deepEqual(await rows(), []);
+  assert.equal(await count(), null);
 });
 
 test('an answer that is no page throws and keeps the old count', async () => {
