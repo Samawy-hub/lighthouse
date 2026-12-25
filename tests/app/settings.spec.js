@@ -22,7 +22,15 @@ async function openSettings(page, { size = WIDE, ...overrides } = {}) {
 
 const plain = async (locator) => (await locator.innerText()).replace(/\s+/g, ' ').trim();
 const box = (page, title) => page.locator('.pn', { has: page.getByRole('heading', { name: title, exact: true }) });
-const person = (page, name) => page.locator('.pr:not(.hdr)', { hasText: name });
+const person = (page, name) => page.locator('.pp-row', { hasText: name });
+async function addPerson(page, name) {
+  await page.getByRole('button', { name: 'Add person' }).click();
+  await page.getByRole('button', { name: `Add ${name} to team` }).click();
+}
+async function removePerson(page, name) {
+  await person(page, name).click();
+  await page.getByRole('button', { name: 'Remove from team' }).click();
+}
 const note = (page) => page.locator('#sv');
 const again = (page) => page.getByRole('button', { name: /^Try (again|now)$/ });
 
@@ -260,21 +268,16 @@ test.describe('Settings', () => {
     expect(saves).toHaveLength(0);
   });
 
-  test('people: a new member is off and marked New, and whoever left is nowhere', async ({ page }) => {
+  test('people: a new member is not in the team until added, and whoever left is nowhere', async ({ page }) => {
     const { saves } = await openSettings(page, { workspace: withNewcomer });
-    await expect(page.locator('.pr:not(.hdr)')).toHaveCount(9);
-    const row = person(page, NEWCOMER.name);
-    await expect(row).toContainText('New');
-    await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
-    await expect(person(page, 'Tessa Holt')).not.toContainText('New');
-    await expect(box(page, 'People').locator('.ph2')).toContainText('8 shown');
-    await row.getByRole('switch').click();
-    await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
-    await expect(row.getByRole('switch')).toBeFocused();
+    await expect(page.locator('.pp-row')).toHaveCount(8);
+    await expect(person(page, NEWCOMER.name)).toHaveCount(0);
+    await expect(box(page, 'People').locator('.ph2')).toContainText('8 in team');
+    await addPerson(page, NEWCOMER.name);
+    await expect(person(page, NEWCOMER.name)).toHaveCount(1);
     await expect(note(page)).toHaveText('Saved');
     expect(saves[0].settings.people[NEWCOMER.id]).toEqual({ show: true, nameAr: '', form: '', annual: 30, sick: 10, home: 2 });
     expect(saves[0].settings.people[LEFT].show).toBe(true);
-    await expect(row).not.toContainText('New');
     await page.click('header .tabs a[href="/"]');
     await expect(page.locator('.cd', { hasText: 'Zain' })).toHaveCount(1);
   });
@@ -290,7 +293,7 @@ test.describe('Settings', () => {
     await expect(unknownCards).toHaveCount(0); // everyone's hours were read
     await page.click('#gear');
     fail.older = 'clickup_down';
-    await person(page, NEWCOMER.name).getByRole('switch').click();
+    await addPerson(page, NEWCOMER.name);
     await expect(note(page)).toHaveText('Saved');
     await expect(page.locator('.nb')).toContainText("Earlier hours didn't load");
 
@@ -344,22 +347,22 @@ test.describe('Settings', () => {
 
   test('people: numbers, the Arabic name and the form are saved', async ({ page }) => {
     const { saves } = await openSettings(page);
-    const row = person(page, 'Tessa Holt');
-    for (const [label, value] of [['annual days a year', '21'], ['sick days a year', '7'], ['home days a month', '3']]) {
-      await row.getByLabel(`Tessa Holt, ${label}`).fill(value);
-      await row.getByLabel(`Tessa Holt, ${label}`).press('Tab');
+    await person(page, 'Tessa Holt').click();
+    const row = page.getByRole('region', { name: 'Tessa Holt settings' });
+    for (const [label, value] of [['Annual', '21'], ['Sick', '7'], ['Home', '3']]) {
+      await row.getByLabel(label).fill(value);
+      await row.getByLabel(label).press('Tab');
     }
-    await row.getByLabel('Tessa Holt, Arabic name').fill(' تيسا ');
-    await row.getByLabel('Tessa Holt, Arabic name').press('Tab');
-    await row.getByLabel('Tessa Holt, form').selectOption('f');
+    await row.getByLabel('Arabic name').fill(' تيسا ');
+    await row.getByLabel('Arabic name').press('Tab');
+    await row.getByRole('button', { name: 'Feminine' }).click();
     await expect.poll(() => saves.at(-1).settings.people['103']).toEqual({ show: true, nameAr: 'تيسا', form: 'f', annual: 21, sick: 7, home: 3 });
-    await expect(row.getByLabel('Tessa Holt, Arabic name')).toHaveAttribute('dir', 'rtl');
-    const home = row.getByLabel('Tessa Holt, home days a month');
-    await home.fill('32');
-    await home.press('Tab');
+    await expect(row.getByLabel('Arabic name')).toHaveAttribute('dir', 'rtl');
+    await row.getByLabel('Home').fill('32');
+    await row.getByLabel('Home').press('Tab');
     await expect(row.locator('.bad')).toContainText('between 0 and 31');
-    await row.getByLabel('Tessa Holt, sick days a year').fill('8');
-    await row.getByLabel('Tessa Holt, sick days a year').press('Tab');
+    await row.getByLabel('Sick').fill('8');
+    await row.getByLabel('Sick').press('Tab');
     await expect.poll(() => saves.at(-1).settings.people['103'].sick).toBe(8);
     await expect(row.locator('.bad')).toContainText('between 0 and 31');
   });
@@ -367,23 +370,28 @@ test.describe('Settings', () => {
   test('people without an Arabic name or a form are listed for the rules, if they are shown', async ({ page }) => {
     await openSettings(page, { workspace: withArabicNames });
     const list = page.locator('#norules');
-    await expect(list).toHaveText('Rules will not write to them yet: Tessa Holt');
-    await person(page, 'Tessa Holt').getByRole('switch').click();
+    await expect(list).toContainText('Messages are off for Tessa Holt until setup is finished.');
+    await removePerson(page, 'Tessa Holt');
     await expect(list).toHaveCount(0);
   });
 
-  test('people switched off leave the other screens, and the last one cannot go', async ({ page }) => {
+  test('people removed from the team leave the other screens, and the last one cannot go', async ({ page }) => {
     const { saves } = await openSettings(page);
-    await person(page, 'Tessa Holt').getByRole('switch').click();
+    await removePerson(page, 'Tessa Holt');
     await expect(note(page)).toHaveText('Saved');
     await page.click('header .tabs a[href="/"]');
     await expect(page.locator('.cd')).toHaveCount(7);
     await expect(page.locator('#app')).not.toContainText('Tessa');
     await page.click('#gear');
-    const on = page.locator('.pr [role=switch][aria-checked=true]');
-    for (let left = 7; left > 1; left -= 1) await on.first().click();
-    await on.first().click();
-    await expect(on).toHaveCount(1);
+    const rows = page.locator('.pp-row');
+    for (let left = 7; left > 1; left -= 1) {
+      await expect(rows).toHaveCount(left);
+      await rows.first().click();
+      await page.getByRole('button', { name: 'Remove from team' }).click();
+    }
+    await expect(rows).toHaveCount(1);
+    await rows.first().click();
+    await expect(page.getByRole('button', { name: 'Remove from team' })).toBeDisabled();
     await expect(note(page)).toHaveText('Saved');
     expect(Object.values(saves.at(-1).settings.people).filter((p) => p.show)).toHaveLength(1);
   });
@@ -391,11 +399,11 @@ test.describe('Settings', () => {
   test('people that did not load are not known, never 0', async ({ page }) => {
     await openSettings(page, { fail: { members: 'clickup_down' } });
     const people = box(page, 'People');
-    await expect(people.locator('.ph2')).toContainText('? shown');
+    await expect(people).not.toContainText('in team');
     await expect(people).toContainText("People didn't load");
     await expect(people).not.toContainText('under ClickUp');
-    await expect(people.locator('.pr')).toHaveCount(0);
-    await expect(again(page)).toHaveCount(1);
+    await expect(people.locator('.pp-row')).toHaveCount(0);
+    await expect(again(page)).toHaveCount(2); // the note at the top, and the box itself
   });
 
   test('live status saves, and Finished must come after On break', async ({ page }) => {
@@ -646,13 +654,14 @@ test.describe('Settings', () => {
     test(`everything fits, dark and light, with screenshots, ${name}`, async ({ page }) => {
       mkdirSync(SHOTS_DIR, { recursive: true });
       await openSettings(page, { size, workspace: withNewcomer });
-      await expect(page.locator('.pr:not(.hdr)')).toHaveCount(9);
+      await expect(page.locator('.pp-row')).toHaveCount(8);
+      await person(page, 'Tessa Holt').click();
       await page.getByRole('switch', { name: 'Ramadan hours' }).click();
       for (const mode of ['dark', 'light']) {
         await page.click(`button[data-mode="${mode}"]`);
         const fit = await page.evaluate(() => ({
           page: document.documentElement.scrollWidth <= window.innerWidth,
-          tooWide: [...document.querySelectorAll('.pn,.fr,.pr')]
+          tooWide: [...document.querySelectorAll('.pn,.fr,.pp-row,.pp-ed')]
             .filter((el) => el.scrollWidth > el.clientWidth + 1)
             .map((el) => el.innerText.slice(0, 40)),
           stepNames: [...document.querySelectorAll('.lim label')].every(
@@ -671,8 +680,7 @@ test.describe('Settings', () => {
         const small = await page.locator('#app button, #app input, #app select').evaluateAll((els) =>
           els.filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.outerHTML.slice(0, 90)));
         expect(small).toEqual([]);
-        const labels = await page.locator('.pr:not(.hdr) .q span').evaluateAll((els) => els.every((el) => el.offsetHeight > 0 && /Annual|Sick|Home/.test(el.innerText)));
-        expect(labels).toBe(true);
+        await expect(person(page, 'Nour Salem').locator('.pp-nums')).toHaveText('30 annual10 sick2 home');
       }
     });
   }

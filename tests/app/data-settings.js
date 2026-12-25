@@ -21,6 +21,24 @@ export function withArabicNames(ws) {
   ws.store.settings.people['103'].form = '';
 }
 
+/** In the workspace and in the settings, but not in the team. */
+export const RETURNER = {
+  id: '111', name: 'Lina Frost', saved: { nameAr: 'لينا', form: 'f', annual: 15, sick: 5, home: 4 },
+};
+
+/** Eight people in the team; Tessa Holt has no Arabic name and no form, Gavin Shaw no form. Two more can be added. */
+export function withTeam(ws) {
+  withNewcomer(ws);
+  ws.members.team.members.push({ user: { id: Number(RETURNER.id), username: RETURNER.name, profilePicture: null } });
+  const { people } = ws.store.settings;
+  const ready = {
+    101: ['نور سالم', 'f'], 102: ['نور حامد', 'm'], 105: ['سناء', 'f'], 106: ['فيلكس', 'm'], 107: ['مينا', 'm'], 108: ['إليوت', 'm'],
+  };
+  for (const [id, [nameAr, form]] of Object.entries(ready)) Object.assign(people[id], { nameAr, form, annual: 21, sick: 7, home: 0 });
+  people['104'].nameAr = 'جافين';
+  people[RETURNER.id] = { show: false, ...RETURNER.saved };
+}
+
 /** The last good run was `minutes` ago. */
 export function withLastRun(minutes) {
   return (ws) => {

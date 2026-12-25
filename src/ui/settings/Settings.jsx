@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useModel } from '../useModel.js';
 import { Bar } from '../parts/Shapes.jsx';
 import { goTo } from '../parts/goTo.js';
+import { canOfferRetry } from '../parts/helpers.js';
 import { toastPlace } from '../parts/Toast.jsx';
 import Account from './Account.jsx';
 import ClickUp from './ClickUp.jsx';
@@ -94,7 +95,7 @@ function SettingsFailed() {
 }
 
 export default function Settings() {
-  const { now, data, status, signedOut } = useModel();
+  const { now, data, status, signedOut, retry } = useModel();
   const save = useSyncExternalStore(saver.subscribe, saver.snapshot);
   const { store, members, lists: statuses } = data;
   const isShown = Boolean(store);
@@ -125,7 +126,14 @@ export default function Settings() {
           <Rules />
         </div>
         <div className="lc">
-          <People s={s} members={members} isLoading={status.members.state === 'loading'} change={change} />
+          <People
+            s={s}
+            members={members}
+            isLoading={status.members.state === 'loading'}
+            onRetry={canOfferRetry(status, signedOut) ? retry : null}
+            save={save}
+            change={change}
+          />
           <LiveStatus s={s} change={change} />
           <LeaveAndHolidays s={s} change={change} />
           <ClickUp
