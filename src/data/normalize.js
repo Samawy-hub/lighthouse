@@ -113,13 +113,14 @@ export function toLeave(raw, { fields = {}, home = false, loggedHere = false } =
         ? 'rejected'
         : 'waiting';
 
-  const type = optionName(findField(raw, fields?.leaveType));
-  const from = toDay(findField(raw, fields?.leaveStart)?.value);
-  const rawTo = toDay(findField(raw, fields?.leaveEnd)?.value);
-  const to = from != null && rawTo == null ? from : rawTo;
-  const filedAt = toMs(raw?.date_created);
   const isHome = Boolean(home);
   const isLoggedHere = Boolean(loggedHere);
+  const type = optionName(findField(raw, fields?.leaveType));
+  const homeDay = isHome ? toDay(findField(raw, fields?.homeDate)?.value) : null;
+  const from = homeDay ?? toDay(findField(raw, fields?.leaveStart)?.value);
+  const rawTo = homeDay ?? toDay(findField(raw, fields?.leaveEnd)?.value);
+  const to = from != null && rawTo == null ? from : rawTo;
+  const filedAt = toMs(raw?.date_created);
 
   const dateProblem = from == null || (to != null && to < from) ? 'dates' : null;
 

@@ -12,7 +12,7 @@ const HOUR = 3600_000;
 const RUN = 600_000;
 const NOON = Date.parse('2026-12-20T09:20Z'); // 11:20 in Cairo
 const NIGHT = Date.parse('2026-12-19T23:10Z'); // 01:10 in Cairo on the 20th
-const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'leaveType', 'supervisor'];
+const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'homeDate', 'leaveType', 'supervisor'];
 const CONFIG = {
   team: '100',
   owner: '1',

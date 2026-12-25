@@ -1,6 +1,6 @@
 /** Reads and checks the ClickUp configuration, which is kept in Worker secrets because the repo is public. */
 
-const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'leaveType', 'supervisor'];
+const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'homeDate', 'leaveType', 'supervisor'];
 const KINDS = ['books', 'services', 'projects', 'counts', 'leave', 'home'];
 
 /** Its message names the setting that is wrong, never the value. */

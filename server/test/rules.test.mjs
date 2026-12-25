@@ -26,7 +26,7 @@ const SEEN = at('10:30');
 const ELEVEN = at('11:00');
 const NOON = at('12:00');
 
-const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'leaveType', 'supervisor'];
+const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'homeDate', 'leaveType', 'supervisor'];
 const CONFIG = {
   team: '880100',
   owner: OWNER,

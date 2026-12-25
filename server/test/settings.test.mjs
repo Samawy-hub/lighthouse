@@ -14,7 +14,7 @@ const NOUR = '770002';
 const NEW = '770003'; // in the workspace, not in the settings yet
 const GONE = '770004'; // saved, no longer in the workspace
 const STRANGER = '770009';
-const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'leaveType', 'supervisor'];
+const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'homeDate', 'leaveType', 'supervisor'];
 const CONFIG = {
   team: '880100',
   owner: OWNER,

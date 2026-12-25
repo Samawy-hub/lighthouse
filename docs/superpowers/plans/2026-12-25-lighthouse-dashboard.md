@@ -117,7 +117,7 @@ Worker configuration, all secrets (`wrangler secret put`), because the repo is p
 | Secret | Holds |
 |---|---|
 | `CLICKUP_API_KEY` | the key |
-| `CLICKUP_CONFIG` | JSON: `team`, `owner` (user ID), `people` (first monitored user IDs), `fields` (IDs of `action`, `project`, `bookTitle`, `leaveStart`, `leaveEnd`, `leaveType`, `supervisor`), `lists: [{ key, id, name, kind: 'books'\|'services'\|'projects'\|'counts'\|'leave'\|'home', waiting: [statuses counted nightly] }]` |
+| `CLICKUP_CONFIG` | JSON: `team`, `owner` (user ID), `people` (first monitored user IDs), `fields` (IDs of `action`, `project`, `bookTitle`, `leaveStart`, `leaveEnd`, `homeDate`, `leaveType`, `supervisor`), `lists: [{ key, id, name, kind: 'books'\|'services'\|'projects'\|'counts'\|'leave'\|'home', waiting: [statuses counted nightly] }]` |
 | `ACCESS_TEAM`, `ACCESS_AUD`, `ALLOWED_EMAIL`, `APP_ORIGIN` | who may enter, and the page's own address |
 
 ## Files

@@ -22,6 +22,7 @@ const FIELDS = Object.freeze({
   bookTitle: 'fld_book_title',
   leaveStart: 'fld_leave_start',
   leaveEnd: 'fld_leave_end',
+  homeDate: 'fld_home_date',
   leaveType: 'fld_leave_type',
   supervisor: 'fld_supervisor',
 });
@@ -105,6 +106,10 @@ function leaveFields({ type, from, to }) {
     });
   }
   return out;
+}
+
+function homeFields(day) {
+  return day ? [{ id: FIELDS.homeDate, name: 'Home Date', value: String(cairoMs(day, '00:00')) }] : [];
 }
 
 function rawTask({
@@ -587,7 +592,7 @@ export function createWorkspace(now = DEFAULT_NOW) {
         status: 'approved',
         statusType: 'closed',
         assignees: ['107'],
-        extraFields: leaveFields({ type: 'Other', from: '2026-12-21', to: '2026-12-21' }),
+        extraFields: homeFields('2026-12-21'),
       }),
     ],
   };

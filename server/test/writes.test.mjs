@@ -22,7 +22,7 @@ const GONE = '770004'; // shown, no longer in the workspace
 const TEXT = 'Invented words, nobody wrote them';
 const CHANNEL = 'chan-55x-1';
 const TASK = 'leavetask1';
-const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'leaveType', 'supervisor'];
+const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'homeDate', 'leaveType', 'supervisor'];
 const CONFIG = {
   team: '880100',
   owner: OWNER,

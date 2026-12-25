@@ -7,6 +7,7 @@ const FIELDS = {
   bookTitle: 'fld_book_title',
   leaveStart: 'fld_leave_start',
   leaveEnd: 'fld_leave_end',
+  homeDate: 'fld_home_date',
   leaveType: 'fld_leave_type',
 };
 
@@ -294,6 +295,99 @@ describe('normalize', () => {
       expect(leaves[1].id).toBe('lv-1');
       expect(leaves[0].from).toBe('2026-12-20');
       expect(leaves[1].to).toBe('2026-12-22');
+    });
+
+    it('reads from and to from homeDate on home requests, falling back to leaveStart/leaveEnd when empty or missing', () => {
+      const homeMs = Date.parse('2026-12-25T01:00:00Z'); // 03:00 Cairo
+      const homeField = (value) => ({ id: FIELDS.homeDate, type: 'date', value });
+
+      const [onlyHome] = toLeave(
+        baseLeave({ custom_fields: [homeField(String(homeMs))] }),
+        { fields: FIELDS, home: true, loggedHere: false },
+      );
+      expect(onlyHome.from).toBe('2026-12-25');
+      expect(onlyHome.to).toBe('2026-12-25');
+      expect(onlyHome.problem).toBeNull();
+
+      const [homeWins] = toLeave(
+        baseLeave({
+          custom_fields: [
+            { id: FIELDS.leaveStart, type: 'date', value: String(startMs) },
+            { id: FIELDS.leaveEnd, type: 'date', value: String(endMs) },
+            homeField(String(homeMs)),
+          ],
+        }),
+        { fields: FIELDS, home: true, loggedHere: false },
+      );
+      expect(homeWins.from).toBe('2026-12-25');
+      expect(homeWins.to).toBe('2026-12-25');
+      expect(homeWins.problem).toBeNull();
+
+      const [onlyStartEnd] = toLeave(baseLeave(), { fields: FIELDS, home: true, loggedHere: false });
+      expect(onlyStartEnd.from).toBe('2026-12-20');
+      expect(onlyStartEnd.to).toBe('2026-12-22');
+      expect(onlyStartEnd.problem).toBeNull();
+
+      const [emptyHome] = toLeave(
+        baseLeave({
+          custom_fields: [
+            { id: FIELDS.leaveStart, type: 'date', value: String(startMs) },
+            { id: FIELDS.leaveEnd, type: 'date', value: String(endMs) },
+            homeField(''),
+          ],
+        }),
+        { fields: FIELDS, home: true, loggedHere: false },
+      );
+      expect(emptyHome.from).toBe('2026-12-20');
+      expect(emptyHome.to).toBe('2026-12-22');
+
+      const [neither] = toLeave(
+        baseLeave({ custom_fields: [homeField(null)] }),
+        { fields: FIELDS, home: true, loggedHere: false },
+      );
+      expect(neither.from).toBeNull();
+      expect(neither.to).toBeNull();
+      expect(neither.problem).toBe('dates');
+    });
+
+    it('ignores homeDate when home is false', () => {
+      const homeMs = Date.parse('2026-12-25T01:00:00Z');
+      const [withLeaveDates] = toLeave(
+        baseLeave({
+          custom_fields: [
+            { id: FIELDS.leaveStart, type: 'date', value: String(startMs) },
+            { id: FIELDS.leaveEnd, type: 'date', value: String(endMs) },
+            { id: FIELDS.homeDate, type: 'date', value: String(homeMs) },
+          ],
+        }),
+        { fields: FIELDS, home: false, loggedHere: false },
+      );
+      expect(withLeaveDates.from).toBe('2026-12-20');
+      expect(withLeaveDates.to).toBe('2026-12-22');
+
+      const [onlyHomeField] = toLeave(
+        baseLeave({
+          custom_fields: [{ id: FIELDS.homeDate, type: 'date', value: String(homeMs) }],
+        }),
+        { fields: FIELDS, home: false, loggedHere: false },
+      );
+      expect(onlyHomeField.from).toBeNull();
+      expect(onlyHomeField.to).toBeNull();
+      expect(onlyHomeField.problem).toBe('dates');
+    });
+
+    it('converts homeDate ms to the Cairo day (at 03:00 and 00:00 Cairo time)', () => {
+      for (const iso of ['2026-12-21T01:00:00Z', '2026-12-20T22:00:00Z']) {
+        const [lv] = toLeave(
+          baseLeave({
+            custom_fields: [{ id: FIELDS.homeDate, type: 'date', value: String(Date.parse(iso)) }],
+          }),
+          { fields: FIELDS, home: true, loggedHere: false },
+        );
+        expect(lv.from).toBe('2026-12-21');
+        expect(lv.to).toBe('2026-12-21');
+        expect(lv.problem).toBeNull();
+      }
     });
   });
 
