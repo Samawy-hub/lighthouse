@@ -25,6 +25,14 @@ export async function pass(page, ms) {
   }
 }
 
+/** The same page, 20 hours later. A read on its way at the jump is given up as too slow, and is asked again as time goes on. */
+export async function nextMorning(page) {
+  await page.clock.fastForward('20:00:00');
+  await pass(page, 100);
+  const cannotReach = page.locator('[title*="can\'t reach the server"]');
+  for (let i = 0; i < 12 && (await cannotReach.count()) > 0; i += 1) await pass(page, 5000);
+}
+
 // A card or a row with a person in it, because the shapes of loading are cards too.
 export async function start(page, options = {}) {
   const { path = '/', ready = '.cd [data-open]', now = DEFAULT_NOW, workspace = withLeave, answers, fail = {}, routes, delay, isQuiet } = options;

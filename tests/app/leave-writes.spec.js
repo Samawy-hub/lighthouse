@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { installFakeApi, DEFAULT_NOW, cairoMs } from './fake-api.js';
+import { nextMorning } from './data-long.js';
 import { leaveServer, withLeave, withLoggedLeave, withoutHours, withUnexplained } from './data-leave-writes.js';
 
 const SHOTS_DIR = join(process.cwd(), 'test-results', 'shots');
@@ -48,10 +49,15 @@ async function start(page, { path = '/', ready = '.cd', workspace = withLeave, a
 const startLeaves = (page, options) => start(page, { path: '/leaves', ready: '#req', ...options });
 const startPerson = (page, id, options) => start(page, { path: `/?person=${id}`, ready: '#dlg[open]', ...options });
 
-/** The wait is for the answers of what was asked: real time, because the page's clock stands. */
+/**
+ * The waits are for the answers of what was asked: real time, because the page's clock stands.
+ * In small steps, so that no request on its way is given up as too slow.
+ */
 const pass = async (page, ms) => {
-  await page.clock.runFor(ms);
-  await page.waitForTimeout(100);
+  for (let left = ms; left > 0; left -= 5000) {
+    await page.clock.runFor(Math.min(left, 5000));
+    await page.waitForTimeout(100);
+  }
 };
 const toast = (page) => page.locator('#toast');
 const title = (page) => page.locator('#toast b').first();
@@ -131,8 +137,8 @@ test.describe('Answering a request', () => {
       await route.fulfill({ status: 200, headers: { 'content-type': 'application/json' }, body });
     };
     await startLeaves(page, { routes: { '/api/read/changes': changes } });
-    await pass(page, 61_000);
-    await expect.poll(() => reads).toBe(1);
+    for (let i = 0; i < 13 && reads === 0; i += 1) await pass(page, 5000); // asked for every minute
+    expect(reads).toBe(1);
     await press(request(page, 'Tessa Holt'), "Approve Tessa's leave");
     await pass(page, 5100);
     await expect(title(page)).toHaveText('Leave approved for Tessa Holt');
@@ -438,7 +444,7 @@ test.describe('Logging leave', () => {
     await pass(page, 4000);
     const left = toast(page).locator('li');
     await expect(left).toContainText(SICK_TODAY.split('\n')[1]);
-    await page.clock.fastForward('20:00:00');
+    await nextMorning(page);
     await expect(left).toContainText('Log leave: Sick, Thu 24 Dec');
     await expect(left).toContainText('The message is from Thu 24 Dec and will not be sent.');
     await expect(left).not.toContainText(SICK_TODAY.split('\n')[1]);
@@ -457,7 +463,7 @@ test.describe('Logging leave', () => {
     await page.reload();
     await settle(page, '#req');
     await pass(page, 4000);
-    await page.clock.fastForward('20:00:00');
+    await nextMorning(page);
     await press(toast(page), 'Decline now for Tessa Holt');
     await expect(title(page)).toHaveText('Sent to Tessa Holt');
     expect(paths(calls)).toEqual([ANSWER, MESSAGE]);

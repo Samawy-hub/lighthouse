@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { cairoMs, DEFAULT_NOW } from './fake-api.js';
 import { withLeave } from './data-leave-writes.js';
-import { addLook, openView, pass, settle, start, VIEWS } from './data-long.js';
+import { addLook, nextMorning, openView, pass, settle, start, VIEWS } from './data-long.js';
 import { withThreeBehind } from './data-messages.js';
 
 const PHONE = { width: 390, height: 844 };
@@ -119,6 +119,17 @@ test('the cards still fit when a phone is turned or a window is made narrow', as
   expect(await page.evaluate(findTooWide)).toEqual([]);
 });
 
+/** Waits for the last of the data. What arrives above the focus moves it, and Safari doesn't scroll along. */
+async function waitUntilStill(page) {
+  let before = '';
+  for (let same = 0, tries = 0; same < 4 && tries < 50; tries += 1) {
+    const after = await page.evaluate(() => document.body.innerHTML);
+    same = after === before ? same + 1 : 0;
+    before = after;
+    await page.waitForTimeout(100);
+  }
+}
+
 /** Marks what Tab should reach: every control on the page or in the window on top. Gives back how many. */
 function markControls(controls) {
   const { isSeen, root } = window.lhLook;
@@ -157,6 +168,7 @@ test.describe('Tab reaches everything, and the focus is always seen', () => {
         test(name, async ({ page, browserName }) => {
           test.slow();
           await openView(page, name);
+          await waitUntilStill(page);
           await addLook(page);
           // Safari's own settings say whether Tab stops at links, so there it is asked only of the other controls.
           const controls = browserName === 'webkit' ? CONTROLS.replace('a[href],', '') : CONTROLS;
@@ -426,7 +438,7 @@ test.describe('A leave that failed and is tried again on a later day', () => {
     const toast = page.locator('#toast');
     await expect(toast.locator('b').first()).toHaveText('Leave not logged for Nour Hamed');
     await expect(toast).not.toContainText('will not be sent');
-    await page.clock.fastForward('20:00:00');
+    await nextMorning(page);
     await expect(toast).toContainText('The message is from Thu 24 Dec and will not be sent.');
     await page.click('#toast [data-again]');
     await expect(toast).toContainText('No message.');

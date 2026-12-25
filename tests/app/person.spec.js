@@ -226,8 +226,15 @@ test.describe('Person panel', () => {
     await page.goto('/?person=101');
     await expect(page.locator('#dlg[open]')).toBeVisible();
 
+    // The suggested text can still change while `fill` selects it, and then the two mix. Once something is typed it stays.
+    const write = (text) =>
+      expect(async () => {
+        await page.fill('#nt', text);
+        await expect(page.locator('#nt')).toHaveValue(text, { timeout: 500 });
+      }).toPass();
+
     // Type a half-written draft for 101
-    await page.fill('#nt', 'Draft for Nour Salem <i>plain</i>');
+    await write('Draft for Nour Salem <i>plain</i>');
     const savedRaw = await page.evaluate(() => window.localStorage.getItem('lh-draft-101'));
     expect(savedRaw).toBe('Draft for Nour Salem <i>plain</i>');
     await expect(page.locator('#dlg [data-discard]')).toBeVisible();
@@ -236,7 +243,7 @@ test.describe('Person panel', () => {
     await page.goto('/?person=103');
     await expect(page.locator('#dlh')).toHaveText('Tessa Holt');
     expect(await page.inputValue('#nt')).not.toBe('Draft for Nour Salem <i>plain</i>');
-    await page.fill('#nt', 'Draft for Tessa Holt');
+    await write('Draft for Tessa Holt');
     expect(await page.evaluate(() => window.localStorage.getItem('lh-draft-103'))).toBe('Draft for Tessa Holt');
 
     // Reloading preserves draft for 101

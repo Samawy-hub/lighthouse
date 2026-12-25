@@ -301,8 +301,9 @@ test.describe('Leaves', () => {
     await expect(page.locator('#bal h2')).toHaveText('Annual days left in 2026');
     const rows = page.locator('#bal .bl');
     await expect(rows).toHaveCount(8);
-    expect(await plain(rows.nth(0))).toContain('Tessa Holt 0 sick, 0 of 2 at home in Dec 16 of 16 left 6 lost on 31 Dec');
-    expect(await plain(rows.nth(1))).toContain('Eliot Marsh 0 sick, 0 of 2 at home in Dec 11 of 13 left 1 lost on 31 Dec');
+    // The days at home come from a list of their own, which can arrive later.
+    await expect.poll(() => plain(rows.nth(0))).toContain('Tessa Holt 0 sick, 0 of 2 at home in Dec 16 of 16 left 6 lost on 31 Dec');
+    await expect.poll(() => plain(rows.nth(1))).toContain('Eliot Marsh 0 sick, 0 of 2 at home in Dec 11 of 13 left 1 lost on 31 Dec');
     await expect(page.locator('#bal .warn')).toHaveCount(2);
     await expect(rows.filter({ hasText: 'Gavin Shaw' }).getByRole('img', { name: '0 days used, 4 booked' })).toBeVisible();
     await expect(page.locator('footer')).toContainText('Up to 10 unused days move to next year.');
