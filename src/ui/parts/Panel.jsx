@@ -1,4 +1,6 @@
 import React, { useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
+import { openDialog } from '../route.js';
 
 let openModalCount = 0;
 
@@ -16,11 +18,13 @@ function unlockBodyScroll() {
   }
 }
 
+/** `hasAddress`: it is open because of the address, so Back closes it without help. */
 export default function Panel({
   open,
   onClose,
   kind = 'list',
   wide = false,
+  hasAddress = false,
   labelledBy,
   id,
   children,
@@ -40,7 +44,8 @@ export default function Panel({
     if (!dlg) return undefined;
 
     const handleNativeClose = () => {
-      if (programmaticCloseRef.current) return;
+      // The event comes later than the closing, and the dialog can be open again by then.
+      if (programmaticCloseRef.current || dlg.open) return;
       if (lockedRef.current) {
         unlockBodyScroll();
         lockedRef.current = false;
@@ -90,6 +95,12 @@ export default function Panel({
 
     return undefined;
   }, [open]);
+
+  // Back does what Escape does.
+  useEffect(() => {
+    if (!open || hasAddress) return undefined;
+    return openDialog(() => flushSync(() => onCloseRef.current?.()));
+  }, [open, hasAddress]);
 
   useEffect(() => {
     const dlg = ref.current;

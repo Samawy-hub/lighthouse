@@ -130,7 +130,7 @@ function ListPanel({ panel, team, teamLoaded }) {
   }
 
   return (
-    <Panel open={open} onClose={closePanel} kind="list" wide={isWide} labelledBy="tph">
+    <Panel open={open} onClose={closePanel} hasAddress kind="list" wide={isWide} labelledBy="tph">
       {content}
     </Panel>
   );

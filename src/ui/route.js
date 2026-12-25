@@ -14,12 +14,6 @@ const PATH_SCREENS = {
   '/settings': 'settings',
 };
 
-const listeners = new Set();
-
-function notify() {
-  for (const fn of listeners) fn();
-}
-
 export function screenForPath(rawPath) {
   const pathOnly = String(rawPath || '/').split(/[?#]/)[0];
   const normalized = pathOnly.replace(/\/+$/, '') || '/';
@@ -39,72 +33,187 @@ export function panelFromSearch(rawSearch) {
   return null;
 }
 
-export function navigate(path) {
-  const target = path || '/';
-  const current = window.location.pathname + window.location.search + window.location.hash;
-  if (current !== target) {
-    window.history.pushState(null, '', target);
-    window.scrollTo(0, 0);
-  }
-  notify();
+/*
+ * The history. Each entry's state says what lies under it: `up` is how many entries it is above the plain screen, and
+ * `dialogs` how many of those are plain dialogs, which have no address. Closing goes back over the entries instead of
+ * adding one. Going back is asynchronous: `view` is what the page shows and changes at once, and whatever is asked
+ * before the history has landed waits in `queue`.
+ */
+const LAND_MS = 2000; // the browser gives no sign when it has nowhere to go
+
+const isBrowser = typeof window !== 'undefined';
+const listeners = new Set();
+const dialogs = []; // the close of each open plain dialog, the top one last
+const queue = [];
+let landing = null; // while the history is on its way back: {then, timer}
+let isMatching = false;
+
+const readAddress = () => ({
+  path: window.location.pathname,
+  search: window.location.search,
+  hash: window.location.hash,
+});
+const addressOf = ({ path, search, hash }) => path + search + hash;
+const entry = () => ({ up: 0, dialogs: 0, ...window.history.state });
+
+let view = isBrowser ? readAddress() : { path: '/', search: '', hash: '' };
+
+function show(next) {
+  if (addressOf(next) === addressOf(view)) return;
+  view = next;
+  for (const fn of listeners) fn();
 }
 
-function pushSearch(params) {
-  const query = params.toString();
-  const target = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-  const current = window.location.pathname + window.location.search + window.location.hash;
-  if (current !== target) {
-    window.history.pushState(null, '', target);
+function goUp(steps, then) {
+  landing = { then, timer: setTimeout(() => land(true), LAND_MS) };
+  window.history.go(-steps);
+}
+
+function land(isStuck = false) {
+  const { then, timer } = landing;
+  clearTimeout(timer);
+  landing = null;
+  if (isStuck) window.history.replaceState(null, '');
+  then?.();
+  drain();
+}
+
+function drain() {
+  while (!landing && queue.length) queue.shift()();
+  if (landing) return;
+  show(readAddress());
+  matchSoon();
+}
+
+function run(step) {
+  queue.push(step);
+  drain();
+}
+
+/** One entry for each open dialog, no more and no less. */
+function match() {
+  if (landing) return;
+  const { up, dialogs: count } = entry();
+  if (count > dialogs.length) {
+    goUp(count - dialogs.length);
+    return;
   }
-  notify();
+  for (let i = 1; i <= dialogs.length - count; i += 1) {
+    window.history.pushState({ up: up + i, dialogs: count + i }, '');
+  }
+}
+
+/** After React has drawn what was just asked, so a dialog that opens as another closes takes over its entry. */
+function matchSoon() {
+  if (isMatching) return;
+  isMatching = true;
+  queueMicrotask(() => {
+    isMatching = false;
+    match();
+  });
+}
+
+function onPop() {
+  if (landing) {
+    land();
+    return;
+  }
+  const { dialogs: count } = entry();
+  while (dialogs.length > count) {
+    const close = dialogs.at(-1);
+    close();
+    if (dialogs.at(-1) === close) {
+      // It stays open, so its place in the history is made again.
+      if (addressOf(readAddress()) !== addressOf(view)) window.history.pushState(null, '', addressOf(view));
+      match();
+      return;
+    }
+  }
+  drain();
+}
+
+if (isBrowser) {
+  window.addEventListener('popstate', onPop);
+  matchSoon(); // a reload closes the dialogs but keeps their entries
+}
+
+/** For a dialog without an address: Back calls `close`, which must have closed it when it returns, or it stays. */
+export function openDialog(close) {
+  dialogs.push(close);
+  matchSoon();
+  return () => {
+    dialogs.splice(dialogs.indexOf(close), 1);
+    matchSoon();
+  };
+}
+
+/** What is opened from a dialog takes the place of the dialog. */
+function enter(target, up) {
+  const now = entry();
+  const isOnDialog = now.dialogs > 0;
+  window.history[isOnDialog ? 'replaceState' : 'pushState']({ up: up(isOnDialog ? now.up - 1 : now.up) }, '', target);
+}
+
+export function navigate(path) {
+  const target = path || '/';
+  run(() => {
+    if (addressOf(readAddress()) === target) return;
+    enter(target, () => 0);
+    window.scrollTo(0, 0);
+  });
+}
+
+/** The address with this panel open, or none. */
+function withPanel(name, value) {
+  const params = new URLSearchParams(window.location.search);
+  params.delete('person');
+  params.delete('list');
+  if (name) params.set(name, String(value));
+  const query = params.toString();
+  return { ...readAddress(), search: query ? `?${query}` : '' };
+}
+
+function openPanel(name, value) {
+  run(() => {
+    const target = addressOf(withPanel(name, value));
+    if (addressOf(readAddress()) !== target) enter(target, (up) => up + 1);
+  });
 }
 
 export function openPerson(id) {
   if (id == null || id === '') return;
-  const params = new URLSearchParams(window.location.search);
-  params.delete('list');
-  params.set('person', String(id));
-  pushSearch(params);
+  openPanel('person', id);
 }
 
 export function openList(name) {
   if (!name) return;
-  const params = new URLSearchParams(window.location.search);
-  params.delete('person');
-  params.set('list', String(name));
-  pushSearch(params);
+  openPanel('list', name);
 }
 
+/** Closes everything down to the plain screen. */
 export function closePanel() {
-  const params = new URLSearchParams(window.location.search);
-  if (!params.has('person') && !params.has('list')) return;
-  params.delete('person');
-  params.delete('list');
-  pushSearch(params);
+  if (!panelFromSearch(view.search)) return;
+  // The app can have been opened on this address, and then there is no plain screen under it.
+  const strip = () => {
+    if (panelFromSearch(window.location.search)) window.history.replaceState(null, '', addressOf(withPanel(null)));
+  };
+  show(withPanel(null));
+  run(() => {
+    const { up } = entry();
+    if (up > 0) goUp(up, strip);
+    else strip();
+  });
 }
 
 function subscribe(callback) {
   listeners.add(callback);
-  window.addEventListener('popstate', callback);
-  return () => {
-    listeners.delete(callback);
-    window.removeEventListener('popstate', callback);
-  };
-}
-
-function getPathSnapshot() {
-  return window.location.pathname;
-}
-
-function getSearchSnapshot() {
-  return window.location.search;
+  return () => listeners.delete(callback);
 }
 
 export function usePath() {
-  return useSyncExternalStore(subscribe, getPathSnapshot, () => '/');
+  return useSyncExternalStore(subscribe, () => view.path, () => '/');
 }
 
 export function usePanel() {
-  const search = useSyncExternalStore(subscribe, getSearchSnapshot, () => '');
-  return panelFromSearch(search);
+  return panelFromSearch(useSyncExternalStore(subscribe, () => view.search, () => ''));
 }

@@ -43,16 +43,6 @@ const STAGE_LABELS = {
   none: 'No Current Action',
 };
 
-function stripPersonParam() {
-  const params = new URLSearchParams(window.location.search);
-  if (!params.has('person')) return;
-  params.delete('person');
-  const query = params.toString();
-  const target = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
-  window.history.replaceState(null, '', target);
-  window.dispatchEvent(new PopStateEvent('popstate'));
-}
-
 function formatWait(since, exact, days) {
   if (since == null) return '?';
   if (!exact) return `since at least ${formatDateMonth(cairoDay(since))}`;
@@ -620,14 +610,14 @@ export default function Person() {
 
   useEffect(() => {
     if (isPersonRoute && teamLoaded && !person) {
-      stripPersonParam();
+      closePanel();
     }
   }, [isPersonRoute, teamLoaded, person]);
 
   const open = Boolean(person);
 
   return (
-    <Panel open={open} onClose={closePanel} kind="drawer" labelledBy="dlh">
+    <Panel open={open} onClose={closePanel} hasAddress kind="drawer" labelledBy="dlh">
       {person ? (
         <PersonBody
           key={person.id}
