@@ -12,6 +12,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { overlapFilter } from '../src/writes.js';
 
 const V2 = 'https://api.clickup.com/api/v2';
 const V3 = 'https://api.clickup.com/api/v3';
@@ -95,13 +96,10 @@ const leaveOfRequest = (config, users, page, more = {}) => get(`${V2}/list/${lea
   'assignees[]': users, include_closed: 'true', page, ...more,
 });
 
-/** Leave that touches the days between `from` and `to`, one day wider on both sides. */
+/** The server's own overlap read: leave whose first day is from 366 days before `from` to one day after `to` (ms). */
 function overlapRequest(config, user, from, to, page) {
-  const filter = [
-    { field_id: config.fields.leaveStart, operator: '<=', value: to + DAY_MS },
-    { field_id: config.fields.leaveEnd, operator: '>=', value: from - DAY_MS },
-  ];
-  return leaveOfRequest(config, [user], page, { custom_fields: JSON.stringify(filter) });
+  const filter = overlapFilter(config, { from: cairoDay(from), to: cairoDay(to) });
+  return leaveOfRequest(config, [user], page, { subtasks: 'false', custom_fields: filter });
 }
 
 const leaveList = (config) => config.lists.find((list) => list.kind === 'leave');
@@ -367,16 +365,18 @@ async function overlap(tools) {
   const { config, say } = tools;
   const datesOf = (task) => [config.fields.leaveStart, config.fields.leaveEnd]
     .map((id) => Number(fieldOf(task, id)?.value ?? NaN));
-  const touches = (task, from, to) => {
-    const [start, end] = datesOf(task);
-    return start <= to && end >= from;
+  const startsIn = (task, from, to) => {
+    const [start] = datesOf(task);
+    return start >= from && start <= to;
   };
   const isClosed = (task) => task?.status?.type === 'closed';
 
-  // A real request to look for, closed if possible: approved leave is closed in ClickUp.
+  // A real request to look for, closed if possible: approved leave is closed in ClickUp. The earliest, so that later ones
+  // are there to be left out.
   const { tasks } = await mustRead(tools, 'قراءة الإجازات', leaveOfRequest(config, config.people, 0));
   const usable = [tasks ?? []].flat().filter((task) => datesOf(task).every(Number.isFinite)
-    && config.people.some((user) => hasUser(task.assignees, user)));
+    && config.people.some((user) => hasUser(task.assignees, user)))
+    .sort((a, b) => datesOf(a)[0] - datesOf(b)[0]);
   const sample = usable.find(isClosed) ?? usable[0];
   if (!sample) throw new Stop('مفيش طلب إجازة بتاريخين أجرب عليه.');
   const user = config.people.find((one) => hasUser(sample.assignees, one));
@@ -385,15 +385,15 @@ async function overlap(tools) {
   const all = await readPages(tools, 'قراءة كل إجازات الشخص', (page) => leaveOfRequest(config, [user], page));
   const found = await readPages(tools, 'البحث بالتاريخ', (page) => overlapRequest(config, user, from, to, page));
   const foundIds = new Set(found.map((task) => task?.id));
-  const expected = all.filter((task) => touches(task, from, to));
+  const expected = all.filter((task) => startsIn(task, from - 366 * DAY_MS, to));
   const missing = expected.filter((task) => !foundIds.has(task.id)).length;
   // The search is one day wider, and ClickUp may compare whole days: two days is still a good answer.
-  const outside = found.filter((task) => !touches(task, from - 2 * DAY_MS, to + 2 * DAY_MS)).length;
+  const outside = found.filter((task) => !startsIn(task, from - 368 * DAY_MS, to + 2 * DAY_MS)).length;
 
   say(`كل طلبات الشخص: ${all.length}`);
   say(`المفروض يرجع: ${expected.length}، منهم مقفول ${expected.filter(isClosed).length}`);
   say(`رجع: ${found.length}، ناقص ${missing}، وبره التواريخ ${outside}`);
-  if (all.length === expected.length) return say('البحث شغال صح: مش معروف. كل طلبات الشخص في نفس الأيام، فالتجربة مش كفاية');
+  if (all.length === expected.length) return say('البحث شغال صح: مش معروف. كل طلبات الشخص جوه فترة البحث، فالتجربة مش كفاية');
   say(`البحث شغال صح: ${yesNo(expected.length > 0 && missing === 0 && outside === 0)}`);
 }
 

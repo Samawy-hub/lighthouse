@@ -6,6 +6,7 @@ import { NotSetUp } from './config.js';
 import { fail, guardWrite, json } from './guard.js';
 import { readSource, storeForPage } from './read.js';
 import { runScheduled } from './record.js';
+import { postDismiss, postLeaveAnswer, postLeaveLog, postMessage } from './writes.js';
 
 /** The page sends the person here to sign in again: Access asks for the code, then this leads back to the page. */
 function backToPage() {
@@ -15,6 +16,10 @@ function backToPage() {
 const ROUTES = {
   'GET /api/health': () => json(200, { ok: true }),
   'GET /api/login': backToPage,
+  'POST /api/message': postMessage,
+  'POST /api/leave/answer': postLeaveAnswer,
+  'POST /api/leave/log': postLeaveLog,
+  'POST /api/day/dismiss': postDismiss,
 };
 
 const READ = '/api/read/';
@@ -33,7 +38,7 @@ async function handle(request, env) {
     return readSource(env, Date.now(), pathname.slice(READ.length), searchParams);
   }
   const route = ROUTES[`${request.method} ${pathname}`];
-  return route ? route() : fail('not_found');
+  return route ? route(request, env, Date.now()) : fail('not_found');
 }
 
 /** `file:line` of the first stack frame. The message comes before the frames and is skipped: it may hold data. */
@@ -42,16 +47,24 @@ function placeOf({ stack = '', message = '' }) {
   return /^\s+at .*?([^/\\\s()]+:\d+):\d+\)?$/m.exec(frames)?.[1] ?? null;
 }
 
+/** Never rejects. */
+async function answerTo(request, env) {
+  try {
+    return await handle(request, env);
+  } catch (error) {
+    if (error instanceof NotSetUp) return fail('not_set_up');
+    if (error instanceof ClickUpError) return fail(error.code, { retryAfter: error.retryAfter });
+    console.log(JSON.stringify({ where: 'fetch', error: error.name, at: placeOf(error) }));
+    return fail('clickup_down');
+  }
+}
+
 export default {
-  async fetch(request, env) {
-    try {
-      return await handle(request, env);
-    } catch (error) {
-      if (error instanceof NotSetUp) return fail('not_set_up');
-      if (error instanceof ClickUpError) return fail(error.code, { retryAfter: error.retryAfter });
-      console.log(JSON.stringify({ where: 'fetch', error: error.name, at: placeOf(error) }));
-      return fail('clickup_down');
-    }
+  async fetch(request, env, ctx) {
+    const answer = answerTo(request, env);
+    // Cloudflare stops a request whose page is gone: a write must still reach its end.
+    if (request.method !== 'GET' && request.method !== 'HEAD') ctx?.waitUntil(answer);
+    return answer;
   },
 
   async scheduled(event, env) {

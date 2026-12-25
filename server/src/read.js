@@ -21,10 +21,10 @@ const MAX_STATUS_LENGTH = 60;
 
 // Checks
 
-const isUser = (text) => /^[0-9]{1,20}$/.test(text);
-const isTaskId = (text) => /^[A-Za-z0-9_-]{1,40}$/.test(text);
+export const isUser = (text) => /^[0-9]{1,20}$/.test(text);
+export const isTaskId = (text) => /^[A-Za-z0-9_-]{1,40}$/.test(text);
 const isPage = (text) => /^(0|[1-9][0-9]{0,2})$/.test(text) && Number(text) <= MAX_PAGE;
-const isDay = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text) && addDays(text, 0) === text;
+export const isDay = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text) && addDays(text, 0) === text;
 const isStatus = (text) => text.length >= 1 && text.length <= MAX_STATUS_LENGTH;
 
 function areUsers(users) {
@@ -52,7 +52,7 @@ function takeParams(search, { names, repeated }) {
 
 // Answers that are not passed through as they come
 
-async function parsed(res) {
+export async function parsed(res) {
   try {
     return await res.json();
   } catch {
@@ -61,7 +61,7 @@ async function parsed(res) {
 }
 
 /** The key may see other workspaces: they stay here. */
-async function ourTeam(res, config) {
+export async function ourTeam(res, config) {
   const teams = (await parsed(res))?.teams;
   const team = Array.isArray(teams) ? teams.find((one) => String(one?.id) === config.team) : null;
   if (!team) throw new ClickUpError('clickup_down', res.status);
@@ -184,9 +184,13 @@ function publicConfig({ team, owner, people, fields, lists }) {
   };
 }
 
+/** `saved` is null before settings were first saved: then the configured people are shown. */
+export function settingsFor(config, saved) {
+  return withDefaults(saved ?? { people: Object.fromEntries(config.people.map((id) => [id, { show: true }])) });
+}
+
 export async function storeForPage(env, now) {
   const config = readConfig(env);
   const { saved, ...rest } = await readStore(env.DB, { today: cairoDay(now), writesFrom: now - WRITES_MS });
-  const firstPeople = { people: Object.fromEntries(config.people.map((id) => [id, { show: true }])) };
-  return json(200, { now, settings: withDefaults(saved ?? firstPeople), config: publicConfig(config), ...rest });
+  return json(200, { now, settings: settingsFor(config, saved), config: publicConfig(config), ...rest });
 }
