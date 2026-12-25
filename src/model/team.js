@@ -5,6 +5,8 @@
  *   Returns null when `data.members` has never loaded.
  *   Otherwise returns one entry per monitored workspace member (settings.people[id].show
  *   and present in data.members), in `data.members` order.
+ *   Hours and timers load person by person: someone who is not in `data.hoursFor` has no entries yet, and
+ *   someone without a key in `data.running` has no timer answer yet. `hoursFor` undefined means everyone.
  *
  * PersonModel:
  * {
@@ -13,7 +15,7 @@
  *   first: string,             // First name, or full name when two shown people share a first name
  *   photo: string | null,
  *   state: 'leave' | 'working' | 'break' | 'finished' | 'none' | 'off' | null,
- *                              // null when entries or running timers never loaded, or when leaves never loaded and state would be 'none'
+ *                              // null when their entries or running timer never loaded, or when leaves never loaded and state would be 'none'
  *   alsoTimer: boolean,        // true only when state === 'leave' and a timer is running
  *   red: boolean,              // true only when state === 'none' and past hours.from + 60
  *   firstAt: number | null,    // ms; may be before today's midnight if a timer started yesterday
@@ -75,6 +77,11 @@ function rawFirstName(member) {
   if (first) return first;
   const name = typeof member.name === 'string' ? member.name.trim() : '';
   return name ? name.split(/\s+/)[0] : '';
+}
+
+/** Whether this person's entries were read. */
+function hasHours(data, id) {
+  return Array.isArray(data.entries) && (data.hoursFor === undefined || (data.hoursFor ?? []).includes(id));
 }
 
 function selectShownMembers(members, settings) {
@@ -344,39 +351,35 @@ export function teamModel(data, settings, now) {
   const share = dayShare(today, s);
 
   const shown = selectShownMembers(data.members, s);
-  const entriesLoaded = Array.isArray(data.entries);
-  const runningLoaded = data.running != null && typeof data.running === 'object';
   const leavesLoaded = Array.isArray(data.leaves);
 
-  const mergedByUser = new Map();
+  const mergedByUser = new Map(); // only the people whose entries were read
   const allMerged = [];
-  if (entriesLoaded) {
-    for (const person of shown) {
-      const runEntry = runningLoaded ? (data.running[person.id] ?? null) : null;
-      const merged = mergeUserEntries(data.entries, runEntry, person.id);
-      mergedByUser.set(person.id, merged);
-      for (const entry of merged) allMerged.push(entry);
-    }
+  for (const person of shown) {
+    if (!hasHours(data, person.id)) continue;
+    const merged = mergeUserEntries(data.entries, data.running?.[person.id] ?? null, person.id);
+    mergedByUser.set(person.id, merged);
+    for (const entry of merged) allMerged.push(entry);
   }
 
-  const doneByUser = entriesLoaded ? minutesByDay(allMerged, now) : null;
+  const doneByUser = minutesByDay(allMerged, now);
 
   const weekFirstDay = weekStart(today);
   const allWeekDays = eachDay(weekFirstDay, addDays(weekFirstDay, 6));
   const workDaySet = new Set(s.hours.workDays);
-  const visibleWeekDays = entriesLoaded
-    ? allWeekDays.filter(
-        (day) =>
-          workDaySet.has(weekday(day)) ||
-          shown.some((p) => (doneByUser[p.id]?.[day] || 0) > 0),
-      )
-    : [];
+  const visibleWeekDays = allWeekDays.filter(
+    (day) =>
+      workDaySet.has(weekday(day)) ||
+      shown.some((p) => (doneByUser[p.id]?.[day] || 0) > 0),
+  );
 
   const lookups = buildTaskLookups(data, s);
   const handsByUser = buildHands(shown, data, s);
 
   return shown.map((person) => {
-    const runEntry = runningLoaded ? (data.running[person.id] ?? null) : null;
+    const entriesLoaded = mergedByUser.has(person.id);
+    const runningLoaded = data.running != null && Object.hasOwn(data.running, person.id);
+    const runEntry = runningLoaded ? data.running[person.id] : null;
     const merged = mergedByUser.get(person.id) || [];
     const todayEntries = entriesLoaded
       ? merged.filter((e) => touchesToday(e, todayStart, tomorrowStart))
@@ -448,19 +451,26 @@ export function teamModel(data, settings, now) {
   });
 }
 
+const WEEK_NOT_KNOWN = Object.freeze({ done: null, target: null, behind: null, days: null });
+
+/**
+ * lastWeekModel(data, settings, now) → [{ id, name, first, photo, week: { done, target, behind, days } }] | null
+ *   null while members or entries never loaded, or the hours were read for nobody shown.
+ *   Someone whose hours were not read has a week of nulls.
+ */
 export function lastWeekModel(data, settings, now) {
   if (!data || !Array.isArray(data.members) || !Array.isArray(data.entries)) return null;
 
   const s = settings || DEFAULT_SETTINGS;
   const today = cairoDay(now);
   const shown = selectShownMembers(data.members, s);
-  const runningLoaded = data.running != null && typeof data.running === 'object';
+  const known = shown.filter((person) => hasHours(data, person.id));
+  if (shown.length > 0 && known.length === 0) return null;
   const leavesLoaded = Array.isArray(data.leaves);
 
   const allMerged = [];
-  for (const person of shown) {
-    const runEntry = runningLoaded ? (data.running[person.id] ?? null) : null;
-    for (const entry of mergeUserEntries(data.entries, runEntry, person.id)) {
+  for (const person of known) {
+    for (const entry of mergeUserEntries(data.entries, data.running?.[person.id] ?? null, person.id)) {
       allMerged.push(entry);
     }
   }
@@ -477,6 +487,7 @@ export function lastWeekModel(data, settings, now) {
   );
 
   return shown.map((person) => {
+    if (!known.includes(person)) return { ...person, week: WEEK_NOT_KNOWN };
     const userDone = doneByUser[person.id] || {};
     const leaveDays = leavesLoaded ? leaveDaysOf(person.id, data.leaves, s) : null;
 

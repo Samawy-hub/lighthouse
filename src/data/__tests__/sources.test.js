@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createSources } from '../sources.js';
+import { applySettings, createSources } from '../sources.js';
 import { ApiError } from '../api.js';
+import { cairoDay as cairoDayOf } from '../../rules/time.js';
 
 const FIELDS = {
   action: 'fld_action',
@@ -1729,5 +1730,270 @@ describe('sources', () => {
     expect(sources.snapshot().status.books.state).toBe('ok');
 
     sources.stop();
+  });
+
+  describe('applySettings', () => {
+    function startWith(handlers = {}) {
+      const clock = makeClock();
+      const storeData = makeStore({ peopleIds: ['101'] });
+      const device = makeMemoryDevice();
+      const api = makeStubApi({ storeData, membersData: makeMembers(['101', '102']), handlers });
+      const onChange = vi.fn();
+      const sources = createSources({
+        api,
+        device,
+        onChange,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+        isVisible: () => true,
+      });
+      sources.start();
+      return { clock, storeData, device, api, onChange, sources };
+    }
+
+    it('puts saved settings into the shared data and on the device at once', async () => {
+      const { clock, device, onChange, sources } = startWith();
+      await clock.flush();
+      const before = sources.snapshot().data.store;
+      onChange.mockClear();
+
+      // The page has no hold on the instance, so it goes through the module.
+      applySettings({ ...before.settings, hours: { ...before.settings.hours, weekly: 35 } }, 2);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      const { store } = sources.snapshot().data;
+      expect(store.settings.hours.weekly).toBe(35);
+      expect(store.version).toBe(2);
+      expect(store.config).toEqual(before.config);
+      await clock.flush();
+      expect(device.saved.get('store').data).toMatchObject({ version: 2, settings: { hours: { weekly: 35 } } });
+      sources.stop();
+    });
+
+    it('reads the hours of someone newly shown at once, and nothing extra for other changes', async () => {
+      const { clock, api, sources } = startWith();
+      await clock.flush();
+      const { settings } = sources.snapshot().data.store;
+
+      api.calls.length = 0;
+      applySettings({ ...settings, leave: { ...settings.leave, carryMax: 5 } }, 2);
+      await clock.flush();
+      expect(api.calls).toEqual([]);
+
+      applySettings({ ...settings, people: { ...settings.people, 102: { show: true } } }, 3);
+      await clock.flush();
+      const asked = api.calls.filter((c) => c.source === 'entries').map((c) => c.params.users);
+      expect(asked).toEqual(['101,102', '101,102']);
+      expect(api.calls.filter((c) => c.source === 'timer').map((c) => c.params.user)).toEqual(['101', '102']);
+      sources.stop();
+    });
+
+    it('someone shown while the hours are being read is read right after', async () => {
+      const { clock, api, sources } = startWith();
+      await clock.flush();
+      const { settings } = sources.snapshot().data.store;
+      const show = (...ids) => ({ ...settings, people: Object.fromEntries(ids.map((id) => [id, { show: true }])) });
+      api.calls.length = 0;
+      applySettings(show('102'), 2);
+      applySettings(show('101', '102'), 3);
+      await clock.flush();
+      const asked = api.calls.filter((c) => c.source === 'entries').map((c) => c.params.users);
+      expect(asked.sort()).toEqual(['101,102', '101,102', '102', '102']);
+      sources.stop();
+    });
+
+    it('a store answer asked for before the save does not bring the old settings back', async () => {
+      let release = null;
+      let hold = false;
+      const { clock, storeData, sources } = startWith({
+        store: async () => {
+          const answer = structuredClone(storeData);
+          if (hold) await new Promise((resolve) => { release = resolve; });
+          return { ...answer, dismissed: hold ? [{ user: '101', day: '2026-12-17' }] : [] };
+        },
+      });
+      await clock.flush();
+      hold = true;
+      await clock.advance(60_000);
+      const { settings } = sources.snapshot().data.store;
+      applySettings({ ...settings, hours: { ...settings.hours, weekly: 35 } }, 2);
+      release();
+      await clock.flush();
+      const { store } = sources.snapshot().data;
+      expect([store.settings.hours.weekly, store.version]).toEqual([35, 2]);
+      expect(store.dismissed).toHaveLength(1);
+
+      // The next answer is newer than the save, so it is taken as it comes.
+      hold = false;
+      await clock.advance(60_000);
+      expect(sources.snapshot().data.store.version).toBe(1);
+      sources.stop();
+    });
+  });
+
+  describe('for whom the hours were read', () => {
+    const shown = (...ids) => Object.fromEntries(ids.map((id) => [id, { show: true }]));
+    const isToday = ({ from, to }) => from === to;
+
+    function startWith({ storeData = makeStore({ peopleIds: ['101'] }), device = makeMemoryDevice(), handlers = {}, members = ['101', '102'], at } = {}) {
+      const clock = makeClock(at);
+      const membersData = makeMembers(members);
+      const api = makeStubApi({ storeData, membersData, handlers });
+      const sources = createSources({
+        api,
+        device,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+        isVisible: () => true,
+      });
+      sources.start();
+      const asked = () => api.calls.filter((c) => c.source === 'entries').map((c) => [isToday(c.params) ? 'today' : 'older', c.params.users]).sort();
+      return { clock, storeData, membersData, device, api, sources, asked, hoursFor: () => sources.snapshot().data.hoursFor };
+    }
+
+    it('is null until both today and older were read, then the people of both', async () => {
+      const held = {};
+      const { clock, sources, hoursFor } = startWith({
+        handlers: { entries: (params) => new Promise((resolve) => { held[isToday(params) ? 'today' : 'older'] = resolve; }) },
+      });
+      await clock.flush();
+      expect(hoursFor()).toBeNull();
+      held.today({ data: [] });
+      await clock.flush();
+      expect(hoursFor()).toBeNull();
+      held.older({ data: [] });
+      await clock.flush();
+      expect(hoursFor()).toEqual(['101']);
+      sources.stop();
+    });
+
+    it('someone newly shown joins only when both reads have them, not while one fails', async () => {
+      let isDown = false;
+      const { clock, sources, hoursFor } = startWith({
+        handlers: {
+          entries: (params) => {
+            if (isDown && !isToday(params)) throw new ApiError('clickup_down');
+            return { data: [] };
+          },
+        },
+      });
+      await clock.flush();
+      isDown = true;
+      applySettings({ people: shown('101', '102') }, 2);
+      expect(hoursFor()).toEqual(['101']);
+      await clock.flush();
+      expect(sources.snapshot().status.older.state).toBe('failed');
+      expect(hoursFor()).toEqual(['101']);
+      isDown = false;
+      sources.retry();
+      await clock.flush();
+      expect(hoursFor()).toEqual(['101', '102']);
+      sources.stop();
+    });
+
+    it('someone who comes with a store answer is asked for at once; someone who goes is not', async () => {
+      const { clock, storeData, api, sources, asked, hoursFor } = startWith();
+      await clock.flush();
+      api.calls.length = 0;
+      await clock.advance(59_000);
+      expect(asked().filter(([job]) => job === 'older')).toEqual([]);
+
+      storeData.settings.people = shown('101', '102');
+      api.calls.length = 0;
+      await clock.advance(1_000);
+      expect(asked()).toContainEqual(['older', '101,102']);
+      expect(hoursFor()).toEqual(['101', '102']);
+      expect(sources.snapshot().data.running).toEqual({ 101: null, 102: null });
+
+      storeData.settings.people = shown('102');
+      api.calls.length = 0;
+      await clock.advance(60_000);
+      expect(asked().filter(([job]) => job === 'older')).toEqual([]);
+      sources.stop();
+    });
+
+    it('someone who was shown before they joined the workspace is asked for when the members have them', async () => {
+      const { clock, membersData, api, sources, asked, hoursFor } = startWith({
+        storeData: makeStore({ peopleIds: ['101', '102'] }),
+        members: ['101'],
+      });
+      await clock.flush();
+      expect(hoursFor()).toEqual(['101']);
+      membersData.team.members.push(makeMembers(['102']).team.members[0]);
+      await clock.advance(3_600_000);
+      expect(hoursFor()).toEqual(['101', '102']);
+      expect(asked()).toContainEqual(['older', '101,102']);
+      expect(api.maxInFlight).toBeLessThanOrEqual(4);
+      sources.stop();
+    });
+
+    it('the first opening asks once, with and without a kept store', async () => {
+      const kept = makeStore({ peopleIds: ['101'] });
+      for (const device of [makeMemoryDevice(), makeMemoryDevice({ store: { data: kept, at: 1 } })]) {
+        const { clock, sources, asked } = startWith({ storeData: makeStore({ peopleIds: ['101', '102'] }), device });
+        await clock.flush();
+        expect(asked()).toEqual([['older', '101,102'], ['today', '101,102']]);
+        sources.stop();
+      }
+    });
+
+    it('is kept on the device with the hours, and a second opening knows it before any answer', async () => {
+      const first = startWith();
+      await first.clock.flush();
+      first.sources.stop();
+
+      const never = () => new Promise(() => {});
+      const second = startWith({ device: first.device, handlers: { store: never, members: never } });
+      await second.clock.flush();
+      expect(second.sources.snapshot().data.entries).toEqual([]);
+      expect(second.hoursFor()).toEqual(['101']);
+      second.sources.stop();
+    });
+
+    it('hours kept before without the people count as read for nobody', async () => {
+      const at = Date.parse('2026-12-20T08:00:00Z');
+      const never = () => new Promise(() => {});
+      const { clock, sources, hoursFor } = startWith({
+        device: makeMemoryDevice({ older: { data: [], at }, today: { data: [], at } }),
+        handlers: { store: never, members: never },
+      });
+      await clock.flush();
+      expect(sources.snapshot().data.entries).toEqual([]);
+      expect(hoursFor()).toBeNull();
+      sources.stop();
+    });
+
+    it('after midnight nobody is known who was not in both reads of the day before', async () => {
+      const held = [];
+      let isHeld = false;
+      const { clock, storeData, sources, hoursFor } = startWith({
+        at: Date.parse('2026-12-20T21:50:00Z'), // 23:50 in Cairo
+        storeData: makeStore({ peopleIds: ['101', '102'] }),
+        handlers: {
+          entries: (params) => {
+            if (isHeld && !isToday(params)) return new Promise((resolve) => held.push(resolve));
+            return { data: [] };
+          },
+        },
+      });
+      await clock.flush();
+      expect(hoursFor()).toEqual(['101', '102']);
+
+      storeData.settings.people = shown('101');
+      await clock.advance(5 * 60_000);
+      expect(hoursFor()).toEqual(['101']); // today was read without 102, older still has them
+      isHeld = true;
+      await clock.advance(6 * 60_000);
+      expect(cairoDayOf(clock.now())).toBe('2026-12-21');
+      applySettings({ people: shown('101', '102') }, 2);
+      await clock.flush();
+      expect(hoursFor()).toEqual(['101']); // yesterday is not known for 102, only today
+      isHeld = false;
+      for (const resolve of held) resolve({ data: [] });
+      await clock.flush();
+      expect(hoursFor()).toEqual(['101', '102']);
+      sources.stop();
+    });
   });
 });

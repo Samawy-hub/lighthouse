@@ -24,6 +24,7 @@ describe('useData', () => {
     expect(observed.data.lists).toEqual({});
     expect(Object.keys(observed.data).sort()).toEqual([
       'entries',
+      'hoursFor',
       'leaves',
       'lists',
       'members',

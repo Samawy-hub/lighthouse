@@ -627,4 +627,44 @@ describe('teamModel', () => {
 
     expect(() => teamModel(data, settings, now)).not.toThrow();
   });
+
+  describe('someone whose hours were not read', () => {
+    const now = at('2026-12-22', 14);
+    const entries = [
+      { id: 'e1', user: '101', start: at('2026-12-21', 9), end: at('2026-12-21', 15), task: null },
+      { id: 'e2', user: '101', start: at('2026-12-22', 9), end: at('2026-12-22', 13, 55), task: null },
+    ];
+    const everyone = baseData({ entries, running: { '101': null, '102': null } });
+    const unknown = { state: null, alsoTimer: false, red: false, firstAt: null, lastAt: null, minutesToday: null, week: null, timeline: null, task: null };
+
+    it('is not known, never 0, not started or behind, and the others stay as they are', () => {
+      const [nour, sara] = teamModel(everyone, baseSettings(), now);
+      expect(sara).toMatchObject({ state: 'none', red: true, minutesToday: 0 });
+      expect(sara.week.behind).toBeGreaterThan(0);
+
+      const [known, notRead] = teamModel({ ...everyone, hoursFor: ['101'] }, baseSettings(), now);
+      expect(notRead).toMatchObject(unknown);
+      expect(notRead.hand).toEqual({});
+      expect(known).toEqual(nour);
+    });
+
+    it('hoursFor: undefined means everyone, null means nobody', () => {
+      expect(teamModel({ ...everyone, hoursFor: undefined }, baseSettings(), now)).toEqual(teamModel(everyone, baseSettings(), now));
+      for (const person of teamModel({ ...everyone, hoursFor: null }, baseSettings(), now)) expect(person).toMatchObject(unknown);
+    });
+
+    it('without a key in running, only that person has no state', () => {
+      const [nour, sara] = teamModel({ ...everyone, running: { '101': null } }, baseSettings(), now);
+      expect(nour.state).toBe('break');
+      expect(sara).toMatchObject({ state: null, red: false, firstAt: null });
+    });
+
+    it('their old entries do not open a Friday column for the others', () => {
+      const friday = { id: 'f', user: '102', start: at('2026-12-25', 9), end: at('2026-12-25', 10), task: null };
+      const data = { ...everyone, entries: [...entries, friday] };
+      const days = (hoursFor) => teamModel({ ...data, hoursFor }, baseSettings(), at('2026-12-25', 12))[0].week.days.length;
+      expect(days(['101', '102'])).toBe(6);
+      expect(days(['101'])).toBe(5);
+    });
+  });
 });

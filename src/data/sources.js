@@ -19,6 +19,7 @@ const SOURCE_NAMES = [
 
 const LIST_KINDS = ['books', 'services', 'projects', 'leave', 'home'];
 const TASK_KINDS = ['books', 'services', 'projects'];
+const USER_JOBS = ['timers', 'today', 'older']; // ask for the people shown
 
 const INTERVALS = {
   timers: 30_000,
@@ -77,6 +78,17 @@ function mergeEntries(olderList, todayList) {
   return [...byId.values()];
 }
 
+/** The people in both lists; null when either is not known. */
+function usersInBoth(a, b) {
+  return a !== null && b !== null ? a.filter((id) => b.includes(id)) : null;
+}
+
+/** Hours kept on the device: {entries, users}. Kept before without the users, they were read for nobody known. */
+function keptHours(data) {
+  if (Array.isArray(data)) return { entries: data, users: null };
+  return Array.isArray(data?.entries) && Array.isArray(data.users) ? data : null;
+}
+
 function toMs(v) {
   if (v == null || v === '') return null;
   const n = Number(v);
@@ -127,6 +139,13 @@ function normalizeStorePayload(raw) {
   };
 }
 
+let current = null; // the sources last started
+
+/** Puts settings the server has just saved, or answered with, into the shared data. */
+export function applySettings(settings, version) {
+  current?.applySettings(settings, version);
+}
+
 export function createSources({
   api,
   device,
@@ -151,11 +170,15 @@ export function createSources({
 
   // Normalized in-memory state (null = never loaded)
   let storeData = null;
+  let settingsEdits = 0; // counts applySettings, to know a store answer asked for before it
+  let shownEdits = 0; // counts the times someone was newly shown
   let membersData = null;
   let runningData = null;
   let todayEntries = null;
   let todayEntriesDay = null;
+  let todayUsers = null; // for whom todayEntries were read; null = not known
   let olderEntries = null;
+  let olderUsers = null;
   let tasksByKind = { books: {}, services: {}, projects: {} };
   let leavesByKind = { leave: null, home: null };
   let leaveUpdatedAt = new Map();
@@ -205,6 +228,7 @@ export function createSources({
           todayEntries !== null && olderEntries !== null
             ? mergeEntries(olderEntries, todayEntries)
             : null,
+        hoursFor: usersInBoth(olderUsers, todayUsers),
         tasks: buildTasksMap(),
         leaves:
           leavesByKind.leave !== null
@@ -304,6 +328,14 @@ export function createSources({
     return shown;
   }
 
+  /** Asks at once for the hours of anyone who was not in `shownBefore`. Before the first store answer all is asked anyway. */
+  function readNewlyShown(shownBefore) {
+    if (!storeBootstrapped || monitoredUsers().every((id) => shownBefore.includes(id))) return;
+    shownEdits += 1;
+    for (const job of USER_JOBS) nextDue[job] = now();
+    if (started && visible) schedule();
+  }
+
   function listsOfKind(kind) {
     const lists = storeData?.config?.lists;
     if (!Array.isArray(lists)) return [];
@@ -334,9 +366,11 @@ export function createSources({
     }
     if (olderEntries !== null) {
       olderEntries = mergeEntries(olderEntries, todayEntries);
+      olderUsers = usersInBoth(olderUsers, todayUsers);
     }
     todayEntries = null;
     todayEntriesDay = null;
+    todayUsers = null;
     if (storeBootstrapped) {
       nextDue.older = t;
       nextDue.today = Math.min(nextDue.today ?? t, t);
@@ -424,14 +458,22 @@ export function createSources({
   }
 
   async function runStore(myGen) {
-    const raw = await runRequest(myGen, false, () => api.store());
+    let editsBefore;
+    const raw = await runRequest(myGen, false, () => {
+      editsBefore = settingsEdits;
+      return api.store();
+    });
     if (!started || myGen !== gen) return;
     const at = now();
+    const shownBefore = monitoredUsers();
+    const { settings, version } = storeData ?? {};
     storeData = normalizeStorePayload(raw);
+    if (storeData && editsBefore !== settingsEdits) storeData = { ...storeData, settings, version };
     refreshLoggedHereFlags();
     status.store = { at, state: 'ok', code: null };
     failures.store = 0;
     nextDue.store = at + INTERVALS.store;
+    readNewlyShown(shownBefore);
     enableDependentSources(at);
     await safeSave('store', storeData, at);
     emit();
@@ -442,10 +484,12 @@ export function createSources({
     if (!started || myGen !== gen) return;
     const parsed = extractMembers(raw, storeData?.config?.team);
     const at = now();
+    const shownBefore = monitoredUsers();
     membersData = parsed;
     status.members = { at, state: 'ok', code: null };
     failures.members = 0;
     nextDue.members = at + INTERVALS.members;
+    readNewlyShown(shownBefore);
     await safeSave('members', membersData, at);
     emit();
   }
@@ -502,9 +546,13 @@ export function createSources({
     const endDay = cairoDay(at);
     rolloverDayIfNeeded(at);
     if (todayDay !== endDay) {
-      if (olderEntries !== null) olderEntries = mergeEntries(olderEntries, entries);
+      if (olderEntries !== null) {
+        olderEntries = mergeEntries(olderEntries, entries);
+        olderUsers = usersInBoth(olderUsers, users);
+      }
       todayEntries = null;
       todayEntriesDay = null;
+      todayUsers = null;
       nextDue.older = at;
       nextDue.today = at;
       status.today = { at: status.today.at, state: 'loading', code: null };
@@ -513,10 +561,11 @@ export function createSources({
     }
     todayEntries = entries;
     todayEntriesDay = endDay;
+    todayUsers = users;
     nextDue.today = at + INTERVALS.today;
     status.today = { at, state: 'ok', code: null };
     failures.today = 0;
-    await safeSave('today', todayEntries, at);
+    await safeSave('today', { entries, users }, at);
     emit();
   }
 
@@ -541,10 +590,11 @@ export function createSources({
     }
     const at = now();
     olderEntries = entries;
+    olderUsers = users;
     status.older = { at, state: 'ok', code: null };
     failures.older = 0;
     nextDue.older = at + INTERVALS.older;
-    await safeSave('older', olderEntries, at);
+    await safeSave('older', { entries, users }, at);
     emit();
   }
 
@@ -930,6 +980,7 @@ export function createSources({
   function launchJob(job, myGen) {
     if (active.has(job)) return;
     active.set(job, myGen);
+    const shownAtStart = shownEdits;
     const runner = async () => {
       try {
         if (job === 'store') await runStore(myGen);
@@ -941,6 +992,8 @@ export function createSources({
         else if (job === 'services' || job === 'projects') await runTaskKind(myGen, job);
         else if (job === 'leave' || job === 'home') await runLeaveKind(myGen, job);
         else if (job === 'changes') await runChanges(myGen);
+        // It read the hours of the people shown before.
+        if (shownAtStart !== shownEdits && USER_JOBS.includes(job)) nextDue[job] = now();
       } catch (err) {
         if (started && myGen === gen) handleJobError(job, err);
       } finally {
@@ -1042,22 +1095,28 @@ export function createSources({
         restoredAny = true;
       }
     }
-    if (Array.isArray(cached.older?.data)) {
-      olderEntries = cached.older.data;
+    const keptOlder = keptHours(cached.older?.data);
+    if (keptOlder) {
+      olderEntries = keptOlder.entries;
+      olderUsers = keptOlder.users;
       status.older = { at: cached.older.at ?? null, state: 'loading', code: null };
       restoredAny = true;
     }
-    if (Array.isArray(cached.today?.data)) {
+    const keptToday = keptHours(cached.today?.data);
+    if (keptToday) {
       const cachedDay = cached.today.at != null ? cairoDay(cached.today.at) : null;
       if (cachedDay != null && cachedDay !== currentDay) {
         if (olderEntries !== null) {
-          olderEntries = mergeEntries(olderEntries, cached.today.data);
+          olderEntries = mergeEntries(olderEntries, keptToday.entries);
+          olderUsers = usersInBoth(olderUsers, keptToday.users);
           restoredAny = true;
         }
         todayEntries = null;
         todayEntriesDay = null;
+        todayUsers = null;
       } else {
-        todayEntries = cached.today.data;
+        todayEntries = keptToday.entries;
+        todayUsers = keptToday.users;
         todayEntriesDay = cachedDay ?? currentDay;
         status.today = { at: cached.today.at ?? null, state: 'loading', code: null };
         restoredAny = true;
@@ -1164,5 +1223,26 @@ export function createSources({
     return currentSnapshot;
   }
 
-  return { start, stop, visibility, retry, snapshot };
+  function applySettingsHere(settings, version) {
+    if (storeData === null) return;
+    const shownBefore = monitoredUsers();
+    settingsEdits += 1;
+    storeData = { ...storeData, settings: withDefaults(settings), version };
+    safeSave('store', storeData, status.store.at);
+    emit();
+    readNewlyShown(shownBefore);
+  }
+
+  const sources = {
+    start() {
+      current = sources;
+      start();
+    },
+    stop,
+    visibility,
+    retry,
+    snapshot,
+    applySettings: applySettingsHere,
+  };
+  return sources;
 }

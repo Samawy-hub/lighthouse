@@ -6,6 +6,7 @@ import { NotSetUp } from './config.js';
 import { fail, guardWrite, json } from './guard.js';
 import { readSource, storeForPage } from './read.js';
 import { runScheduled } from './record.js';
+import { putSettings } from './settings.js';
 import { postDismiss, postLeaveAnswer, postLeaveLog, postMessage } from './writes.js';
 
 /** The page sends the person here to sign in again: Access asks for the code, then this leads back to the page. */
@@ -20,6 +21,7 @@ const ROUTES = {
   'POST /api/leave/answer': postLeaveAnswer,
   'POST /api/leave/log': postLeaveLog,
   'POST /api/day/dismiss': postDismiss,
+  'PUT /api/settings': putSettings,
 };
 
 const READ = '/api/read/';
