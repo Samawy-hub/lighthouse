@@ -146,6 +146,11 @@ export function applySettings(settings, version) {
   current?.applySettings(settings, version);
 }
 
+/** Reads the store again at once, after something was written. ClickUp is not asked any sooner. */
+export function readStore() {
+  current?.readStore();
+}
+
 export function createSources({
   api,
   device,
@@ -172,6 +177,7 @@ export function createSources({
   let storeData = null;
   let settingsEdits = 0; // counts applySettings, to know a store answer asked for before it
   let shownEdits = 0; // counts the times someone was newly shown
+  let storeAsks = 0; // counts readStore, to know a store answer asked for before it
   let membersData = null;
   let runningData = null;
   let todayEntries = null;
@@ -981,6 +987,7 @@ export function createSources({
     if (active.has(job)) return;
     active.set(job, myGen);
     const shownAtStart = shownEdits;
+    const asksAtStart = storeAsks;
     const runner = async () => {
       try {
         if (job === 'store') await runStore(myGen);
@@ -994,6 +1001,7 @@ export function createSources({
         else if (job === 'changes') await runChanges(myGen);
         // It read the hours of the people shown before.
         if (shownAtStart !== shownEdits && USER_JOBS.includes(job)) nextDue[job] = now();
+        if (asksAtStart !== storeAsks && job === 'store') nextDue.store = now();
       } catch (err) {
         if (started && myGen === gen) handleJobError(job, err);
       } finally {
@@ -1233,6 +1241,12 @@ export function createSources({
     readNewlyShown(shownBefore);
   }
 
+  function readStoreHere() {
+    storeAsks += 1;
+    nextDue.store = now();
+    if (started && visible) schedule();
+  }
+
   const sources = {
     start() {
       current = sources;
@@ -1243,6 +1257,7 @@ export function createSources({
     retry,
     snapshot,
     applySettings: applySettingsHere,
+    readStore: readStoreHere,
   };
   return sources;
 }

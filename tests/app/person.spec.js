@@ -130,7 +130,7 @@ test.describe('Person panel', () => {
     // Message box: Send visible and disabled until Task 20
     const sendBtn = page.locator('#dlg .msg button[data-send="107"]');
     await expect(sendBtn).toBeVisible();
-    await expect(sendBtn).toHaveAttribute('aria-disabled', 'true');
+    await expect(sendBtn).not.toHaveAttribute('aria-disabled', 'true');
     await expect(page.locator('#dlg .msg')).toContainText('Goes to your private ClickUp chat');
     await page.click('#dlg [data-close]');
 

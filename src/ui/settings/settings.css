@@ -25,7 +25,14 @@
 .pr2 .na .nm{width:100%}
 .pr2 .why{flex-basis:100%}
 #tp .out{margin-top:18px}
+/* the look of #toast, which it stands under */
+#save-toast{background:var(--ink);color:var(--sf);border-radius:14px;padding:13px 16px;display:flex;align-items:center;gap:13px;box-shadow:0 18px 40px -14px #0009;text-align:start}
+#save-toast div{flex:1}
+#save-toast button{font-weight:700;min-height:36px;padding:0 10px;text-decoration:underline;text-underline-offset:3px}
+#save-toast button:focus-visible{outline-color:currentColor}
+#save-toast p{font-size:13px;line-height:1.4;opacity:.86;overflow-wrap:anywhere;max-height:30vh;overflow:auto}
 @media(max-width:640px){
+#save-toast button{min-height:44px}
 .pr2{grid-column:1/-1}
 .pr2 label:not(.na){flex:1 1 130px}
 }

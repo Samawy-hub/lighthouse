@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { cairoDay } from '../../rules/time.js';
 import { useModel } from '../useModel.js';
-import { openList, openPerson, closePanel } from '../route.js';
+import { openList, closePanel } from '../route.js';
 import Photo from '../parts/Photo.jsx';
 import { StatusPill, ActionPill } from '../parts/Pill.jsx';
 import Text from '../parts/Text.jsx';
-import { SendIcon, ExtIcon, FlagIcon, CalIcon, FindIcon, WarnIcon } from '../parts/Icons.jsx';
-import { formatDays, formatDue, formatNames } from '../parts/format.js';
+import { ExtIcon, FlagIcon, CalIcon, FindIcon, WarnIcon } from '../parts/Icons.jsx';
+import { AskButton, openCompose } from '../parts/Compose.jsx';
+import { formatDays, formatDue } from '../parts/format.js';
 import { matchesSearch } from './axis.js';
 import { buildListStatusColors } from './helpers.js';
 import './lower.css';
@@ -27,12 +28,6 @@ let pendingFilter = null;
 export function openStuckWith(initialFilter = {}) {
   pendingFilter = { ...EMPTY_FILTER, ...initialFilter };
   openList('stuck');
-}
-
-function consumePendingFilter() {
-  const next = pendingFilter;
-  pendingFilter = null;
-  return next || EMPTY_FILTER;
 }
 
 export function dayNumber(day) {
@@ -133,9 +128,10 @@ export const StuckRow = React.memo(function StuckRow({ item, teamById, listStatu
   const shownPeople = (item.people || []).filter((p) => p.shown);
   const hasHiddenOnly = !item.nobody && shownPeople.length === 0;
 
-  const activeTargets = shownPeople.filter((p) => teamById.get(p.id)?.state !== 'leave');
+  const activeTargets = shownPeople
+    .map((p) => teamById.get(p.id))
+    .filter((person) => person && person.state !== 'leave');
   const allShownOnLeave = shownPeople.length > 0 && activeTargets.length === 0;
-  const targetLabel = formatNames(activeTargets.map((p) => p.name).filter(Boolean));
   const clickupUrl = safeExternalUrl(task.url);
 
   return (
@@ -185,7 +181,7 @@ export const StuckRow = React.memo(function StuckRow({ item, teamById, listStatu
                 type="button"
                 className="wh"
                 data-open={p.id}
-                onClick={() => openPerson(p.id)}
+                onClick={() => openCompose(p.id, { item, focus: false })}
               >
                 <Photo person={personObj} size={26} />
                 <span>{p.name}</span>
@@ -200,22 +196,9 @@ export const StuckRow = React.memo(function StuckRow({ item, teamById, listStatu
         {allShownOnLeave ? (
           <span className="sm mut">On leave</span>
         ) : activeTargets.length > 0 ? (
-          <span data-mk={task.id}>
-            <button
-              type="button"
-              className="bt ms"
-              aria-disabled="true"
-              title="Sending messages will be turned on in a later step"
-              aria-label={`Message ${targetLabel} about ${task.name}`}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-            >
-              <SendIcon />
-              Message
-            </button>
-          </span>
+          <AskButton item={item} people={activeTargets} />
+        ) : item.nobody ? (
+          <span className="sm mut">No one assigned</span>
         ) : null}
         {clickupUrl ? (
           <a
@@ -254,9 +237,17 @@ export default function StuckList({ onClose = closePanel }) {
   const isPhone = usePhoneNarrow();
   const today = cairoDay(now);
 
-  const [filter, setFilter] = useState(consumePendingFilter);
+  const [filter, setFilter] = useState(() => pendingFilter ?? EMPTY_FILTER);
   const searchRef = useRef(null);
   const listRef = useRef(null);
+
+  // Cleared here and not while it is read: React may read it twice.
+  useEffect(
+    () => () => {
+      pendingFilter = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;

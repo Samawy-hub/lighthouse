@@ -1,15 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { addDays, cairoDay, cairoMinutes, dayStart, eachDay, weekStart, weekday } from '../../rules/time.js';
 import { isWorkDay } from '../../rules/hours.js';
-import { messageFor } from '../../rules/messages.js';
 import { useModel } from '../useModel.js';
 import { usePanel, usePath, screenForPath, closePanel } from '../route.js';
+import Compose from '../parts/Compose.jsx';
 import Panel from '../parts/Panel.jsx';
 import Photo from '../parts/Photo.jsx';
 import { StatusPill, ActionPill, StatePill, statusColor } from '../parts/Pill.jsx';
 import Text from '../parts/Text.jsx';
 import { Bar } from '../parts/Shapes.jsx';
-import { SendIcon, TickIcon, ExtIcon, FlagIcon, CalIcon } from '../parts/Icons.jsx';
+import { TickIcon, ExtIcon, FlagIcon, CalIcon } from '../parts/Icons.jsx';
 import DayBars from '../week/DayBars.jsx';
 import {
   formatHM,
@@ -29,7 +29,6 @@ import {
   stateMeta,
   previousWorkDayInWeek,
 } from '../today/axis.js';
-import { readDraft, saveDraft, dropDraft } from './draft.js';
 import { personLeave } from './personLeave.js';
 import { personItems } from './personItems.js';
 
@@ -161,8 +160,6 @@ function TaskTitle({ task }) {
 
 function PersonBody({ person, team, books, data, status, settings, now, screen }) {
   const dwRef = useRef(null);
-  const textareaRef = useRef(null);
-  const [draftText, setDraftText] = useState(() => readDraft(person.id));
 
   useEffect(() => {
     const dlg = dwRef.current?.parentElement;
@@ -286,32 +283,6 @@ function PersonBody({ person, team, books, data, status, settings, now, screen }
 
   const prevWorkDay = previousWorkDayInWeek(today, settings);
   const upToDay = prevWorkDay ? weekdayShort(prevWorkDay) : null;
-
-  const suggested = useMemo(() => {
-    const personCfg = settings?.people?.[person.id] || { nameAr: '', form: '' };
-    if (person.state === 'none' && person.red) {
-      return messageFor('seenA', personCfg, {}, now, settings);
-    }
-    if (person.week?.behind > 0) {
-      return messageFor('behind', personCfg, { minutes: person.week.behind }, now, settings);
-    }
-    return messageFor('check', personCfg, {}, now, settings);
-  }, [person.id, person.state, person.red, person.week?.behind, now, settings]);
-
-  const hasDraft = draftText !== null && draftText.length > 0;
-  const displayedText = draftText !== null ? draftText : suggested.text;
-
-  const handleDraftChange = (event) => {
-    const next = event.target.value;
-    setDraftText(next);
-    saveDraft(person.id, next);
-  };
-
-  const handleDiscard = () => {
-    dropDraft(person.id);
-    setDraftText(null);
-    textareaRef.current?.focus({ preventScroll: true });
-  };
 
   const leaveSection = (
     <section>
@@ -691,54 +662,7 @@ function PersonBody({ person, team, books, data, status, settings, now, screen }
 
       {screen === 'leaves' ? null : leaveSection}
 
-      {person.state === 'leave' ? null : (
-        <section className="msg">
-          <div className="rw2" style={{ alignItems: 'center', marginBottom: 8 }}>
-            <h3 className="ln" style={{ marginBottom: 0 }}>
-              <Photo person={person} size={24} />
-              <label htmlFor="nt">Message to {person.name}</label>
-            </h3>
-            {hasDraft ? (
-              <button
-                type="button"
-                className="lk sm"
-                data-discard="1"
-                onClick={handleDiscard}
-              >
-                Discard
-              </button>
-            ) : null}
-          </div>
-          <textarea
-            ref={textareaRef}
-            id="nt"
-            rows={3}
-            dir="auto"
-            value={displayedText}
-            onChange={handleDraftChange}
-          />
-          {!hasDraft && !suggested.complete ? (
-            <p className="hint" style={{ marginBottom: 8 }}>
-              Add their Arabic name and form in Settings to fill this in.
-            </p>
-          ) : null}
-          <div className="rw2">
-            <span className="hint">Goes to your private ClickUp chat</span>
-            <button
-              type="button"
-              className="bt go"
-              data-send={person.id}
-              data-own="1"
-              aria-disabled="true"
-              title="Sending messages will be turned on in a later step"
-              onClick={preventDisabled}
-            >
-              <SendIcon />
-              Send
-            </button>
-          </div>
-        </section>
-      )}
+      {person.state === 'leave' ? null : <Compose person={person} />}
     </div>
   );
 }

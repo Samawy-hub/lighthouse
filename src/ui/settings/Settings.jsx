@@ -1,6 +1,8 @@
 import React, { useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { useModel } from '../useModel.js';
 import { Bar } from '../parts/Shapes.jsx';
+import { toastPlace } from '../parts/Toast.jsx';
 import Account from './Account.jsx';
 import ClickUp from './ClickUp.jsx';
 import LeaveAndHolidays from './LeaveAndHolidays.jsx';
@@ -33,8 +35,8 @@ function whyFailed({ code, errors, draft }) {
 function SaveTrouble({ save }) {
   if (save.state !== 'conflict' && save.state !== 'failed') return null;
   const isConflict = save.state === 'conflict';
-  return (
-    <div id="toast">
+  return createPortal(
+    <div id="save-toast">
       <div>
         <b>{NOTES[save.state]}</b>
         <p>{isConflict ? 'Your last change was not saved. These are the settings of the other device.' : whyFailed(save)}</p>
@@ -47,7 +49,8 @@ function SaveTrouble({ save }) {
       <button type="button" onClick={saver.dismiss}>
         Close
       </button>
-    </div>
+    </div>,
+    toastPlace,
   );
 }
 

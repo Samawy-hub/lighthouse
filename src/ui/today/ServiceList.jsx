@@ -30,12 +30,6 @@ export function openServicesWith(stage = 'need') {
   openList('services');
 }
 
-function consumePendingStage() {
-  const next = pendingStage;
-  pendingStage = null;
-  return next || 'need';
-}
-
 export function recordingStaleInfo(data, settings, now) {
   const jobs = data?.store?.jobs;
   if (!Array.isArray(jobs)) return null;
@@ -180,10 +174,18 @@ export default function ServiceList({ onClose = closePanel }) {
   const isPhone = usePhoneNarrow();
   const today = cairoDay(now);
 
-  const [stage] = useState(consumePendingStage);
+  const [stage] = useState(() => pendingStage ?? 'need');
   const [filter, setFilter] = useState(EMPTY_SV_FILTER);
   const searchRef = useRef(null);
   const listRef = useRef(null);
+
+  // Cleared here and not while it is read: React may read it twice.
+  useEffect(
+    () => () => {
+      pendingStage = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;

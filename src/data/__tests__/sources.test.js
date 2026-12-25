@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { applySettings, createSources } from '../sources.js';
+import { applySettings, createSources, readStore } from '../sources.js';
 import { ApiError } from '../api.js';
 import { cairoDay as cairoDayOf } from '../../rules/time.js';
 
@@ -1827,6 +1827,98 @@ describe('sources', () => {
       hold = false;
       await clock.advance(60_000);
       expect(sources.snapshot().data.store.version).toBe(1);
+      sources.stop();
+    });
+  });
+
+  describe('readStore', () => {
+    function startWith(handlers = {}) {
+      const clock = makeClock();
+      const storeData = makeStore({ peopleIds: ['101'] });
+      const api = makeStubApi({ storeData, membersData: makeMembers(['101']), handlers });
+      const sources = createSources({
+        api,
+        device: makeMemoryDevice(),
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+        isVisible: () => true,
+      });
+      sources.start();
+      const asked = () => api.calls.map((c) => c.source);
+      return { clock, storeData, api, sources, asked };
+    }
+
+    it('reads the store at once, and nothing else', async () => {
+      const { clock, api, sources, asked } = startWith();
+      await clock.flush();
+      await clock.advance(5000);
+      api.calls.length = 0;
+      readStore();
+      await clock.flush();
+      expect(asked()).toEqual(['store']);
+      sources.stop();
+    });
+
+    it('reads it once more when it was already being read', async () => {
+      let release = null;
+      let hold = false;
+      const { clock, storeData, api, sources, asked } = startWith({
+        store: async () => {
+          if (hold) await new Promise((resolve) => { release = resolve; });
+          return structuredClone(storeData);
+        },
+      });
+      await clock.flush();
+      hold = true;
+      api.calls.length = 0;
+      await clock.advance(60_000);
+      readStore();
+      hold = false;
+      release();
+      await clock.flush();
+      expect(asked().filter((source) => source === 'store')).toHaveLength(2);
+      sources.stop();
+    });
+
+    it('does not end the wait after slow_down', async () => {
+      let isSlow = false;
+      const { clock, api, sources, asked } = startWith({
+        timer: async () => {
+          if (isSlow) throw new ApiError('slow_down', 40);
+          return { data: null };
+        },
+      });
+      await clock.flush();
+      isSlow = true;
+      await clock.advance(30_000);
+      expect(sources.snapshot().status.timers.code).toBe('slow_down');
+      isSlow = false;
+      api.calls.length = 0;
+      readStore();
+      await clock.advance(39_000);
+      expect(asked()).toEqual([]);
+      await clock.advance(1000);
+      expect(asked()).toContain('store');
+      sources.stop();
+    });
+
+    it('asks ClickUp nothing after key_refused', async () => {
+      let isRefused = false;
+      const { clock, api, sources, asked } = startWith({
+        timer: async () => {
+          if (isRefused) throw new ApiError('key_refused');
+          return { data: null };
+        },
+      });
+      await clock.flush();
+      isRefused = true;
+      await clock.advance(30_000);
+      api.calls.length = 0;
+      readStore();
+      await clock.flush();
+      expect(asked()).toEqual(['store']);
+      expect(sources.snapshot().status.timers.code).toBe('key_refused');
       sources.stop();
     });
   });

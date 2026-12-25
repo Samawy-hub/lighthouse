@@ -520,14 +520,14 @@ test.describe('Settings', () => {
     workspace.store.version = 6;
     await type(page, '#n-goal', '35');
     await expect(note(page)).toHaveText('Changed on another device');
-    await expect(page.locator('#toast')).toContainText('Changed on another device');
+    await expect(page.locator('#save-toast')).toContainText('Changed on another device');
     await expect(page.locator('#n-goal')).toHaveValue('28');
     await expect(page.locator('#n-keep')).toHaveValue('4');
     expect(saves).toHaveLength(1);
     expect(workspace.store.settings.hours.weekly).toBe(28);
     await type(page, '#n-goal', '35');
     await expect(note(page)).toHaveText('Saved');
-    await expect(page.locator('#toast')).toHaveCount(0);
+    await expect(page.locator('#save-toast')).toHaveCount(0);
     expect(saves[1]).toMatchObject({ version: 6, settings: { hours: { weekly: 35 }, leave: { carryMax: 4 } } });
   });
 
@@ -556,11 +556,67 @@ test.describe('Settings', () => {
     await type(page, '#n-goal', '35');
     await expect(note(page)).toHaveText('Not saved');
     await expect(page.locator('#n-goal')).toHaveValue('35');
-    await page.locator('#toast').getByRole('button', { name: 'Try again' }).click();
+    await page.locator('#save-toast').getByRole('button', { name: 'Try again' }).click();
     await expect(note(page)).toHaveText('Saved');
-    await expect(page.locator('#toast')).toHaveCount(0);
+    await expect(page.locator('#save-toast')).toHaveCount(0);
     expect(saves).toHaveLength(2);
   });
+
+  for (const [name, size] of SIZES) {
+    test(`a message that was not sent and a save that failed are both readable and pressable, ${name}`, async ({ page }) => {
+      mkdirSync(SHOTS_DIR, { recursive: true });
+      await page.addInitScript(() => {
+        const item = (id, user, label) => ({
+          kind: 'message', route: 'message', body: { user, text: 'One line\nand another' }, label, after: { person: user },
+          id, state: 'unsent', owner: 'closed-page', beat: 0,
+        });
+        localStorage.setItem('lh-outbox', JSON.stringify([item('left-one', '105', 'Sanaa Fikry'), item('left-two', '106', 'Felix Grant')]));
+      });
+      const { next } = await openSettings(page, { size });
+      const message = page.locator('#toast');
+      const trouble = page.locator('#save-toast');
+      await expect(message).toContainText('Not sent: the page was closed');
+      next.answer = () => [502, { code: 'clickup_down' }];
+      await type(page, '#n-goal', '35');
+      await expect(trouble).toContainText('Your change is kept here');
+
+      const problems = () => page.evaluate(() => {
+        const found = [];
+        const [a, b] = ['toast', 'save-toast'].map((id) => document.getElementById(id).getBoundingClientRect());
+        if (a.top < b.bottom && b.top < a.bottom) found.push('one covers the other');
+        if (Math.abs(a.width - b.width) > 1) found.push('not the same width');
+        for (const r of [a, b]) {
+          if (r.top < 0 || r.left < 0 || r.right > innerWidth || r.bottom > innerHeight) found.push('outside the page');
+        }
+        for (const el of document.querySelectorAll('#toast b, #toast button, #save-toast p, #save-toast button')) {
+          const r = el.getBoundingClientRect();
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (!el.contains(top)) found.push(`covered: ${el.textContent}`);
+        }
+        return found;
+      });
+      for (const mode of ['dark', 'light']) {
+        await page.click(`button[data-mode="${mode}"]`);
+        expect(await problems(), mode).toEqual([]);
+        await page.screenshot({ path: join(SHOTS_DIR, `settings-two-toasts-${name}-${mode}.png`) });
+      }
+
+      // An open window makes the page behind it dead, so both go into it.
+      // With the keyboard: on a phone the end of the page is under the toasts.
+      await box(page, 'Account').getByRole('button', { name: 'Sign out' }).press('Enter');
+      await expect(page.locator('#tp[open]')).toBeVisible();
+      expect(await problems(), 'in a window').toEqual([]);
+      await message.getByRole('button', { name: /Discard.*Felix/ }).click();
+      await expect(message.locator('li')).toHaveCount(1);
+      await page.locator('#tp').getByRole('button', { name: 'Cancel' }).click();
+
+      await trouble.getByRole('button', { name: 'Try again' }).click();
+      await expect(note(page)).toHaveText('Saved');
+      await expect(trouble).toHaveCount(0);
+      await message.getByRole('button', { name: /Discard/ }).click();
+      await expect(message).toHaveCount(0);
+    });
+  }
 
   test('Sign out asks once, wipes the device and opens the sign-out address', async ({ page }) => {
     await openSettings(page);
