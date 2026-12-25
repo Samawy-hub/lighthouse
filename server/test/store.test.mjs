@@ -45,6 +45,7 @@ test('the migration makes every table of the plan', async () => {
     rule_trials: ['rule', 'day'],
     writes: ['id', 'kind', 'user_id', 'task_id', 'rule', 'trial', 'state', 'error', 'day', 'created_at', 'done_at'],
     leave_locks: ['user_id', 'day', 'write_id', 'created_at'],
+    rule_checks: ['rule', 'day', 'user_id'],
   };
   const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results;
   assert.deepEqual(tables.map((table) => table.name).sort(), Object.keys(columns).sort());
@@ -97,6 +98,8 @@ test('readStore gives everything the page needs, in one batch', async () => {
     insert('skips', { user_id: '1', day: '2026-12-19', rule: '' }),
     insert('skips', { user_id: '1', day: '2026-12-20', rule: '' }),
     insert('rule_trials', { rule: 'seen', day: '2026-12-21' }),
+    insert('rule_checks', { rule: 'seen', day: '2026-12-19', user_id: '1' }),
+    insert('rule_checks', { rule: 'seen', day: '2026-12-20', user_id: '1' }),
     insert('writes', { ...message, error: 'private text', day: '2026-12-20', done_at: NOW + 9 }),
     insert('writes', log),
     insert('writes', { ...message, id: 'w0', created_at: NOW - 1 }),
@@ -125,6 +128,7 @@ test('readStore gives everything the page needs, in one batch', async () => {
     dismissed: [{ user: '1', day: '2026-12-17' }],
     skips: [{ user: '1', day: '2026-12-20', rule: '' }],
     trials: [{ rule: 'seen', day: '2026-12-21' }],
+    checks: [{ rule: 'seen', day: '2026-12-20', user: '1' }],
     writes: [
       { id: 'w1', kind: 'message', user: '2', taskId: null, rule: 'seen', trial: true, state: 'failed', at: NOW },
       { id: 'w2', kind: 'leave_log', user: '1', taskId: 'l1', rule: null, trial: false, state: 'sent', at: NOW + 1 },

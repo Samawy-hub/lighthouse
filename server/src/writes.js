@@ -5,6 +5,7 @@
 
 import { isWorkDay } from '../../src/rules/hours.js';
 import { overlapping } from '../../src/rules/leave.js';
+import { RULES } from '../../src/rules/standing.js';
 import { addDays, cairoDay, dayStart, eachDay } from '../../src/rules/time.js';
 import { toLeave } from '../../src/data/normalize.js';
 import { clickup, ClickUpError } from './clickup.js';
@@ -23,18 +24,26 @@ const MAX_DAYS_AHEAD = 366;
 const OVERLAP_DAYS_BACK = 366;
 const MAX_DISMISS_DAYS = 21;
 const MAX_PAGES = 10;
-const PERSON_RULES = ['seen', 'unexplained', 'behind', 'stuck'];
+export const MAX_REQUESTS = 45; // Cloudflare's free plan stops a run at 50, and then the failure could not be saved
+export const PERSON_RULES = RULES.filter((rule) => rule !== 'reminder');
+
+/** `run.requests` counts what one run asks of ClickUp. */
+export function countRequest(run) {
+  if (run.requests >= MAX_REQUESTS) throw new ClickUpError('clickup_down');
+  run.requests += 1;
+}
 
 // Checks of a body. JSON can hold any type, and a pattern alone would accept ['123'].
 
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
-const isOneUser = (value) => isText(value) && isUser(value);
+export const isOneUser = (value) => isText(value) && isUser(value);
 const isOneTask = (value) => isText(value) && isTaskId(value);
-const isOneDay = (value) => isText(value) && isDay(value);
+export const isOneDay = (value) => isText(value) && isDay(value);
 const isWriteId = (value) => isText(value) && /^[A-Za-z0-9_-]{8,80}$/.test(value);
-const isRule = (rule) => PERSON_RULES.includes(rule?.name) && isOneDay(rule.day) && (rule.subject == null || isText(rule.subject));
+export const isMessageText = (value) => isText(value) && value.length <= MAX_TEXT;
+export const isRule = (rule) => RULES.includes(rule?.name) && isOneDay(rule.day) && (rule.subject == null || isText(rule.subject));
 
-async function readBody(request) {
+export async function readBody(request) {
   try {
     return (await request.json()) ?? {};
   } catch {
@@ -42,15 +51,15 @@ async function readBody(request) {
   }
 }
 
-/** A rule's own IDs are built by the server: the page may use one only for a message of that rule. */
-const isPageId = ({ id, rule }) => isWriteId(id) && (!id.startsWith('rule') || rule != null);
+/** The IDs of rules and their trials are built by the server only. */
+const isPageId = (id) => isWriteId(id) && !/^(rule|trial)/.test(id);
 
 // Results: {state, code?, link?, taskId?, days?}. `user`, `skipDay` and `unlock` are for the store only.
 
 const failed = (code, more) => ({ state: 'failed', code, ...more });
 
 /** `clickup_down` also stands for what was not expected. `bad_request` is kept for the page's own mistakes. */
-function codeOf(error) {
+export function codeOf(error) {
   if (!(error instanceof ClickUpError)) return 'clickup_down';
   return ['bad_request', 'not_found'].includes(error.code) ? 'refused' : error.code;
 }
@@ -83,6 +92,7 @@ function repeated(row, { kind, user, taskId }, now) {
 /** Runs `work` once per ID: the ID is saved before ClickUp is asked. What `work` throws came before its write. */
 async function once(env, now, write, work) {
   const row = await claimWrite(env.DB, { ...write, day: cairoDay(now), now });
+  if (row?.isTaken) return { ...failed('today'), at: now };
   if (row) return repeated(row, write, now);
   let result;
   try {
@@ -104,14 +114,21 @@ async function once(env, now, write, work) {
 
 // What is read before a write
 
-const settingsNow = async (env, config) => settingsFor(config, await readSettings(env.DB));
+export const settingsNow = async (env, config) => settingsFor(config, await readSettings(env.DB));
 
-const isShown = (settings, user) => settings.people[user]?.show === true;
+export const isShown = (settings, user) => settings.people[user]?.show === true;
+
+/** Everyone in the workspace now. */
+export async function readMembers(env, config, run = { requests: 0 }) {
+  countRequest(run);
+  const { team } = await ourTeam(await clickup(env, 'GET', '/team'), config);
+  if (!Array.isArray(team.members)) throw new ClickUpError('clickup_down');
+  return team.members.flatMap((member) => member?.user ?? []);
+}
 
 /** The person as the workspace has them now, or undefined. */
 async function readMember(env, config, user) {
-  const { team } = await ourTeam(await clickup(env, 'GET', '/team'), config);
-  return team.members.find((member) => String(member?.user?.id) === user)?.user;
+  return (await readMembers(env, config)).find(({ id }) => String(id) === user);
 }
 
 function leaveListOf(config) {
@@ -144,24 +161,32 @@ function isRightChannel(channel, expected) {
   return members.size === expected.size && [...expected].every((id) => members.has(id));
 }
 
-/** `toSelf` sends it to the owner's own chat, and `user` is then only who it is about. It never comes from a request. */
-export async function sendMessage(env, now, { id, user, text, rule = null, toSelf = false }) {
-  const isGood = isWriteId(id) && isOneUser(user) && isText(text) && text.length <= MAX_TEXT && (rule === null || isRule(rule));
+/**
+ * `toSelf` sends it to the owner's own chat, and `user` is then only who it is about. It never comes from a request.
+ * `member` is the person as the workspace has them, from a caller that has just checked that they may be written to.
+ * A rule's message to a member fails with `today` when any other message to them today counts.
+ */
+export async function sendMessage(env, now, { id, user, text, rule = null, toSelf = false, member = null, run = { requests: 0 } }) {
+  const isGood = isWriteId(id) && isOneUser(user) && isMessageText(text) && (rule === null || isRule(rule));
   if (!isGood) return { ...failed('bad_request'), at: now };
   const config = readConfig(env);
-  const trial = toSelf && user !== config.owner;
-  return once(env, now, { id, kind: 'message', user, taskId: null, rule: rule?.name ?? null, trial }, async () => {
-    if (!toSelf) {
+  const isPersonRule = PERSON_RULES.includes(rule?.name);
+  const trial = toSelf && (user !== config.owner || isPersonRule);
+  const aloneSince = isPersonRule && !trial ? dayStart(cairoDay(now)) : null;
+  return once(env, now, { id, kind: 'message', user, taskId: null, rule: rule?.name ?? null, trial, aloneSince }, async () => {
+    if (!toSelf && !member) {
       if (!isShown(await settingsNow(env, config), user)) return failed('not_monitored');
       if (!(await readMember(env, config, user))) return failed('not_monitored');
     }
     const chat = `/v3/workspaces/${config.team}/chat/channels`;
     // ClickUp opens the key owner's own chat when no user IDs are given at all.
     const toOwner = toSelf || user === config.owner;
+    countRequest(run);
     const opened = await clickup(env, 'POST', `${chat}/direct_message`, { body: toOwner ? {} : { user_ids: [user] } });
     const channel = (await parsed(opened))?.data;
     if (!isRightChannel(channel, new Set(toOwner ? [config.owner] : [config.owner, user]))) return failed('refused');
     const link = `https://app.clickup.com/${config.team}/chat/r/${channel.id}`;
+    countRequest(run);
     try {
       const body = { type: 'message', content: text, content_format: 'text/plain' };
       discard(await clickup(env, 'POST', `${chat}/${channel.id}/messages`, { body }));
@@ -224,24 +249,29 @@ export function overlapFilter(config, { from, to }) {
   return JSON.stringify([{ field_id: config.fields.leaveStart, operator: 'RANGE', value: range }]);
 }
 
-async function readLeaves(env, config, { user, from, to }) {
+/** Every task of the list that fits, or it throws. */
+export async function readAllTasks(env, run, list, query) {
+  const tasks = [];
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    countRequest(run);
+    const res = await clickup(env, 'GET', `/list/${list.id}/task`, { query: { page, ...query } });
+    const body = await parsed(res);
+    if (!Array.isArray(body?.tasks)) break;
+    tasks.push(...body.tasks);
+    if (body.last_page === true || !body.tasks.length) return tasks;
+  }
+  throw new ClickUpError('clickup_down'); // not read to the end: something could be missed
+}
+
+export async function readLeaves(env, config, { user, from, to }, run = { requests: 0 }) {
   const query = {
     subtasks: 'false',
     include_closed: 'true', // approved is a closed status
     'assignees[]': user,
     custom_fields: overlapFilter(config, { from, to }),
   };
-  const leaves = [];
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const res = await clickup(env, 'GET', `/list/${leaveListOf(config).id}/task`, { query: { page, ...query } });
-    const body = await parsed(res);
-    if (!Array.isArray(body?.tasks)) break;
-    for (const task of body.tasks) {
-      for (const leave of toLeave(task, { fields: config.fields })) leaves.push({ ...leave, task });
-    }
-    if (body.last_page === true || !body.tasks.length) return leaves;
-  }
-  throw new ClickUpError('clickup_down'); // not read to the end: an overlap could be missed
+  const tasks = await readAllTasks(env, run, leaveListOf(config), query);
+  return tasks.flatMap((task) => toLeave(task, { fields: config.fields }).map((leave) => ({ ...leave, task })));
 }
 
 function sharedDays({ from, to }, leaves) {
@@ -350,23 +380,25 @@ function areLeaveDays({ from, to }, now, settings) {
 
 // The routes
 
-const respond = (result) => (result.code === 'bad_request' ? fail('bad_request') : json(200, result));
+export const respond = (result) => (result.code === 'bad_request' ? fail('bad_request') : json(200, result));
 
-export async function postMessage(request, env, now) {
-  const { id, user, text, rule } = await readBody(request);
-  if (!isPageId({ id, rule })) return fail('bad_request');
-  return respond(await sendMessage(env, now, { id, user, text, rule: rule ?? null }));
+/** `sendRuleMessage` is handed in: rules.js is built on this file. */
+export async function postMessage(request, env, now, sendRuleMessage) {
+  const { id, user, text, rule = null } = await readBody(request);
+  if (rule !== null) return sendRuleMessage(env, now, { user, text, rule });
+  if (!isPageId(id)) return fail('bad_request');
+  return respond(await sendMessage(env, now, { id, user, text }));
 }
 
 export async function postLeaveAnswer(request, env, now) {
   const { id, taskId, answer } = await readBody(request);
-  if (!isPageId({ id }) || !isOneTask(taskId) || !['approved', 'rejected'].includes(answer)) return fail('bad_request');
+  if (!isPageId(id) || !isOneTask(taskId) || !['approved', 'rejected'].includes(answer)) return fail('bad_request');
   return respond(await answerLeave(env, now, { id, taskId, answer }));
 }
 
 export async function postLeaveLog(request, env, now) {
   const { id, user, type, from, to } = await readBody(request);
-  if (!isPageId({ id }) || !isOneUser(user) || !isText(type)) return fail('bad_request');
+  if (!isPageId(id) || !isOneUser(user) || !isText(type)) return fail('bad_request');
   const settings = await settingsNow(env, readConfig(env));
   if (!areLeaveDays({ from, to }, now, settings)) return fail('bad_request');
   return respond(await logLeave(env, now, settings, { id, user, type, from, to }));

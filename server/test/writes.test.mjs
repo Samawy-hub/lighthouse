@@ -423,6 +423,38 @@ test('sendMessage with toSelf writes to the own chat of the owner', async () => 
   assert.equal((await sendMessage(env, NOW, { id: 'press-0009', user: '', text: TEXT, toSelf: true })).code, 'bad_request');
 });
 
+test('a rule message to a member is claimed only while no other message of today counts', async () => {
+  const today = '2026-12-20';
+  const ruled = (id, more) => ({ id, user: NOUR, text: TEXT, rule: { name: 'stuck', day: today, subject: today }, ...more });
+  const send = (sent) => sendMessage(env, NOW, sent);
+  const midnight = dayStart(today);
+  const free = { kind: 'message', task_id: null, created_at: midnight };
+  await addWrite({ ...free, id: 'free-0001', state: 'failed' });
+  await addWrite({ ...free, id: 'free-0002', trial: 1 });
+  await addWrite({ ...free, id: 'free-0003', created_at: midnight - 1 });
+  await addWrite({ ...free, id: 'free-0004', user_id: OWNER });
+  await addWrite({ ...free, id: 'free-0005', kind: 'leave_log', task_id: TASK });
+  assert.equal((await send(ruled('rule-stuck-1'))).state, 'sent');
+  const before = asked.length;
+  assert.equal((await send(ruled('rule-stuck-1'))).state, 'sent', 'the same ID answers as before');
+  for (const state of ['pending', 'sent', 'unknown']) {
+    await env.DB.prepare('DELETE FROM writes').run();
+    await addWrite({ ...free, id: 'lead-0001', state });
+    assert.deepEqual(await send(ruled('rule-stuck-2')), { state: 'failed', code: 'today', at: NOW }, state);
+    assert.equal((await rows('writes')).length, 1, 'nothing is saved');
+  }
+  assert.equal(asked.length, before);
+
+  // These are claimed whatever came before.
+  replies[OPEN] = { data: { id: CHANNEL } };
+  const lead = await ok('message', message());
+  const trial = await send(ruled('trial-rule-stuck-1', { toSelf: true }));
+  await addWrite({ ...free, id: 'lead-0002', user_id: OWNER });
+  const reminder = await send(ruled('rule-reminder-2', { user: OWNER, toSelf: true, rule: { name: 'reminder', day: today, subject: today } }));
+  const log1 = await ok('leave/log', log({ id: 'press-0008' }));
+  assert.deepEqual([lead, trial, reminder, log1].map(({ state }) => state), ['sent', 'sent', 'sent', 'sent']);
+});
+
 test('a message to the owner in person opens their own chat, by naming nobody', async () => {
   for (const [i, more] of [{}, { members: [{ id: Number(OWNER) }] }].entries()) {
     asked = [];
@@ -450,6 +482,10 @@ test('a rule ID from the page needs a well-formed rule', async () => {
     message({ id, rule: { ...rule, subject: 5 } }),
   ]);
   assert.deepEqual(asked, []);
+  const rules = { on: true, behind: { on: true, weekday: 0 } };
+  const people = { [NOUR]: { show: true, nameAr: 'نور', form: 'f' } };
+  await env.DB.prepare('UPDATE settings SET body = ?').bind(JSON.stringify({ people, rules })).run();
+  await env.DB.prepare("INSERT INTO rule_trials (rule, day) VALUES ('behind', '2026-12-13')").run();
   assert.equal((await ok('message', message({ id, rule }))).state, 'sent');
   assert.equal((await rows('writes'))[0].rule, 'behind');
 });
