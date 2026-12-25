@@ -8,14 +8,17 @@ import Panel from '../parts/Panel.jsx';
 import Photo from '../parts/Photo.jsx';
 import { formatHM } from '../parts/format.js';
 import { buildAxis, segmentMinutes } from './axis.js';
+import { buildListStatusColors } from './helpers.js';
 import Hero from './Hero.jsx';
 import People from './People.jsx';
 import Unexplained from './Unexplained.jsx';
 import Ready from './Ready.jsx';
 import Coming from './Coming.jsx';
 import Stuck from './Stuck.jsx';
+import StuckList from './StuckList.jsx';
 import Projects from './Projects.jsx';
 import Services from './Services.jsx';
+import ServiceList from './ServiceList.jsx';
 
 const LOAD_STEPS = [
   ['store', 'settings'],
@@ -43,90 +46,97 @@ function useMediaMatches(query) {
   return matches;
 }
 
-function ListPanel({ panel, team, teamLoaded, books }) {
+function ListPanel({ panel, team, teamLoaded }) {
   const open = panel?.kind === 'list';
   const name = open ? panel.name : null;
+  const isWide = name === 'stuck' || name === 'services';
 
-  let title = '';
-  let body = null;
+  let content = null;
 
-  if (name === 'not-started') {
-    if (!teamLoaded) {
-      title = 'Not started, ?';
-      body = <p className="mut sm">People didn&apos;t load.</p>;
-    } else {
-      const list = team.filter((p) => p.state === 'none' && p.red);
-      title = `Not started, ${list.length}`;
-      body =
-        list.length > 0 ? (
-          <ul className="sl">
-            {list.map((p) => (
-              <li key={p.id}>
-                <Photo person={p} size={30} />
-                <div>
-                  <button type="button" className="wh" onClick={() => openPerson(p.id)}>
-                    <b>{p.name}</b>
-                  </button>
-                  <p>No timer started today</p>
-                </div>
-                <span className="bad">Not started</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mut sm">Everyone has started.</p>
-        );
-    }
-  } else if (name === 'behind') {
-    if (!teamLoaded) {
-      title = 'Behind this week, ?';
-      body = <p className="mut sm">People didn&apos;t load.</p>;
-    } else {
-      const list = team
-        .filter((p) => p.state !== 'leave' && p.week?.behind > 0)
-        .sort((a, b) => (b.week?.behind || 0) - (a.week?.behind || 0));
-      title = `Behind this week, ${list.length}`;
-      body =
-        list.length > 0 ? (
-          <ul className="sl">
-            {list.map((p) => (
-              <li key={p.id}>
-                <Photo person={p} size={30} />
-                <div>
-                  <button type="button" className="wh" onClick={() => openPerson(p.id)}>
-                    <b>{p.name}</b>
-                  </button>
-                  <p>
-                    {formatHM(p.week?.done ?? null)} of {formatHM(p.week?.target ?? null)} this week
-                  </p>
-                </div>
-                <span className="bad">{formatHM(p.week?.behind ?? null)} behind</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mut sm">Everyone is on track.</p>
-        );
-    }
-  } else if (name === 'stuck') {
-    const count = books?.stuck ? books.stuck.length : '?';
-    title = `Stuck books, ${count}`;
-    body = <p className="hint">Stuck book details arrive in the next step.</p>;
+  if (name === 'stuck') {
+    content = <StuckList onClose={closePanel} />;
   } else if (name === 'services') {
-    const count = books?.needUs ?? '?';
-    title = `Services that need us, ${count}`;
-    body = <p className="hint">Service list details arrive in the next step.</p>;
+    content = <ServiceList onClose={closePanel} />;
+  } else if (open) {
+    let title = '';
+    let body = null;
+
+    if (name === 'not-started') {
+      if (!teamLoaded) {
+        title = 'Not started, ?';
+        body = <p className="mut sm">People didn&apos;t load.</p>;
+      } else {
+        const list = team.filter((p) => p.state === 'none' && p.red);
+        title = `Not started, ${list.length}`;
+        body =
+          list.length > 0 ? (
+            <ul className="sl">
+              {list.map((p) => (
+                <li key={p.id}>
+                  <Photo person={p} size={30} />
+                  <div>
+                    <button type="button" className="wh" onClick={() => openPerson(p.id)}>
+                      <b>{p.name}</b>
+                    </button>
+                    <p>No timer started today</p>
+                  </div>
+                  <span className="bad">Not started</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mut sm">Everyone has started.</p>
+          );
+      }
+    } else if (name === 'behind') {
+      if (!teamLoaded) {
+        title = 'Behind this week, ?';
+        body = <p className="mut sm">People didn&apos;t load.</p>;
+      } else {
+        const list = team
+          .filter((p) => p.state !== 'leave' && p.week?.behind > 0)
+          .sort((a, b) => (b.week?.behind || 0) - (a.week?.behind || 0));
+        title = `Behind this week, ${list.length}`;
+        body =
+          list.length > 0 ? (
+            <ul className="sl">
+              {list.map((p) => (
+                <li key={p.id}>
+                  <Photo person={p} size={30} />
+                  <div>
+                    <button type="button" className="wh" onClick={() => openPerson(p.id)}>
+                      <b>{p.name}</b>
+                    </button>
+                    <p>
+                      {formatHM(p.week?.done ?? null)} of {formatHM(p.week?.target ?? null)} this week
+                    </p>
+                  </div>
+                  <span className="bad">{formatHM(p.week?.behind ?? null)} behind</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mut sm">Everyone is on track.</p>
+          );
+      }
+    }
+
+    content = (
+      <>
+        <div className="rw2 dt">
+          <h2 id="tph">{title}</h2>
+          <button type="button" className="bt" data-close="1" onClick={closePanel}>
+            Close
+          </button>
+        </div>
+        {body}
+      </>
+    );
   }
 
   return (
-    <Panel open={open} onClose={closePanel} kind="list" labelledBy="tph">
-      <div className="rw2 dt">
-        <h2 id="tph">{title}</h2>
-        <button type="button" className="bt" data-close="1" onClick={closePanel}>
-          Close
-        </button>
-      </div>
-      {body}
+    <Panel open={open} onClose={closePanel} kind="list" wide={isWide} labelledBy="tph">
+      {content}
     </Panel>
   );
 }
@@ -142,17 +152,7 @@ export default function Today() {
   const tomorrowStart = dayStart(addDays(today, 1));
   const isOff = !isWorkDay(today, settings);
 
-  const listStatusColors = useMemo(() => {
-    const map = new Map();
-    for (const [listKey, meta] of Object.entries(data?.lists || {})) {
-      for (const s of meta?.statuses || []) {
-        if (s?.status && s?.color) {
-          map.set(`${listKey}\0${s.status.toLowerCase()}`, s.color);
-        }
-      }
-    }
-    return map;
-  }, [data?.lists]);
+  const listStatusColors = useMemo(() => buildListStatusColors(data?.lists), [data?.lists]);
 
   const serviceKeys = useMemo(() => {
     const set = new Set();
@@ -319,7 +319,7 @@ export default function Today() {
         <Services active={lowTab === 'svc'} />
       </section>
 
-      <ListPanel panel={panel} team={safeTeam} teamLoaded={teamLoaded} books={books} />
+      <ListPanel panel={panel} team={safeTeam} teamLoaded={teamLoaded} />
     </>
   );
 }

@@ -1,0 +1,81 @@
+/* Styles for Today's lower panels and full list dialogs not present in app.css */
+
+#svl {
+  flex: 0 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 24px 16px;
+}
+
+#svl .sl li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+
+.sfs.sfs-sv {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.rw .ln .mt .tag + .tag {
+  margin-inline-start: 0;
+}
+
+.sv-rec {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  background: color-mix(in srgb, var(--break) 11%, var(--sf));
+  border-bottom: 1px solid color-mix(in srgb, var(--break) 32%, var(--sf));
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.sv-rec .ic {
+  color: var(--break);
+  flex: none;
+}
+
+#tp .sv-rec {
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--break) 32%, var(--sf));
+  border-radius: 10px;
+}
+
+.pn.stale {
+  color: var(--mut);
+}
+
+.pn.stale .st,
+.pn.stale .ac {
+  filter: grayscale(1);
+  opacity: 0.85;
+}
+
+.pn.stale .bad {
+  color: var(--mut);
+}
+
+.pn.stale .mx i {
+  background: var(--off) !important;
+}
+
+.pn .sk-rows {
+  padding: 16px 20px;
+  display: grid;
+  gap: 14px;
+}
+
+@media (max-width: 640px) {
+  #svl {
+    padding: 0 16px 16px;
+  }
+
+  .sv-rec {
+    padding-inline: 16px;
+  }
+
+  .rw .who {
+    flex-wrap: wrap;
+  }
+}

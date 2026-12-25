@@ -155,6 +155,12 @@ test.describe('Today: blue panel, counters, people, feed, search, filters, panel
     await page.click('.hero .k button[data-go="stuck"]');
     await expect(page).toHaveURL(/\?list=stuck$/);
     await expect(page.locator('#tp[open]')).toBeVisible();
+    await expect(page.locator('#tp #tph')).toHaveCount(1);
+    await expect(page.locator('#tp [data-close]')).toHaveCount(1);
+    // The counter counts what got stuck today, so its list starts there. A reload shows everything.
+    await expect(page.locator('#tp .tdy:visible')).toHaveAttribute('aria-pressed', 'true');
+    await page.reload();
+    await expect(page.locator('#tp .tdy:visible')).toHaveAttribute('aria-pressed', 'false');
     await page.click('#tp [data-close]');
     await expect(page.locator('#tp[open]')).toHaveCount(0);
 

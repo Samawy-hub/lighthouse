@@ -239,9 +239,7 @@ export default function Card({
                     </span>
                   ) : null}
                   {tags.map((tag) => (
-                    <span key={tag} className="tag">
-                      {tag}
-                    </span>
+                    <Text key={tag} className="tag" text={tag} />
                   ))}
                 </div>
               ) : null}

@@ -1,0 +1,36 @@
+/* Whole-page stale (old data) styling applied when html[data-stale="1"] is set by Notes */
+
+html[data-stale="1"] .cd:not(:has(.tl.lv)) {
+  --c: var(--off) !important;
+}
+
+html[data-stale="1"] .cd:not(:has(.tl.lv)) .pl {
+  color: var(--off);
+  background: color-mix(in srgb, var(--off) 11%, var(--sf));
+}
+
+html[data-stale="1"] .cd:not(:has(.tl.lv)) .pl .dot {
+  background: var(--off);
+}
+
+html[data-stale="1"] .cd:not(:has(.tl.lv)) .rn {
+  background: conic-gradient(var(--off) var(--p), var(--tr) 0);
+}
+
+html[data-stale="1"] .lo .pn {
+  color: var(--mut);
+}
+
+html[data-stale="1"] .lo .pn .st,
+html[data-stale="1"] .lo .pn .ac {
+  filter: grayscale(1);
+  opacity: 0.85;
+}
+
+html[data-stale="1"] .lo .pn .bad {
+  color: var(--mut);
+}
+
+html[data-stale="1"] .lo .pn .mx i {
+  background: var(--off) !important;
+}
