@@ -35,6 +35,10 @@ const INTERVALS = {
   members: 3_600_000,
 };
 
+/** How often a source is read anew. What changed in ClickUp is asked every minute, and brings every list up to date. */
+export const readEvery = (name) => (LIST_KINDS.includes(name) ? INTERVALS.changes : INTERVALS[name]);
+
+const AWAKE_MS = 2 * 60_000;
 const MAX_IN_FLIGHT = 4;
 const MAX_BACKOFF_MS = 300_000;
 const CHANGES_LOOKBACK_MS = 5 * 60_000;
@@ -156,6 +160,11 @@ export function readLeave() {
   current?.readLeave();
 }
 
+/** Reads what is due for 2 minutes although the tab is hidden. True when that begins now. */
+export function wake() {
+  return current?.wake() ?? false;
+}
+
 export function createSources({
   api,
   device,
@@ -168,6 +177,7 @@ export function createSources({
 }) {
   let started = false;
   let visible = Boolean(isVisible());
+  let awakeUntil = 0; // until when a hidden tab reads, see wake
   let gen = 0;
   let hydrated = false;
   let storeBootstrapped = false;
@@ -269,8 +279,10 @@ export function createSources({
     }
   }
 
+  const canRead = () => visible || now() < awakeUntil;
+
   function canRunRequest(myGen, isClickUp) {
-    if (!started || myGen !== gen || !visible || signedOut) return false;
+    if (!started || myGen !== gen || !canRead() || signedOut) return false;
     if (now() < slowDownUntil) return false;
     if (isClickUp && keyRefused) return false;
     return true;
@@ -345,7 +357,7 @@ export function createSources({
     if (!storeBootstrapped || monitoredUsers().every((id) => shownBefore.includes(id))) return;
     shownEdits += 1;
     for (const job of USER_JOBS) nextDue[job] = now();
-    if (started && visible) schedule();
+    if (started && canRead()) schedule();
   }
 
   function listsOfKind(kind) {
@@ -893,13 +905,16 @@ export function createSources({
       }
     }
 
+    // After a long gap this look does not reach back to the last reading, so only a full read makes the list new.
+    const isUpToDate = (kind) => fullReadOk[kind] && status[kind].at >= since;
+
     const at = now();
     lastChangesAt = lookStartedAt;
     failures.changes = 0;
     nextDue.changes = at + INTERVALS.changes;
 
     for (const kind of LIST_KINDS) {
-      if (kind !== 'books' && fullReadOk[kind]) {
+      if (kind !== 'books' && isUpToDate(kind)) {
         status[kind] = { at: lookStartedAt, state: 'ok', code: null };
       }
     }
@@ -916,7 +931,7 @@ export function createSources({
       try {
         await fetchSinceForIds(myGen, needSince);
         if (!started || myGen !== gen) return;
-        if (fullReadOk.books) {
+        if (isUpToDate('books')) {
           status.books = { at: lookStartedAt, state: 'ok', code: null };
         }
       } catch (err) {
@@ -924,7 +939,7 @@ export function createSources({
         const code = typeof err?.code === 'string' ? err.code : 'clickup_down';
         status.books = { at: status.books.at, state: 'failed', code };
       }
-    } else if (fullReadOk.books) {
+    } else if (isUpToDate('books')) {
       status.books = { at: lookStartedAt, state: 'ok', code: null };
     }
 
@@ -1041,13 +1056,15 @@ export function createSources({
 
   function schedule() {
     clearTick();
-    if (!started || !visible || signedOut) return;
+    if (!started || !canRead() || signedOut) return;
 
     const myGen = gen;
+    const readsUntil = visible ? Infinity : awakeUntil; // no timer for later than this
     const t = now();
     rolloverDayIfNeeded(t);
 
     if (t < slowDownUntil) {
+      if (slowDownUntil >= readsUntil) return;
       tickTimerId = setTimer(() => {
         tickTimerId = null;
         if (started && myGen === gen) schedule();
@@ -1067,7 +1084,7 @@ export function createSources({
       }
     }
 
-    if (earliest < Infinity && tickTimerId == null && started && visible && !signedOut) {
+    if (earliest < readsUntil && tickTimerId == null && started && canRead() && !signedOut) {
       tickTimerId = setTimer(() => {
         tickTimerId = null;
         if (started && myGen === gen) schedule();
@@ -1184,6 +1201,7 @@ export function createSources({
   function stop() {
     if (!started) return;
     started = false;
+    awakeUntil = 0;
     gen += 1;
     clearTick();
     active.clear();
@@ -1194,6 +1212,7 @@ export function createSources({
     const v = Boolean(nextVisible);
     if (v === visible) return;
     visible = v;
+    awakeUntil = 0;
     if (!visible) {
       clearTick();
       drainQueue();
@@ -1208,6 +1227,13 @@ export function createSources({
       }
     }
     schedule();
+  }
+
+  function wakeHere() {
+    if (!started || signedOut || canRead()) return false;
+    awakeUntil = now() + AWAKE_MS;
+    schedule();
+    return true;
   }
 
   function retry() {
@@ -1233,7 +1259,7 @@ export function createSources({
       }
     }
     emit();
-    if (started && visible) schedule();
+    if (started && canRead()) schedule();
   }
 
   function snapshot() {
@@ -1253,7 +1279,7 @@ export function createSources({
   function readStoreHere() {
     storeAsks += 1;
     nextDue.store = now();
-    if (started && visible) schedule();
+    if (started && canRead()) schedule();
   }
 
   function readLeaveHere() {
@@ -1269,6 +1295,7 @@ export function createSources({
     },
     stop,
     visibility,
+    wake: wakeHere,
     retry,
     snapshot,
     applySettings: applySettingsHere,

@@ -232,10 +232,11 @@ test.describe('Leaves', () => {
     await openLeaves(page, { size: PHONE });
     const cal = page.locator('#cal.ag');
     await expect(cal.locator('h3')).toHaveText(['Next week', 'Sun 3 to Thu 7 Jan']);
-    const text = await plain(cal);
-    expect(text).toContain('Tessa Holt Tue 29 to Thu 31 Dec Without Cause, waiting 3 days');
-    expect(text).toContain('Felix Grant Wed 30 Dec Home 1 day');
-    expect(text).toContain('Winter Holiday Thu 7 Jan Holiday');
+    // Leave and days at home are read apart, so either can come first.
+    const shows = (words) => expect.poll(() => plain(cal)).toContain(words);
+    await shows('Tessa Holt Tue 29 to Thu 31 Dec Without Cause, waiting 3 days');
+    await shows('Felix Grant Wed 30 Dec Home 1 day');
+    await shows('Winter Holiday Thu 7 Jan Holiday');
   });
 
   for (const [name, size, home, later] of [

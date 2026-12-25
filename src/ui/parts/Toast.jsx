@@ -2,15 +2,20 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { discard, hold, resume, sendNow, undo } from '../../data/outbox.js';
-import { readLeave, readStore } from '../../data/sources.js';
+import { discard, hold, queue, resume, sendNow, undo } from '../../data/outbox.js';
+import { readLeave, readStore, wake } from '../../data/sources.js';
+import { preparedMessages } from '../../model/team.js';
+import { ruleDue } from '../../rules/standing.js';
 import { cairoDay } from '../../rules/time.js';
 import { useModel } from '../useModel.js';
 import Photo, { PhotoStack } from './Photo.jsx';
 import { formatDayShort, formatNames } from './format.js';
-import { queueFrom, settle, takeKeyboardPress, useWriting } from './writing.js';
+import {
+  isRuleDataRecent, lastRuleMessage, PAGE_RULES, queueFrom, RULE_REASONS, ruleAction, settle, takeKeyboardPress, useWriting,
+} from './writing.js';
 
 const SENT_MS = 2500;
+const WAKE_EVERY_MS = 5 * 60_000;
 
 /** Where toasts stand, one above the other. The one of Settings stands here too. */
 export const toastPlace = document.createElement('div');
@@ -65,6 +70,20 @@ const ANSWER_WORDS = {
   }),
 };
 
+/** A rule's message on its first day: the server sends it to the lead, not to the member. */
+const TRIAL_WORDS = {
+  doing: () => 'Sending to you only, first day…',
+  done: () => 'Sent to you only, first day',
+  failed: (names) => `Not sent to you, about ${names}`,
+  unknown: (names) => `Not sure it was sent to you, about ${names}`,
+  nothing: 'Nothing was sent.',
+  link: 'Open the chat',
+  lines: (items) => [`Meant for ${namesOf(items)}`, ...(items.length > 1 ? [] : [items[0].body.text])],
+  now: 'Send now',
+  nowLabel: (name) => `Send now to you only, about ${name}`,
+  discardLabel: (name) => `Discard the message about ${name}`,
+};
+
 const WORDS = {
   leave_log: leaveWords({
     doing: 'Logging leave',
@@ -101,12 +120,16 @@ const REASONS = {
 
 const namesOf = (items) => formatNames(items.map((item) => item.label));
 const isLeave = (item) => item.kind === 'leave_answer' || item.kind === 'leave_log';
-const wordsOf = (item) => (item.kind === 'leave_answer' ? ANSWER_WORDS[item.after?.words] : WORDS[item.kind]) ?? WORDS.message;
+const wordsOf = (item) => {
+  if (item.after?.trial) return TRIAL_WORDS;
+  return (item.kind === 'leave_answer' ? ANSWER_WORDS[item.after?.words] : WORDS[item.kind]) ?? WORDS.message;
+};
 // `group` is one press for several people, `pair` a leave action and the message that follows it.
 const keyOf = (item) => item.after?.group ?? item.after?.pair ?? item.id;
 const hasDraft = (item) => Boolean(item.after?.draft || item.after?.next?.after?.draft);
 
 function reasonOf(item) {
+  if (RULE_REASONS[item.why]) return RULE_REASONS[item.why];
   if (item.code === 'already_logged') {
     const days = item.days?.length ? formatNames(item.days.map(formatDayShort)) : 'these days';
     return `There is already leave or a request on ${days}.`;
@@ -122,14 +145,22 @@ function oldMessageDay({ kind, after }, now) {
   return kind === 'leave_log' && after.next && after.written < cairoDay(now) ? after.written : null;
 }
 
+/** The day of a rule's message, when that day is over: the server refuses it then. */
+function oldRuleDay({ body }, now) {
+  return body.rule && body.rule.day < cairoDay(now) ? body.rule.day : null;
+}
+
 /** Whether ClickUp's leave is not what the page shows. */
 const isLeaveChanged = (item) =>
   isLeave(item) && (item.state !== 'failed' || ['not_waiting', 'already_logged'].includes(item.code));
 
+/** A rule's message that went by itself from another device first. Nobody has to know. */
+const isSentElsewhere = (item) => Boolean(item.after?.auto) && item.why === 'today';
+
 /** The one thing to show: {mode, key, items, more}. What can still be undone comes first, then what went wrong. */
 function pickView({ waiting, unsent, results }, closed) {
   const groups = new Map();
-  for (const item of [...results.filter((result) => !closed.has(result.id)), ...waiting]) {
+  for (const item of [...results.filter((one) => !closed.has(one.id) && !isSentElsewhere(one)), ...waiting]) {
     groups.set(keyOf(item), [...(groups.get(keyOf(item)) ?? []), item]);
   }
   const all = [...groups].map(([key, items]) => ({ key, items, has: (state) => items.some((item) => item.state === state) }));
@@ -160,7 +191,9 @@ function seat() {
 /** Back to the button the message came from, or the nearest thing that is still there. */
 function focusSlot(items) {
   const { person, book, group, pair, request } = items[0]?.after ?? {};
+  const rule = items[0]?.body?.rule?.name;
   const wanted = [
+    rule && `[data-rm="${CSS.escape(`${rule}|${person}`)}"] button`,
     request && `[data-rq="${CSS.escape(request)}"] button`,
     pair && `[data-lv="${CSS.escape(person)}"] button`,
     pair && '#ux button',
@@ -181,7 +214,38 @@ function focusSlot(items) {
   }
 }
 
+/**
+ * Behind and Stuck by themselves: any open screen sends them at their time, each once. What the server answers is final.
+ * Never from old data, because the server does not check them again: a hidden tab first reads anew.
+ */
+function useRulesByThemselves() {
+  const { now, data, status, settings, team, books } = useModel();
+  const { off, outbox } = useWriting();
+  const wokenAt = useRef(0);
+
+  useEffect(() => {
+    const at = Date.now(); // `now` can be from before the device slept
+    const trialDay = (rule) => data?.store?.trials?.find((row) => row.rule === rule)?.day;
+    const due = PAGE_RULES.filter(
+      (rule) => settings.rules[rule].mode === 'auto' && ruleDue(rule, at, settings, trialDay(rule)) === 'due',
+    );
+    const ready = due.filter((rule) => isRuleDataRecent(rule, status, at));
+    // Also when nobody is prepared: someone may be behind or stuck only since the last reading.
+    if (ready.length < due.length && at - wokenAt.current >= WAKE_EVERY_MS && wake()) wokenAt.current = at;
+    if (off || ready.length === 0) return;
+    for (const { rule, user, text, why } of preparedMessages(team, books, data, settings, at)) {
+      if (!ready.includes(rule) || user === null || why || lastRuleMessage(outbox, rule, user, at)) continue;
+      // Left unsent today: the toast asks the lead about it.
+      if (outbox.unsent.some(({ body }) => body.user === user && body.rule?.name === rule && body.rule.day === cairoDay(at))) continue;
+      const person = team.find((one) => one.id === user);
+      const group = `${rule}-${cairoDay(at)}`;
+      sendNow(queue(ruleAction(person, rule, text, { store: data.store, settings, now: at }, { group, auto: true })));
+    }
+  }, [now, data, status, settings, team, books, off, outbox]);
+}
+
 export default function Toast() {
+  useRulesByThemselves();
   const { team } = useModel();
   const { now, off, outbox } = useWriting();
   const { waiting, results } = outbox;
@@ -331,17 +395,21 @@ export default function Toast() {
                 {oldMessageDay(item, now) ? (
                   <p>The message is from {formatDayShort(oldMessageDay(item, now))} and will not be sent.</p>
                 ) : null}
-                <button
-                  type="button"
-                  aria-label={wordsOf(item).nowLabel(item.label)}
-                  aria-disabled={off ? 'true' : undefined}
-                  title={off ?? undefined}
-                  onClick={() => {
-                    if (!off) sendNow(item.id, { alone: oldMessageDay(item, Date.now()) !== null });
-                  }}
-                >
-                  {wordsOf(item).now}
-                </button>
+                {oldRuleDay(item, now) ? (
+                  <p>From {formatDayShort(oldRuleDay(item, now))}, so it can no longer be sent.</p>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={wordsOf(item).nowLabel(item.label)}
+                    aria-disabled={off ? 'true' : undefined}
+                    title={off ?? undefined}
+                    onClick={() => {
+                      if (!off) sendNow(item.id, { alone: oldMessageDay(item, Date.now()) !== null });
+                    }}
+                  >
+                    {wordsOf(item).now}
+                  </button>
+                )}
                 <button type="button" aria-label={wordsOf(item).discardLabel(item.label)} onClick={() => discard(item.id)}>
                   Discard
                 </button>
@@ -353,7 +421,8 @@ export default function Toast() {
     );
   } else if (mode === 'wrong') {
     const reasons = [...new Set(failed.map(reasonOf))];
-    const canTry = failed.length > 0 && failed.every((item) => !FINAL_CODES.includes(item.code));
+    // A rule's message is offered again on Today, if it can still go.
+    const canTry = failed.length > 0 && failed.every((item) => !item.body.rule && !FINAL_CODES.includes(item.code));
     content = (
       <>
         <PhotoStack people={[...failed, ...unknown].map(personOf).slice(0, 3)} size={32} />

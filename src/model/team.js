@@ -54,13 +54,15 @@
  * }
  */
 
-import { cairoDay, dayStart, addDays, weekday, weekStart, eachDay } from '../rules/time.js';
+import { cairoDay, cairoMinutes, dayStart, addDays, weekday, weekStart, eachDay } from '../rules/time.js';
 import { DEFAULT_SETTINGS } from '../rules/settings.js';
 import { isWorkDay, dayShare, weekTarget, minutesByDay, behind } from '../rules/hours.js';
 import { liveState } from '../rules/live.js';
 import { openStatuses } from '../rules/stuck.js';
 import { serviceStage, findProject } from '../rules/services.js';
-import { leaveDaysOf } from '../rules/leave.js';
+import { leaveDaysOf, overlapping, unexplained } from '../rules/leave.js';
+import { messageFor } from '../rules/messages.js';
+import { mayWrite, messagesTo, ruleDue, ruleSubject, RULES } from '../rules/standing.js';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -515,5 +517,171 @@ export function lastWeekModel(data, settings, now) {
         })),
       },
     };
+  });
+}
+
+// The standing rules, as the page shows them
+
+const MINUTE = 60_000;
+const PERSON_RULES = RULES.filter((rule) => rule !== 'reminder');
+const SERVER_RULES = ['seen', 'unexplained', 'reminder']; // by itself, these are the server's
+const CLIENT_STAGES = ['send', 'client', 'reply'];
+
+const trialDayOf = (rule, store) => store.trials?.find((row) => row.rule === rule)?.day ?? null;
+const isBySelf = (rule, s) => rule === 'reminder' || s.rules[rule].mode === 'auto';
+const isOnLeave = (user, day, data, s) => leaveDaysOf(user, data.leaves, s).has(day);
+/** Leave that is approved or waiting. */
+const hasLeave = (user, day, data) => overlapping({ user, from: day, to: day }, data.leaves).length > 0;
+const isOfToday = (write, rule, now) =>
+  write.kind === 'message' && write.rule === rule && cairoDay(write.at) === cairoDay(now);
+
+/** Whether the book became stuck since the previous working day's run, and not only that this is seen today. */
+function isNewlyStuck({ info, since }, user, store, s, now) {
+  const today = cairoDay(now);
+  if (info.stuckSince === today) return true;
+  const before = ruleSubject('unexplained', today, s); // the previous working day
+  if (!before || info.stuckSince < before) return false;
+  const ranAt = dayStart(before) + s.rules.stuck.at * MINUTE;
+  if (Math.max(dayStart(info.stuckSince), since ?? 0) <= ranAt) return false;
+  // A book that only moved on that afternoon may have been in that day's message already.
+  return info.stuckSince > before
+    || !store.writes.some((write) => write.user === user && write.rule === 'stuck' && cairoDay(write.at) === before);
+}
+
+/** Who a rule is about at this moment, whatever the limits say: [{rule, user, text, books?}]. Nobody when something is missing. */
+function ruleItems(rule, team, books, data, s, now) {
+  if (!Array.isArray(data.leaves)) return [];
+  const { store } = data;
+  const today = cairoDay(now);
+  const fill = (key, user, values) => messageFor(key, s.people[user], values, now, s).text;
+  const known = team.filter(({ state }) => state !== null);
+
+  if (rule === 'seen') {
+    return known
+      .filter(({ id, state }) => state === 'none' && !hasLeave(id, today, data))
+      .map(({ id }) => {
+        const before = messagesTo(id, store.writes).filter((write) => write.rule === 'seen').length;
+        return { rule, user: id, text: fill(before % 2 ? 'seenB' : 'seenA', id, {}) };
+      });
+  }
+
+  if (rule === 'unexplained') {
+    const day = ruleSubject(rule, today, s);
+    const users = known.map(({ id }) => id).filter((id) => !hasLeave(id, today, data));
+    const timers = users.map((id) => data.running[id]).filter(Boolean);
+    const minutes = minutesByDay([...data.entries, ...timers], now);
+    const done = Object.fromEntries(users.map((id) => [id, minutes[id] ?? {}]));
+    const wasAsked = (user) =>
+      messagesTo(user, store.writes).some((write) => write.rule === rule && String(write.id).endsWith(`-${day}`));
+    return unexplained({ users, today, done, leaves: data.leaves, dismissed: store.dismissed }, s)
+      .filter((one) => one.day === day && !wasAsked(one.user))
+      .map(({ user }) => ({ rule, user, text: fill(rule, user, { day }) }));
+  }
+
+  if (rule === 'behind') {
+    return known
+      .filter(({ state, week }) => state !== 'leave' && state !== 'off' && week?.behind > s.rules.behind.over)
+      .map(({ id, week }) => ({ rule, user: id, text: fill(rule, id, { minutes: week.behind }) }));
+  }
+
+  const isThere = ({ id, shown }) => shown && team.some((person) => person.id === id) && !isOnLeave(id, today, data, s);
+  const own = new Map();
+  const shared = [];
+  for (const item of books?.stuck ?? []) {
+    if (item.list.kind === 'services' && CLIENT_STAGES.includes(serviceStage(item.task))) continue;
+    if (!isNewlyStuck(item, item.people[0]?.id, store, s, now)) continue;
+    const people = item.people.filter(isThere);
+    if (people.length === 0) continue;
+    if (item.people.length > 1) shared.push({ rule, user: null, text: '', books: [{ ...item, people }] });
+    else own.set(people[0].id, [...(own.get(people[0].id) ?? []), item]);
+  }
+  const mine = [...own].map(([user, items]) => {
+    const lines = items.map(({ task, list, info, status, action }) => ({
+      title: task.name, why: info.why, days: info.days, due: task.due, step: list.kind === 'services' ? action : status,
+    }));
+    return { rule, user, text: fill(rule, user, { books: lines }), books: items };
+  });
+  return [...mine, ...shared];
+}
+
+/** What became of this rule's message today ('sent', 'failed', 'unknown'), else a `why` of mayWrite, or null. */
+export function whyNotNow(rule, user, data, s, now) {
+  const { writes, skips } = data.store;
+  const own = writes.findLast((write) => write.user === user && isOfToday(write, rule, now));
+  if (own) return ['sent', 'failed'].includes(own.state) ? own.state : 'unknown';
+  const may = mayWrite({ user, now, rule, writes, skips, s });
+  return may.ok ? null : may.why;
+}
+
+/**
+ * The messages the page may send now → [{rule, user, text, books?, why?}]
+ *   `why` is there when it may not be sent (see whyNotNow). `user` is null for a book of two people: its `people` are those to
+ *   choose from. What the server sends by itself is left out, unless the person can't be written to at all.
+ */
+export function preparedMessages(team, books, data, settings, now) {
+  if (!data?.store || !Array.isArray(team)) return [];
+  const s = settings || DEFAULT_SETTINGS;
+  const named = new Set();
+  const out = [];
+  for (const rule of PERSON_RULES) {
+    const due = ruleDue(rule, now, s, trialDayOf(rule, data.store));
+    const bySelf = isBySelf(rule, s);
+    if (due === 'no' || (bySelf && due === 'missed')) continue;
+    for (const item of ruleItems(rule, team, books, data, s, now)) {
+      if (item.user === null) {
+        const people = item.books[0].people.filter(({ id }) => whyNotNow(rule, id, data, s, now) !== 'skipped');
+        if (people.length) out.push({ ...item, books: [{ ...item.books[0], people }] });
+        continue;
+      }
+      if (named.has(item.user)) continue;
+      const why = whyNotNow(rule, item.user, data, s, now);
+      if (why === 'sent' || why === 'skipped') continue;
+      named.add(item.user);
+      if (bySelf && SERVER_RULES.includes(rule) && why !== 'week' && why !== 'form') continue;
+      out.push(why ? { ...item, why } : item);
+    }
+  }
+  return out;
+}
+
+/** `now` moved to the time of the rule. */
+const timeOf = (rule, s, now) => now + (s.rules[rule].at - cairoMinutes(now)) * MINUTE;
+
+/** The rules that write to people later today, the first one first. None before the working day starts. */
+export function laterRules(store, s, now) {
+  const minutes = cairoMinutes(now);
+  if (minutes < s.hours.from) return [];
+  return PERSON_RULES
+    .filter((rule) => minutes < s.rules[rule].at && ruleDue(rule, timeOf(rule, s, now), s, trialDayOf(rule, store)) === 'due')
+    .sort((a, b) => s.rules[a].at - s.rules[b].at);
+}
+
+/** Who a rule may write to later today → [{rule, user, at}], `at` in minutes of the day. */
+export function comingMessages(team, books, data, settings, now) {
+  if (!data?.store || !Array.isArray(team)) return [];
+  const s = settings || DEFAULT_SETTINGS;
+  const out = [];
+  for (const rule of laterRules(data.store, s, now)) {
+    for (const { user } of ruleItems(rule, team, books, data, s, now)) {
+      if (user === null || out.some((one) => one.user === user)) continue;
+      if (whyNotNow(rule, user, data, s, timeOf(rule, s, now)) === null) out.push({ rule, user, at: s.rules[rule].at });
+    }
+  }
+  return out;
+}
+
+/** The rules that should have written by themselves today and did not run → [rule]. */
+export function missedRules(team, books, data, settings, now) {
+  if (!data?.store || !Array.isArray(team)) return [];
+  const s = settings || DEFAULT_SETTINGS;
+  const { store } = data;
+  return RULES.filter((rule) => {
+    if (!isBySelf(rule, s) || ruleDue(rule, now, s, trialDayOf(rule, store)) !== 'missed') return false;
+    if (store.writes.some((write) => isOfToday(write, rule, now))) return false;
+    if (SERVER_RULES.includes(rule)) {
+      return !store.jobs.some((job) => job.name === `rule:${rule}` && job.last_ok && cairoDay(job.last_ok) === cairoDay(now));
+    }
+    // The page keeps no note of a run, so it is missed only when there was somebody to write to.
+    return ruleItems(rule, team, books, data, s, now).some(({ user }) => user && whyNotNow(rule, user, data, s, now) === null);
   });
 }

@@ -6,7 +6,7 @@
  * An item is an action with {id, state, owner, beat}: `waiting`, `calling`, or `unsent` when its page was closed or it
  * stood still for too long.
  * `began` is when its first request went.
- * A result is an item whose state is `sent`, `failed` or `unknown`, with {at, code, link, days}.
+ * A result is an item whose state is `sent`, `failed` or `unknown`, with {at, code, why, link, days}. `why` comes with a refused rule message.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -37,7 +37,7 @@ function readAnswer(answer) {
 
 function readError(error) {
   const code = error?.code ?? 'clickup_down';
-  return { state: UNCLEAR_CODES.includes(code) ? 'unknown' : 'failed', code };
+  return { state: UNCLEAR_CODES.includes(code) ? 'unknown' : 'failed', code, why: error?.body?.error?.why };
 }
 
 export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, onChange }) {
@@ -116,8 +116,8 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
     const isGone = isTakenOver(entry);
     mine.delete(item.id);
     if (!isGone) forget(item.id);
-    const { state, code = null, link = null, days = null, at = now() } = answer;
-    results = [...results, { ...calling, state, code, link, days, at }];
+    const { state, code = null, why = null, link = null, days = null, at = now() } = answer;
+    results = [...results, { ...calling, state, code, why, link, days, at }];
     const next = item.after?.next;
     if (next && state === 'sent' && !isGone) call(next);
     else changed();

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { applySettings, createSources, readLeave, readStore } from '../sources.js';
+import { applySettings, createSources, readLeave, readStore, wake } from '../sources.js';
 import { ApiError } from '../api.js';
 import { cairoDay as cairoDayOf } from '../../rules/time.js';
 
@@ -112,6 +112,7 @@ function makeClock(startMs = Date.parse('2026-12-20T09:00:00Z')) {
 
   return {
     now: () => current,
+    pending: () => timers.size,
     setTimer(fn, ms) {
       const id = nextId++;
       timers.set(id, { at: current + Math.max(0, ms), fn });
@@ -2233,5 +2234,171 @@ describe('sources', () => {
       expect(hoursFor()).toEqual(['101', '102']);
       sources.stop();
     });
+  });
+});
+
+describe('wake', () => {
+  const MIN = 60_000;
+
+  /** Everything was read, then the tab was hidden for `hidden` ms. `since(n)` counts the requests of each source after the n-th. */
+  async function openHidden({ hidden = 3 * 60 * MIN, handlers } = {}) {
+    const clock = makeClock();
+    const api = makeStubApi({ storeData: makeStore({ peopleIds: ['101'] }), membersData: makeMembers(['101']), handlers });
+    const sources = createSources({
+      api, device: makeMemoryDevice(), now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, isVisible: () => true,
+    });
+    sources.start();
+    await clock.flush();
+    sources.visibility(false);
+    const asked = api.calls.length;
+    await clock.advance(hidden);
+    expect(api.calls).toHaveLength(asked);
+    const since = (n) => {
+      const counts = {};
+      for (const { source } of api.calls.slice(n)) counts[source] = (counts[source] ?? 0) + 1;
+      return counts;
+    };
+    return { clock, api, sources, since, asked };
+  }
+
+  it('reads everything that is due while the tab is hidden, on schedule for 2 minutes, then nothing', async () => {
+    const { clock, api, sources, since, asked } = await openHidden();
+    const at = clock.now();
+    sources.wake();
+    await clock.flush();
+    expect(since(asked)).toEqual({ store: 1, members: 1, timer: 1, entries: 2, list: 3, tasks: 5, changes: 1 });
+    for (const name of ['store', 'members', 'timers', 'today', 'older', 'books', 'services', 'leave']) {
+      expect(sources.snapshot().status[name], name).toMatchObject({ at, state: 'ok' });
+    }
+    const first = api.calls.length;
+    await clock.advance(2 * MIN);
+    expect(since(first)).toEqual({ store: 1, timer: 3, entries: 3, changes: 1 });
+    expect(clock.pending()).toBe(0);
+    const last = api.calls.length;
+    await clock.advance(3 * 60 * MIN);
+    expect(api.calls).toHaveLength(last);
+
+    sources.wake();
+    await clock.flush();
+    expect(api.calls.length).toBeGreaterThan(last);
+    sources.stop();
+  });
+
+  it('does not read what is not due', async () => {
+    const { clock, sources, since, asked } = await openHidden({ hidden: 45_000 });
+    sources.wake();
+    await clock.flush();
+    expect(since(asked)).toEqual({ timer: 1, entries: 1 });
+    sources.stop();
+  });
+
+  it('a second call inside the window adds no request and no time', async () => {
+    const { clock, api, sources, asked } = await openHidden();
+    sources.wake();
+    wake(); // the shared one is the same
+    await clock.flush();
+    expect(api.calls.slice(asked).filter((call) => call.source === 'store')).toHaveLength(1);
+    await clock.advance(MIN);
+    const before = api.calls.length;
+    sources.wake();
+    await clock.flush();
+    expect(api.calls).toHaveLength(before);
+    await clock.advance(MIN);
+    const after = api.calls.length;
+    await clock.advance(5 * MIN);
+    expect(api.calls).toHaveLength(after);
+    sources.stop();
+  });
+
+  it('asks nothing when visible, signed out, stopped, or told to slow down', async () => {
+    const shown = await openHidden();
+    shown.sources.visibility(true);
+    await shown.clock.flush();
+    const calls = shown.api.calls.length;
+    shown.sources.wake();
+    await shown.clock.flush();
+    expect(shown.api.calls).toHaveLength(calls);
+    shown.sources.visibility(false); // the call before left nothing open
+    await shown.clock.advance(5 * MIN);
+    expect(shown.api.calls).toHaveLength(calls);
+    shown.sources.stop();
+    shown.sources.wake();
+    await shown.clock.advance(5 * MIN);
+    expect(shown.api.calls).toHaveLength(calls);
+
+    for (const [code, retryAfter] of [['signed_out'], ['slow_down', 600]]) {
+      let error = null;
+      const { clock, api, sources } = await openHidden({ handlers: { timer: () => { if (error) throw error; return { data: null }; } } });
+      error = new ApiError(code, retryAfter);
+      sources.visibility(true);
+      await clock.flush();
+      sources.visibility(false);
+      const before = api.calls.length;
+      sources.wake();
+      await clock.advance(5 * MIN);
+      expect(api.calls, code).toHaveLength(before);
+      expect(clock.pending(), code).toBe(0);
+      sources.stop();
+    }
+  });
+
+  it('with a refused key it reads the store only', async () => {
+    let isRefused = false;
+    const { clock, sources, api, since } = await openHidden({
+      handlers: { timer: () => { if (isRefused) throw new ApiError('key_refused'); return { data: null }; } },
+    });
+    isRefused = true;
+    sources.visibility(true);
+    await clock.flush();
+    sources.visibility(false);
+    await clock.advance(5 * MIN);
+    const before = api.calls.length;
+    sources.wake();
+    await clock.advance(5 * MIN);
+    expect(Object.keys(since(before))).toEqual(['store']);
+    sources.stop();
+  });
+
+  it('becoming visible or stopping inside the window ends it', async () => {
+    const { clock, api, sources } = await openHidden();
+    sources.wake();
+    await clock.flush();
+    sources.visibility(true);
+    await clock.flush();
+    sources.visibility(false);
+    let before = api.calls.length;
+    await clock.advance(5 * MIN);
+    expect(api.calls).toHaveLength(before);
+
+    sources.wake();
+    await clock.flush();
+    sources.stop();
+    before = api.calls.length;
+    expect(clock.pending()).toBe(0);
+    await clock.advance(5 * MIN);
+    expect(api.calls).toHaveLength(before);
+  });
+
+  it('what changed in the last 2 hours does not make books and leave new after a longer gap', async () => {
+    let isHeld = false;
+    const release = [];
+    const { clock, sources } = await openHidden({
+      handlers: {
+        tasks: async () => {
+          if (isHeld) await new Promise((resolve) => { release.push(resolve); });
+          return { tasks: [], last_page: true };
+        },
+      },
+    });
+    const before = sources.snapshot().status;
+    isHeld = true;
+    sources.wake();
+    await clock.flush();
+    for (const name of ['books', 'services', 'leave']) expect(sources.snapshot().status[name].at, name).toBe(before[name].at);
+    isHeld = false;
+    for (const go of release) go();
+    await clock.flush();
+    for (const name of ['books', 'services', 'leave']) expect(sources.snapshot().status[name].at, name).toBe(clock.now());
+    sources.stop();
   });
 });

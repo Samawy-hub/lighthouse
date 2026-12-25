@@ -666,3 +666,21 @@ dialog #toasts{bottom:16px}
 #lgp,#dcp,#uxp{padding:18px}
 #dcp textarea{font-size:16px}
 }
+
+/* Standing rules */
+#ready .rq>div:nth-child(2){min-width:0;justify-self:stretch}
+.rq .rmt{padding:10px 13px;background:var(--in);color:var(--ink);border-radius:4px 12px 12px 12px;font-size:14px;white-space:pre-line;overflow-wrap:anywhere}
+#ready textarea{margin:0;width:100%;font-size:14px}
+#ready .act.ask{display:grid;justify-items:stretch}
+#coming ul{list-style:none;margin:0;padding:0}
+#coming li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:11px;align-items:center;padding:8px 20px;border-top:1px solid var(--ln)}
+#coming li:first-child{border-top:0}
+#coming li>div{display:grid}
+#coming li>.act{justify-content:end}
+.pn>.hint.rln{padding:11px 20px;border-top:1px solid var(--ln)}
+[data-sk] .lk{min-height:24px;position:relative;z-index:1}
+@media(max-width:640px){
+#ready textarea{font-size:16px}
+#coming li{padding-inline:16px}
+[data-sk] .lk{min-height:44px;margin-block:-10px}
+}
