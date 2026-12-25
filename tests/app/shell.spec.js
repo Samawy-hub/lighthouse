@@ -68,7 +68,7 @@ test.describe('new shell', () => {
 
     await page.click('header .tabs a[href="/leaves"]');
     await expect(page).toHaveURL(/\/leaves$/);
-    await expect(page.locator('#app h2')).toHaveText('Leaves');
+    await expect(page.locator('#app #reqh')).toHaveText('Waiting for approval');
     await expect(page.locator('header .tabs a[href="/leaves"]')).toHaveAttribute('aria-current', 'page');
 
     await page.click('#gear');
@@ -78,7 +78,7 @@ test.describe('new shell', () => {
 
     await page.goBack();
     await expect(page).toHaveURL(/\/leaves$/);
-    await expect(page.locator('#app h2')).toHaveText('Leaves');
+    await expect(page.locator('#app #reqh')).toHaveText('Waiting for approval');
     await expect(page.locator('header .tabs a[href="/leaves"]')).toHaveAttribute('aria-current', 'page');
 
     await page.goto('/does-not-exist');
