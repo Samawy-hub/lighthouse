@@ -25,9 +25,9 @@ export function Reason({ children, id }) {
   ) : null;
 }
 
-export function Box({ title, extra = null, id, children }) {
+export function Box({ title, extra = null, id, onMouseDown, children }) {
   return (
-    <div className="pn" id={id}>
+    <div className="pn" id={id} onMouseDown={onMouseDown}>
       <div className="ph2">
         <h2 tabIndex={-1}>{title}</h2>
         {extra}

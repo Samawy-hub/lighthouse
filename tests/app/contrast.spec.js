@@ -99,7 +99,6 @@ for (const size of SIZES) {
     test.use({ viewport: size });
     for (const name of Object.keys(VIEWS)) {
       test(name, async ({ page }) => {
-        test.fail(name === 'settings, someone not shown', 'A row of someone who is not shown is half faded in the approved design: for the owner to decide.');
         await openView(page, name);
         await addLook(page);
         for (const mode of ['dark', 'light']) {
