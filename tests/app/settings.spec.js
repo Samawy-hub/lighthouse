@@ -331,6 +331,9 @@ test.describe('Settings', () => {
     });
     await page.click('header .tabs a[href="/"]');
     await expect(page.locator('.cd')).toHaveCount(8);
+    // The grey shapes are eight cards too: only when the hours of today and of the week are there can the next reading be held.
+    await expect(page.locator('.hero')).toContainText(/\dh.* team hours today/);
+    await expect(page.locator('.hero .k button[data-go="week"] b')).toHaveText(/^\d+$/);
     await expect(page.locator('.cd', { hasText: 'Not known' })).toHaveCount(0);
 
     gate = new Promise((resolve) => { release = resolve; });
