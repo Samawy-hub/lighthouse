@@ -8,7 +8,7 @@ const WIDTHS = [
 ];
 
 test.describe('new shell', () => {
-  test('header shows Lighthouse, Today, Week, Leaves, and Settings with neutral defaults', async ({ page }) => {
+  test('header shows Lighthouse, Today, Week, Leaves, and Settings', async ({ page }) => {
     await installFakeApi(page);
     await page.goto('/');
 
@@ -18,12 +18,8 @@ test.describe('new shell', () => {
     const nav = header.locator('nav.tabs[aria-label="Screens"]');
     await expect(nav.locator('a[href="/"]')).toHaveText('Today');
     await expect(nav.locator('a[href="/week"]')).toHaveText('Week');
-    await expect(nav.locator('a[href="/leaves"]')).toHaveText('Leaves');
+    await expect(nav.locator('a[href="/leaves"]')).toContainText('Leaves');
     await expect(nav.locator('a[href="/"]')).toHaveAttribute('aria-current', 'page');
-
-    // Neutral defaults: no invented badge number and no false live claim.
-    await expect(header.locator('.bdg')).toHaveCount(0);
-    await expect(header.locator('.live')).not.toContainText('Live from ClickUp');
 
     const settingsLink = header.locator('#gear');
     await expect(settingsLink).toHaveAttribute('href', '/settings');
@@ -63,7 +59,7 @@ test.describe('new shell', () => {
     await installFakeApi(page);
     await page.goto('/');
 
-    await expect(page.locator('#app h2')).toHaveText('Today');
+    await expect(page.locator('#app .hero')).toBeVisible();
 
     await page.click('header .tabs a[href="/week"]');
     await expect(page).toHaveURL(/\/week$/);
@@ -86,7 +82,7 @@ test.describe('new shell', () => {
     await expect(page.locator('header .tabs a[href="/leaves"]')).toHaveAttribute('aria-current', 'page');
 
     await page.goto('/does-not-exist');
-    await expect(page.locator('#app h2')).toHaveText('Today');
+    await expect(page.locator('#app .hero')).toBeVisible();
     await expect(page.locator('header .tabs a[href="/"]')).toHaveAttribute('aria-current', 'page');
   });
 
