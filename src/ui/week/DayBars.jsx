@@ -78,6 +78,17 @@ export default function DayBars({
           );
         }
 
+        // Day that has not come yet: quiet en dash with an empty bar.
+        if (!isLast && day > today && minutes === 0) {
+          return (
+            <div key={day}>
+              <b className="mut">–</b>
+              <i style={{ '--h': '0%' }} />
+              <small>{weekdayShort(day)}</small>
+            </div>
+          );
+        }
+
         const barColor = isTodayCell ? 'var(--ac)' : 'var(--off)';
 
         return (
