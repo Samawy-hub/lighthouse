@@ -48,11 +48,19 @@ function countChoices(now, { config, counts }) {
     .filter(({ age }) => age !== today));
 }
 
-/** The first rule that is due and not yet finished today. */
+/**
+ * The first rule that is due and not yet finished today. One whose last try failed lets the others go first, and when all
+ * have failed they take turns by the clock.
+ */
 function dueRule(now, { jobs, settings, trials }) {
   const today = cairoDay(now);
-  const isFinished = (rule) => jobs.some(({ name, last_ok: at }) => name === ruleJob(rule) && at !== null && cairoDay(at) === today);
-  return RULES.find((rule) => isServerDue(rule, now, settings, trials) && !isFinished(rule));
+  const rowOf = (rule) => jobs.find(({ name }) => name === ruleJob(rule));
+  const isFinished = (rule) => {
+    const at = rowOf(rule)?.last_ok ?? null;
+    return at !== null && cairoDay(at) === today;
+  };
+  const due = RULES.filter((rule) => isServerDue(rule, now, settings, trials) && !isFinished(rule));
+  return due.find((rule) => !rowOf(rule)?.last_error) ?? due[Math.floor(now / RUN_MS) % due.length];
 }
 
 /**

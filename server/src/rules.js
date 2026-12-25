@@ -23,7 +23,7 @@ const SERVER_RULES = ['seen', 'unexplained', 'reminder']; // the others need the
 const MAX_PEOPLE = 8; // a run
 const PERSON_REQUESTS = 6; // a timer, entries, up to two pages of leave, and two for the message
 const MESSAGE_REQUESTS = 2;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const PASSING = ['clickup_down', 'slow_down', 'key_refused']; // causes that may be gone at the next run
 const KEEP_CHECKS_DAYS = 30;
 
 export const ruleJob = (rule) => `rule:${rule}`;
@@ -85,7 +85,8 @@ async function readEntries(env, config, run, user, day) {
   const from = dayStart(day);
   const to = dayStart(addDays(day, 1));
   countRequest(run);
-  const query = { start_date: from - DAY_MS, end_date: to - 1, assignee: user }; // from the day before: it may cross midnight
+  // From the day before: an entry may cross midnight.
+  const query = { start_date: dayStart(addDays(day, -1)), end_date: to - 1, assignee: user };
   const data = await readData(await clickup(env, 'GET', `/team/${config.team}/time_entries`, { query }));
   if (!Array.isArray(data)) throw unclear();
   return data.map((raw) => entryOf(user, raw))
@@ -97,14 +98,23 @@ const inOrder = (leave) => (leave.from && leave.to && leave.to < leave.from
   ? { ...leave, from: leave.to, to: leave.from, problem: null }
   : leave);
 
+/** Whether approved or waiting leave holds one of the two days. */
+async function isAway(env, config, run, user, from, to) {
+  const leaves = (await readLeaves(env, config, { user, from, to }, run)).map(inOrder);
+  return [from, to].some((day) => overlapping({ user, from: day, to: day }, leaves).length);
+}
+
 /** False when they were there, or are off. `day` is today for `seen`, and the missed day for `unexplained`. */
 async function isNeeded(env, now, config, run, { rule, user, day }) {
-  const today = cairoDay(now);
   const timer = await readTimer(env, config, run, user);
   if (timer && (rule === 'seen' || timer.start < dayStart(addDays(day, 1)))) return false;
   if ((await readEntries(env, config, run, user, day)).length) return false;
-  const leaves = (await readLeaves(env, config, { user, from: day, to: today }, run)).map(inOrder);
-  return ![day, today].some((one) => overlapping({ user, from: one, to: one }, leaves).length);
+  return !(await isAway(env, config, run, user, day, cairoDay(now)));
+}
+
+/** Throws when the message did not go, but may at the next run. Any other answer is final, also when nobody knows. */
+function assertFinal({ state, code }) {
+  if (state === 'failed' && PASSING.includes(code)) throw new ClickUpError(code);
 }
 
 /** Sends to the member, or on the trial day to the owner with the member's name on top. */
@@ -127,7 +137,7 @@ function textFor(rule, user, subject, now, { settings, writes }) {
   return messageFor(before % 2 ? 'seenB' : 'seenA', person, {}, now, settings);
 }
 
-/** True when the person is decided for today, false when the next run must look again. */
+/** True when the person is decided for today, false when the next run must look again, as after an error. */
 async function checkPerson(env, now, config, run, { rule, user, subject, member }) {
   if (!member) return true;
   if (!(await isNeeded(env, now, config, run, { rule, user, day: subject }))) return true;
@@ -142,11 +152,11 @@ async function checkPerson(env, now, config, run, { rule, user, subject, member 
   const isTrial = trialDayOf(rule, state.trials) === cairoDay(now);
   if (isTrial && !hasFullName(member)) throw unclear();
   if (MAX_REQUESTS - run.requests < MESSAGE_REQUESTS) return false;
-  await deliver(env, now, run, { rule, user, subject, text, member, isTrial });
+  assertFinal(await deliver(env, now, run, { rule, user, subject, text, member, isTrial }));
   return true;
 }
 
-/** True when nobody is left to decide about today. Throws when someone could not be read, after trying the others. */
+/** True when nobody is left to decide about today. Throws when it went wrong for someone, after trying the others. */
 async function checkPeople(env, now, config, run, { rule, settings, version }) {
   const today = cairoDay(now);
   const subject = ruleSubject(rule, today, settings);
@@ -167,7 +177,10 @@ async function checkPeople(env, now, config, run, { rule, settings, version }) {
   let failure = null;
   const members = open.length ? await readMembers(env, config, run) : [];
   for (const user of open) {
-    if (MAX_REQUESTS - run.requests < PERSON_REQUESTS) return false;
+    if (MAX_REQUESTS - run.requests < PERSON_REQUESTS) {
+      isDone = false;
+      break;
+    }
     const member = members.find(({ id }) => String(id) === user);
     try {
       const isDecided = await checkPerson(env, now, config, run, { rule, user, subject, member });
@@ -182,10 +195,10 @@ async function checkPeople(env, now, config, run, { rule, settings, version }) {
   return isDone;
 }
 
-/** Requests waiting in every leave and home list, as the page counts them: shown people, and nothing with a problem. */
+/** Leave requests that wait, as the page counts them: shown people, nothing with a problem, and no days at home. */
 async function countWaiting(env, config, run, settings) {
   let count = 0;
-  for (const list of [...listsOfKind(config, 'leave'), ...listsOfKind(config, 'home')]) {
+  for (const list of listsOfKind(config, 'leave')) {
     const tasks = await readAllTasks(env, run, list, { subtasks: 'false', include_closed: 'false' }); // what waits is open
     count += tasks.filter((task) => toLeave(task, { fields: config.fields })
       .some((leave) => leave.state === 'waiting' && !leave.problem && isShown(settings, leave.user))).length;
@@ -195,20 +208,21 @@ async function countWaiting(env, config, run, settings) {
 
 async function remind(env, now, config, run, settings) {
   const requests = await countWaiting(env, config, run, settings);
-  const stages = (await latestActions(env.DB)).map(({ action }) => serviceStage({ action }));
+  const actions = (await latestActions(env.DB)).filter((row) => !settings.hiddenLists.includes(row.list_key));
+  const stages = actions.map(({ action }) => serviceStage({ action }));
   const services = stages.filter((stage) => stage === 'send' || stage === 'reply').length; // our turn
   if (!requests && !services) return;
   const { text, complete } = messageFor('reminder', null, { requests, services }, now, settings);
   if (!complete) return;
   const today = cairoDay(now);
-  await sendMessage(env, now, {
+  assertFinal(await sendMessage(env, now, {
     id: ruleWriteId('reminder', config.owner, today, today),
     user: config.owner,
     text,
     rule: { name: 'reminder', day: today, subject: today },
     toSelf: true,
     run,
-  });
+  }));
 }
 
 /**
@@ -254,8 +268,11 @@ export async function sendRuleMessage(env, now, { user, text, rule }) {
   let member;
   try {
     member = (await readMembers(env, config, run)).find(({ id }) => String(id) === user);
-    if (member && SERVER_RULES.includes(name) && !(await isNeeded(env, now, config, run, { rule: name, user, day: subject }))) {
-      return refuse('not_needed');
+    if (member) {
+      const isWanted = SERVER_RULES.includes(name)
+        ? await isNeeded(env, now, config, run, { rule: name, user, day: subject })
+        : !(await isAway(env, config, run, user, today, today));
+      if (!isWanted) return refuse('not_needed');
     }
   } catch (error) {
     if (!(error instanceof ClickUpError)) throw error;

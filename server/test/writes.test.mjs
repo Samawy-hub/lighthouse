@@ -802,7 +802,7 @@ test('the overlap read asks for that person, closed requests included', async ()
   });
   // By the first day only: a request without a last day is one day long, and a filter on the last day would hide it.
   assert.deepEqual(JSON.parse(query.get('custom_fields')), [
-    { field_id: 'field-leaveStart', operator: 'RANGE', value: [dayStart('2025-12-21') - 1, dayStart('2026-12-26')] },
+    { field_id: 'field-leaveStart', operator: 'RANGE', value: [dayStart('2025-12-21') - 1, dayStart('2027-02-24')] },
   ]);
 });
 
@@ -855,6 +855,7 @@ test('an overlap on the second page is found', async () => {
 
 test('requests that do not overlap do not stop a log', async () => {
   const tasks = [
+    leaveTask({ from: '2027-01-20', to: '2027-01-21', status: 'approved' }), // the search goes this far for swapped dates
     leaveTask({ from: '2026-12-20', to: '2026-12-21', status: 'approved' }), leaveTask({ from: '2026-12-25', to: '2026-12-28' }),
     leaveTask({ from: '2026-12-22', to: '2026-12-24', status: 'Rejected' }),
     leaveTask({ from: '2026-12-22', to: '2026-12-24', users: [OMAR] }),

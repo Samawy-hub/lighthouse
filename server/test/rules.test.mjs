@@ -2,7 +2,7 @@ import { test, before, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { openD1 } from './d1.mjs';
 import { resetKeys } from '../src/access.js';
-import { dayStart } from '../../src/rules/time.js';
+import { addDays, dayStart } from '../../src/rules/time.js';
 import { ruleWriteId } from '../../src/rules/standing.js';
 import { runScheduled } from '../src/record.js';
 import { runRule } from '../src/rules.js';
@@ -42,6 +42,7 @@ const TIMER = `/v2/team/${CONFIG.team}/time_entries/current`;
 const ENTRIES = `/v2/team/${CONFIG.team}/time_entries`;
 const LEAVES = '/v2/list/990205/task';
 const HOME = '/v2/list/990206/task';
+const SERVICES = '/v2/list/990201/task';
 const CHAT = `/v3/workspaces/${CONFIG.team}/chat/channels`;
 
 const realFetch = globalThis.fetch;
@@ -85,6 +86,16 @@ function leaveTask(user, from, to, status = 'approved') {
   };
 }
 
+/** ClickUp's own filter on the first day. Whether a range holds its two ends is not known: here it does not. */
+function inRange(tasks, query) {
+  if (!query.has('custom_fields')) return tasks;
+  const [{ field_id: id, value: [low, high] }] = JSON.parse(query.get('custom_fields'));
+  return tasks.filter(({ custom_fields: fields }) => {
+    const value = Number(fields.find((field) => field.id === id).value);
+    return value > low && value < high;
+  });
+}
+
 async function clickup(method, path, query, body) {
   const user = query.get('assignee') ?? query.get('assignees[]');
   const own = await broken[path]?.(user, query);
@@ -100,7 +111,7 @@ async function clickup(method, path, query, body) {
   if (path === LEAVES || path === HOME) {
     const all = path === LEAVES ? leaves : homes;
     const tasks = user ? all.filter((task) => task.assignees.some(({ id }) => String(id) === user)) : all;
-    return Response.json({ tasks, last_page: true });
+    return Response.json({ tasks: inRange(tasks, query), last_page: true });
   }
   if (method === 'POST' && path === `${CHAT}/direct_message`) {
     return Response.json({ data: { id: body.user_ids ? `chan-${body.user_ids[0]}` : SELF, type: 'DM' } });
@@ -249,6 +260,7 @@ test('approved or waiting leave today, skipped, hidden, no form, or gone from th
     waiting: () => { leaves = [leaveTask(NOUR, '2026-12-15', '2026-12-22', 'new request')]; },
     'in review': () => { leaves = [leaveTask(NOUR, TODAY, null, 'in review')]; },
     'its two dates swapped': () => { leaves = [leaveTask(NOUR, '2026-12-22', THURSDAY, 'new request')]; },
+    'the longest leave, its two dates swapped': () => { leaves = [leaveTask(NOUR, addDays(TODAY, 59), TODAY)]; },
     'skipped, every rule': () => insert('skips', { user_id: NOUR, day: TODAY, rule: '' }),
     'skipped, this rule': () => insert('skips', { user_id: NOUR, day: TODAY, rule: 'seen' }),
     hidden: () => save({ people: { [NOUR]: person({ show: false }) } }),
@@ -391,6 +403,7 @@ test('when more than 45 requests are needed, the run stops before the limit and 
   assert.equal(asked.length, 1 + 7 * 6);
   assert.deepEqual(sent.map(({ to }) => to), ids.slice(0, 7));
   assert.deepEqual(await checks(), ids.slice(0, 7));
+  assert.equal(await jobRow('rule:seen'), undefined, 'not finished');
   await runRule(env, SEEN + 10 * MINUTE, 'seen');
   assert.deepEqual(sent.map(({ to }) => to), ids);
 });
@@ -417,6 +430,114 @@ test('the store is asked fewer than 50 times in the longest run', async () => {
   assert.equal((await runScheduled(env, SEEN)).ok, true);
   assert.equal(sent.length, 8);
   assert.ok(statements < 50, String(statements));
+});
+
+test('a person who could not be read still fails the run when the requests run out after them', async () => {
+  const { ids, people } = manyPeople(4);
+  await save({ people });
+  broken[TIMER] = (user) => (user === ids[0] ? fails(500)() : undefined);
+  const run = { requests: 32 }; // enough for the members, the failure and two more people
+  await assert.rejects(runRule(env, SEEN, 'seen', run), { code: 'clickup_down' });
+  assert.deepEqual(sent.map(({ to }) => to), ids.slice(1, 3));
+  assert.deepEqual(await checks(), ids.slice(1, 3));
+});
+
+test('the entries are read from the midnight before, also after a day of 25 hours', async () => {
+  const friday = '2027-10-29';
+  await save({ hours: { workDays: [0, 1, 2, 3, 4, 5] } });
+  entries = [entry(NOUR, dayStart('2027-10-28') + 30 * MINUTE, dayStart(friday) + MINUTE)];
+  await runRule(env, at('10:30', friday), 'seen');
+  assert.equal(Number(asked.find(({ path }) => path === ENTRIES).query.get('start_date')), dayStart('2027-10-28'));
+  assert.deepEqual(posts(), []);
+});
+
+// A message that did not go
+
+const OPEN_CHAT = `${CHAT}/direct_message`;
+const SAY = `${CHAT}/chan-${NOUR}/messages`;
+
+test('a message that failed for a while is sent once by the next run, on the trial day too', async () => {
+  const causes = [
+    [OPEN_CHAT, fails(500), 'clickup_down'], [OPEN_CHAT, fails(429), 'slow_down'], [OPEN_CHAT, fails(401), 'key_refused'],
+    [OPEN_CHAT, () => { throw new TypeError('fetch failed'); }, 'clickup_down'], [SAY, fails(429), 'slow_down'],
+  ];
+  for (const trial of [LONG_AGO, TODAY]) {
+    const [to, prefix] = trial === TODAY ? ['self', 'trial-'] : [NOUR, ''];
+    for (const [path, answer, code] of causes) {
+      await clearDay();
+      await save({ trial });
+      sent = [];
+      broken = { [trial === TODAY ? path.replace(`chan-${NOUR}`, SELF) : path]: answer };
+      assert.deepEqual([(await runScheduled(env, SEEN)).code, sent], [code, []]);
+      assert.deepEqual((await rows('writes')).map(({ state, error }) => [state, error]), [['failed', code]]);
+      assert.deepEqual([await checks(), await jobRow('rule:seen')], [[], { name: 'rule:seen', last_ok: null, last_error: code }]);
+
+      broken = { [SERVICES]: () => Response.json({ tasks: [], last_page: true }) };
+      for (const minutes of [10, 20]) await runScheduled(env, SEEN + minutes * MINUTE);
+      assert.deepEqual(sent.map((one) => one.to), [to], code);
+      const [write, ...others] = await rows('writes');
+      assert.deepEqual([write.id, write.state, write.error, write.created_at, others],
+        [`${prefix}${ruleWriteId('seen', NOUR, TODAY, TODAY)}`, 'sent', null, SEEN + 10 * MINUTE, []]);
+      assert.deepEqual([await checks(), (await jobRow('rule:seen')).last_ok], [[NOUR], SEEN + 10 * MINUTE]);
+    }
+  }
+});
+
+test('one message that fails does not stop those of the others', async () => {
+  await save({ people: { [NOUR]: person(), [OMAR]: person({ nameAr: 'عمر', form: 'm' }) } });
+  broken[SAY] = fails(429);
+  await assert.rejects(runRule(env, SEEN, 'seen'), { code: 'slow_down' });
+  assert.deepEqual([sent.map(({ to }) => to), await checks()], [[OMAR], [OMAR]]);
+});
+
+test('a message ClickUp refuses is not tried again by the run, but a press on the page sends it once', async () => {
+  broken[OPEN_CHAT] = fails(400);
+  await runRule(env, SEEN, 'seen');
+  assert.deepEqual([await checks(), (await jobRow('rule:seen')).last_ok], [[NOUR], SEEN]);
+  broken = {};
+  await runRule(env, SEEN + 10 * MINUTE, 'seen');
+  assert.deepEqual(sent, []);
+  mock.timers.setTime(SEEN + 20 * MINUTE);
+  assert.equal((await press({ name: 'seen' })).body.state, 'sent');
+  assert.deepEqual(await press({ name: 'seen' }), refusedAs('today'));
+  assert.equal(sent.length, 1);
+});
+
+test('a message that may have gone is never sent again, by a run or from the page', async () => {
+  broken[SAY] = fails(500);
+  await runRule(env, SEEN, 'seen');
+  assert.equal((await rows('writes'))[0].state, 'unknown');
+  assert.deepEqual([await checks(), (await jobRow('rule:seen')).last_ok], [[NOUR], SEEN]);
+  broken = {};
+  await env.DB.batch(['rule_checks', 'jobs'].map((name) => env.DB.prepare(`DELETE FROM ${name}`)));
+  await runRule(env, SEEN + 10 * MINUTE, 'seen');
+  mock.timers.setTime(SEEN + 20 * MINUTE);
+  assert.deepEqual(await press({ name: 'seen' }), refusedAs('today'));
+  assert.deepEqual(sent, []);
+});
+
+test('two runs at once after a failure send the message once', async () => {
+  broken[OPEN_CHAT] = fails(500);
+  await assert.rejects(runRule(env, SEEN, 'seen'));
+  let open;
+  const both = new Promise((resolve) => { open = resolve; });
+  let arrived = 0;
+  broken = { [LEAVES]: async () => { arrived += 1; if (arrived === 2) open(); await both; } };
+  await Promise.all([1, 2].map(() => runRule(env, SEEN + 10 * MINUTE, 'seen')));
+  assert.equal(arrived, 2);
+  assert.equal(sent.length, 1);
+});
+
+test('after a failure, a message of the lead right before the second try keeps the rule quiet', async () => {
+  broken[OPEN_CHAT] = fails(500);
+  await assert.rejects(runRule(env, SEEN, 'seen'));
+  broken = {};
+  asked = [];
+  mock.timers.setTime(SEEN + 10 * MINUTE);
+  leadIsFaster();
+  await runRule(env, SEEN + 10 * MINUTE, 'seen');
+  assert.deepEqual(posts(), []);
+  assert.deepEqual([await checks(), (await jobRow('rule:seen')).last_ok], [[NOUR], SEEN + 10 * MINUTE]);
 });
 
 test('limits: a message of the lead or a rule today, or two of rules this week', async () => {
@@ -706,7 +827,7 @@ test('a save while the rule runs: someone the store alone rules out is not marke
 
 test('a save while the reminder runs: the next run finishes it without a second reminder', async () => {
   await insert('action_history', { task_id: 's1', list_key: 'covers', action: 'Approved', first_seen: 1, exact: 1 });
-  once(HOME, otherSave);
+  once(LEAVES, otherSave);
   await runRule(env, NOON, 'reminder');
   assert.equal(await jobRow('rule:reminder'), undefined);
   await runRule(env, NOON + 10 * MINUTE, 'reminder');
@@ -730,6 +851,14 @@ test('a trial about the owner, shown like anyone else, is a trial too', async ()
   await runRule(env, SEEN, 'seen');
   assert.match(sent[0].text, /^Lead Person\n/);
   assert.equal((await rows('writes'))[0].trial, 1);
+});
+
+test('the reminder does not use up the limits of the owner as a member', async () => {
+  await save({ people: { [OWNER]: person() } });
+  const reminder = { user_id: OWNER, rule: 'reminder' };
+  for (const day of [TODAY, '2026-12-21', '2026-12-22']) await addWrite({ ...reminder, created_at: at('10:00', day) });
+  await runRule(env, at('10:30', '2026-12-22'), 'seen');
+  assert.equal(sent.length, 1);
 });
 
 test('the lead is not written to as a member unless shown', async () => {
@@ -829,7 +958,7 @@ test('the reminder goes to the owner only, and counts what waits', async () => {
     leaveTask(null, '2026-12-28', '2026-12-29', 'new request'), leaveTask(NOUR, null, null, 'new request'), // in no number
     leaveTask(OMAR, '2026-12-28', '2026-12-29', 'new request'), // hidden: not on the page either
   ];
-  homes = [leaveTask(NOUR, '2026-12-24', '2026-12-24', 'new request')];
+  homes = [leaveTask(NOUR, '2026-12-24', '2026-12-24', 'new request')]; // in no number of the page
   await action('s1', 'Working on it');
   await action('s1', ' ready for client', 2);
   await action('s2', 'Client Feedback Received');
@@ -840,10 +969,21 @@ test('the reminder goes to the owner only, and counts what waits', async () => {
   await action('s5', null, 2);
   await action('s6', '');
   await runRule(env, NOON, 'reminder');
-  assert.deepEqual(sent, [{ to: 'self', text: 'عندك ٣ طلبات إجازة مستنية رد\nو٣ خدمات جاهزة تتبعت للعميل' }]);
+  assert.deepEqual(sent, [{ to: 'self', text: 'عندك طلبين إجازة مستنية رد\nو٣ خدمات جاهزة تتبعت للعميل' }]);
   const [write] = await rows('writes');
   assert.deepEqual([write.id, write.user_id, write.rule], [ruleWriteId('reminder', OWNER, TODAY, TODAY), OWNER, 'reminder']);
   assert.equal((await jobRow('rule:reminder')).last_ok, NOON);
+  await runRule(env, NOON + 10 * MINUTE, 'reminder');
+  assert.equal(sent.length, 1);
+  assert.ok(!paths().includes(HOME));
+});
+
+test('services of a list hidden in Settings are not counted for the reminder', async () => {
+  await save({ hiddenLists: ['covers'] });
+  await action('s1', 'Approved');
+  await runRule(env, NOON, 'reminder');
+  assert.deepEqual(posts(), []);
+  await env.DB.prepare("UPDATE action_history SET list_key = 'other'").run();
   await runRule(env, NOON + 10 * MINUTE, 'reminder');
   assert.equal(sent.length, 1);
 });
@@ -863,16 +1003,30 @@ test('nothing waits: no reminder, and the rule is finished', async () => {
   assert.equal((await jobRow('rule:reminder')).last_ok, NOON);
 });
 
-test('when leave or days at home cannot be read, no reminder goes, and the next run tries again', async () => {
+test('when leave cannot be read, no reminder goes, and the next run tries again', async () => {
   await action('s1', 'Approved');
-  for (const path of [LEAVES, HOME]) {
-    broken = { [path]: fails(500) };
-    await assert.rejects(runRule(env, NOON, 'reminder'), { name: 'ClickUpError' });
-    await assertLeft(path, 'reminder');
-  }
+  broken = { [LEAVES]: fails(500) };
+  await assert.rejects(runRule(env, NOON, 'reminder'), { name: 'ClickUpError' });
+  await assertLeft(LEAVES, 'reminder');
   broken = {};
   await runRule(env, NOON + 10 * MINUTE, 'reminder');
   assert.equal(sent.length, 1);
+});
+
+test('a reminder that failed for a while is sent once by the next run; one refused or unclear is not', async () => {
+  const own = `${CHAT}/${SELF}/messages`;
+  for (const [path, status, sentLater] of [[OPEN_CHAT, 500, 1], [own, 429, 1], [OPEN_CHAT, 400, 0], [own, 500, 0]]) {
+    await clearDay();
+    await env.DB.prepare('DELETE FROM action_history').run(); // the ordinary jobs below write to it too
+    await action('s1', 'Approved');
+    sent = [];
+    broken = { [path]: fails(status) };
+    const { ok } = await runScheduled(env, NOON);
+    assert.equal(ok, !sentLater, `${path} ${status}`);
+    broken = { [SERVICES]: () => Response.json({ tasks: [], last_page: true }) };
+    for (const minutes of [10, 20]) await runScheduled(env, NOON + minutes * MINUTE);
+    assert.equal(sent.length, sentLater, `${path} ${status}`);
+  }
 });
 
 test('two reminder runs at once send one', async () => {
@@ -880,7 +1034,7 @@ test('two reminder runs at once send one', async () => {
   let open;
   const both = new Promise((resolve) => { open = resolve; });
   let arrived = 0;
-  broken[HOME] = async () => { arrived += 1; if (arrived === 2) open(); await both; };
+  broken[LEAVES] = async () => { arrived += 1; if (arrived === 2) open(); await both; };
   await Promise.all([runRule(env, NOON, 'reminder'), runRule(env, NOON, 'reminder')]);
   assert.equal(arrived, 2);
   assert.equal(sent.length, 1);
@@ -975,6 +1129,33 @@ test('the page is held to the limits, the skip, the form and the hours', async (
   mock.timers.setTime(at('12:00', '2026-12-25'));
   await assertRefused('hours', { name: 'stuck', day: '2026-12-25', subject: '2026-12-25' });
   assert.deepEqual(sent, []);
+});
+
+test('behind and stuck from the page look at the leave of today right before sending', async () => {
+  const day = '2026-12-23';
+  mock.timers.setTime(at('12:00', day));
+  for (const rule of [{ name: 'behind', day, subject: TODAY }, { name: 'stuck', day, subject: day }]) {
+    const away = {
+      approved: leaveTask(NOUR, '2026-12-22', day),
+      waiting: leaveTask(NOUR, day, '2026-12-24', 'new request'),
+      'its two dates swapped': leaveTask(NOUR, addDays(day, 40), day, 'new request'),
+    };
+    for (const [name, leave] of Object.entries(away)) {
+      asked = [];
+      leaves = [leave];
+      assert.deepEqual(await press(rule), refusedAs('not_needed'), `${rule.name}: ${name}`);
+      assert.deepEqual(paths(), ['/v2/team', LEAVES]);
+    }
+    for (const answer of [fails(500), () => Response.json({})]) {
+      broken[LEAVES] = answer;
+      assert.deepEqual(await press(rule), { status: 200, body: { state: 'failed', code: 'clickup_down', at: Date.now() } });
+    }
+    assert.deepEqual([posts(), await rows('writes')], [[], []]);
+    broken = {};
+    leaves = [leaveTask(NOUR, TODAY, '2026-12-22'), leaveTask(NOUR, day, day, 'rejected'), leaveTask(NOUR, '2026-12-24', '2026-12-24')];
+    assert.equal((await press(rule)).body.state, 'sent', rule.name);
+    await clearDay();
+  }
 });
 
 test('the page cannot send for a rule that is off, not yet due, before its trial, or without one', async () => {

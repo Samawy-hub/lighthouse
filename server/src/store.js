@@ -144,21 +144,31 @@ export async function saveSettings(db, settings, version, { started, today }) {
   return results[0]?.version ?? null;
 }
 
+/** Whether a message that counts was saved for the person since a time. The reminder is the owner's own, and never counts. */
+const HAS_MESSAGE = `EXISTS (SELECT 1 FROM writes WHERE kind = 'message' AND user_id = ? AND rule IS NOT 'reminder'
+  AND trial = 0 AND state <> 'failed' AND created_at >= ?)`;
+
 /**
  * Saves a write as pending. Null when its ID is new, else the row that has it: {kind, user, taskId, state, code, at}.
+ * The ID of a rule is the same all day, so its row is taken over, as if new, when it failed: that message did not go.
  * With `aloneSince` (ms) it is not saved, and gives {isTaken: true}, when a message that counts was saved for this person
- * since then. One statement, so of two different messages at once only one is saved.
+ * since then. One statement, so of two different messages, or two second tries, at once only one is saved.
  */
 export async function claimWrite(db, { id, kind, user, taskId, rule, trial, day, now, aloneSince = null }) {
   const { results } = await db.prepare(`INSERT INTO writes (id, kind, user_id, task_id, rule, trial, state, day, created_at)
-    SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ? WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM writes
-      WHERE kind = 'message' AND user_id = ? AND trial = 0 AND state <> 'failed' AND created_at >= ?)
-    ON CONFLICT (id) DO NOTHING RETURNING id`)
+    SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ? WHERE ? IS NULL OR NOT ${HAS_MESSAGE}
+    ON CONFLICT (id) DO UPDATE SET state = 'pending', error = NULL, day = excluded.day, created_at = excluded.created_at, done_at = NULL
+      WHERE writes.state = 'failed' AND writes.rule = excluded.rule
+    RETURNING id`)
     .bind(id, kind, user, taskId, rule, trial ? 1 : 0, day, now, aloneSince, user, aloneSince).all();
   if (results.length) return null;
-  const row = await db.prepare(`SELECT kind, user_id AS user, task_id AS taskId, state, error AS code, created_at AS at
-    FROM writes WHERE id = ?`).bind(id).first();
-  return row ?? { isTaken: true };
+  // A row that failed and was not taken over: say so only when another message is the reason.
+  const found = await db.prepare(`SELECT kind, user_id AS user, task_id AS taskId, state, error AS code, created_at AS at,
+      state = 'failed' AND rule IS NOT NULL AND ? IS NOT NULL AND ${HAS_MESSAGE} AS isBlocked
+    FROM writes WHERE id = ?`).bind(aloneSince, user, aloneSince, id).first();
+  if (!found || found.isBlocked) return { isTaken: true };
+  const { isBlocked, ...row } = found;
+  return row;
 }
 
 /** `skipDay` also skips every rule for the person that day. `unlock` is the ID of a leave log whose days are free again. */

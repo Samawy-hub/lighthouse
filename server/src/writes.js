@@ -240,12 +240,13 @@ function answerLeave(env, now, { id, taskId, answer }) {
 // Logging leave
 
 /**
- * ClickUp's filter for leave that may touch `from` to `to`: first day from 366 days before to one day after. By the first
- * day only: a request without a last day is one day long, and a filter on the last day would hide it. ClickUp does not say
- * whether a range holds its ends, so both are one millisecond outside.
+ * ClickUp's filter for leave that may touch `from` to `to`: first day from 366 days before to 61 days after. By the first
+ * day only: a request without a last day is one day long, and a filter on the last day would hide it. With its two dates
+ * swapped a request has its last day there, so the range goes on for the longest leave: whoever asks must check the days.
+ * ClickUp does not say whether a range holds its ends, so both are outside it.
  */
 export function overlapFilter(config, { from, to }) {
-  const range = [dayStart(addDays(from, -OVERLAP_DAYS_BACK)) - 1, dayStart(addDays(to, 2))];
+  const range = [dayStart(addDays(from, -OVERLAP_DAYS_BACK)) - 1, dayStart(addDays(to, 2 + MAX_LEAVE_DAYS))];
   return JSON.stringify([{ field_id: config.fields.leaveStart, operator: 'RANGE', value: range }]);
 }
 

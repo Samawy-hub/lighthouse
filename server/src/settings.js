@@ -42,8 +42,9 @@ const timesOf = ({ rules, hours, holidays }, rule) => JSON.stringify([
 ]);
 
 /**
- * The rules whose trial starts with this save, each with its day: those switched on, and those whose times change before
- * their trial day is over. Otherwise the old trial day could pass without a run, and the next one would write to the team.
+ * The rules whose trial starts with this save, each with its day: those switched on, those that were prepared and are now to
+ * send by themselves, and those whose times change before their trial day is over. Otherwise the old trial day could pass
+ * without a run, and the next one would write to the team.
  */
 function startedRules({ settings: before, trials }, after, now) {
   const today = cairoDay(now);
@@ -52,6 +53,7 @@ function startedRules({ settings: before, trials }, after, now) {
     if (!isOn(after, rule)) return false;
     const trialDay = trials.find((row) => row.rule === rule)?.day;
     if (!isOn(before, rule) || !trialDay) return true;
+    if (before.rules[rule].mode === 'prepared' && after.rules[rule].mode === 'auto') return true;
     return trialDay >= today && timesOf(before, rule) !== timesOf(after, rule);
   };
   return RULES.filter(isStarted).map((rule) => ({ rule, day: trialDayFor(rule, now, after) }));

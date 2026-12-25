@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { withDefaults } from '../settings.js';
-import { mayWrite, ruleDue, ruleSubject, ruleWriteId, trialDayFor } from '../standing.js';
+import { mayWrite, messagesTo, ruleDue, ruleSubject, ruleWriteId, trialDayFor } from '../standing.js';
+import { addDays, dayStart } from '../time.js';
 
 const NOUR = '770002';
 const TRIAL = '2026-12-01'; // long ago
@@ -139,6 +140,41 @@ describe('mayWrite', () => {
     expect(ask({ writes: [write({ trial: true })] })).toEqual({ ok: true });
     expect(ask({ writes: [write({ at: sunday, state: 'unknown' }), write({ at: yesterday, state: 'pending' })] }).why).toBe('week');
     expect(ask({ writes: [write({ at: sunday, trial: true }), write({ at: yesterday })] })).toEqual({ ok: true });
+  });
+
+  it('the reminder does not count', () => {
+    const reminder = (when) => write({ rule: 'reminder', at: when });
+    expect(ask({ writes: [reminder(sunday), reminder(yesterday), reminder(at('10:00', TUESDAY))] })).toEqual({ ok: true });
+    expect(messagesTo(NOUR, [reminder(sunday), write()])).toEqual([write()]);
+  });
+
+  it('counts from the exact start of the day and of the week, on both clock changes too', () => {
+    for (const day of [TUESDAY, '2027-04-29', '2027-05-02', '2027-10-28', '2027-10-31']) {
+      const now = dayStart(day) + 12 * 3600_000;
+      const start = dayStart(day);
+      expect(ask({ now, writes: [write({ at: start })] }).why, day).toBe('today');
+      expect(ask({ now, writes: [write({ at: start - 1 })] }), day).toEqual({ ok: true });
+    }
+    for (const [sundayBefore, day] of [['2027-04-25', '2027-04-29'], ['2027-10-24', '2027-10-28']]) {
+      const now = dayStart(day) + 12 * 3600_000;
+      const start = dayStart(sundayBefore);
+      const second = write({ at: dayStart(addDays(sundayBefore, 1)) });
+      expect(ask({ now, writes: [write({ at: start }), second] }).why, day).toBe('week');
+      expect(ask({ now, writes: [write({ at: start - 1 }), second] }), day).toEqual({ ok: true });
+    }
+  });
+
+  it('works the clock out no more often for many messages than for one', () => {
+    const spy = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts');
+    const callsFor = (count) => {
+      spy.mockClear();
+      ask({ writes: Array.from({ length: count }, (_, i) => write({ at: at('10:30', '2026-12-10') - i * 86_400_000 })) });
+      return spy.mock.calls.length;
+    };
+    const one = callsFor(1);
+    expect(one).toBeGreaterThan(0);
+    expect(callsFor(200)).toBeLessThanOrEqual(one);
+    spy.mockRestore();
   });
 
   it('leave writes and messages to others do not count', () => {

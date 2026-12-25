@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openD1 } from './d1.mjs';
-import { latestActions, readStore } from '../src/store.js';
+import { claimWrite, latestActions, readStore } from '../src/store.js';
 
 const JOB = 'INSERT INTO jobs (name, last_ok, last_error) VALUES (?, ?, ?)';
 const ACTION = 'INSERT INTO action_history (task_id, list_key, action, first_seen, exact) VALUES (?, ?, ?, ?, ?)';
@@ -141,4 +141,43 @@ test('readStore on an empty store has no saved settings and version 0', async ()
   const { saved, version } = await readStore(openD1(), { today: '2026-12-20', writesFrom: 0 });
   assert.equal(saved, null);
   assert.equal(version, 0);
+});
+
+test('only a failed write of a rule is taken over, with the new time and without the old error', async () => {
+  const db = openD1();
+  const add = db.prepare(`INSERT INTO writes (id, kind, user_id, rule, trial, state, error, day, created_at, done_at)
+    VALUES (?, 'message', '1', ?, ?, ?, 'clickup_down', '2026-12-20', 5, 6)`);
+  const claim = (id, rule, more) => claimWrite(db, {
+    id, kind: 'message', user: '1', taskId: null, rule, trial: id.startsWith('trial'), day: '2026-12-21', now: 100, ...more,
+  });
+  const rowOf = (id) => db.prepare('SELECT state, error, day, created_at, done_at FROM writes WHERE id = ?').bind(id).first();
+  for (const [id, rule] of [['rule-1', 'seen'], ['trial-1', 'seen'], ['press-1', null]]) {
+    for (const state of ['pending', 'sent', 'unknown', 'failed']) {
+      await db.prepare('DELETE FROM writes').run();
+      await add.bind(id, rule, id.startsWith('trial') ? 1 : 0, state).run();
+      const got = await claim(id, rule);
+      if (state === 'failed' && rule) {
+        assert.equal(got, null, id);
+        assert.deepEqual(await rowOf(id), { state: 'pending', error: null, day: '2026-12-21', created_at: 100, done_at: null });
+        assert.equal((await claim(id, rule)).state, 'pending', 'taken over once');
+      } else {
+        assert.deepEqual([got.state, got.at], [state, 5], `${id} ${state}`);
+        assert.equal((await rowOf(id)).state, state);
+      }
+    }
+  }
+});
+
+test('a failed write of a rule is not taken over once another message counts; a reminder is none', async () => {
+  const db = openD1();
+  const add = db.prepare("INSERT INTO writes (id, kind, user_id, rule, trial, state, created_at) VALUES (?, 'message', '1', ?, 0, ?, 5)");
+  const claim = () => claimWrite(db, {
+    id: 'rule-1', kind: 'message', user: '1', taskId: null, rule: 'seen', trial: false, day: '2026-12-20', now: 100, aloneSince: 5,
+  });
+  await add.bind('rule-1', 'seen', 'failed').run();
+  await add.bind('press-1', null, 'sent').run();
+  assert.deepEqual(await claim(), { isTaken: true });
+  assert.equal(await db.prepare("SELECT state FROM writes WHERE id = 'rule-1'").first('state'), 'failed');
+  await db.prepare("UPDATE writes SET rule = 'reminder' WHERE id = 'press-1'").run();
+  assert.equal(await claim(), null);
 });

@@ -1,7 +1,7 @@
 /** The standing rules: when each one runs, and whom it may write to. Used by the server and by the page. */
 
 import { isWorkDay } from './hours.js';
-import { addDays, cairoDay, cairoMinutes, weekday, weekStart } from './time.js';
+import { addDays, cairoDay, cairoMinutes, dayStart, weekday, weekStart } from './time.js';
 
 /** In order of priority. */
 export const RULES = ['seen', 'unexplained', 'behind', 'stuck', 'reminder'];
@@ -40,9 +40,18 @@ export function trialDayFor(rule, now, s) {
   return nearestDay(today, 1, (day) => runsOn(rule, day, s));
 }
 
-/** The messages that reached the person, or may have. */
+/** The messages that reached the person, or may have. The reminder is the owner's own, and counts for nobody. */
 export function messagesTo(user, writes) {
-  return writes.filter((write) => write.kind === 'message' && write.user === user && !write.trial && write.state !== 'failed');
+  return writes.filter((write) => write.kind === 'message' && write.user === user && write.rule !== 'reminder'
+    && !write.trial && write.state !== 'failed');
+}
+
+let lastStarts = {};
+
+/** When the day and its week began, in ms. Kept from call to call: a run asks for one person after another. */
+function startsOf(today) {
+  if (lastStarts.today !== today) lastStarts = { today, day: dayStart(today), week: dayStart(weekStart(today)) };
+  return lastStarts;
 }
 
 /** `writes` and `skips` as in the store. {ok: true} or {ok: false, why}. */
@@ -51,9 +60,10 @@ export function mayWrite({ user, now, rule, writes, skips, s }) {
   const today = cairoDay(now);
   if (skips.some((skip) => skip.user === user && skip.day === today && (skip.rule === '' || skip.rule === rule))) return no('skipped');
 
-  const messages = messagesTo(user, writes).map((write) => ({ rule: write.rule, day: cairoDay(write.at) }));
-  if (messages.some(({ day }) => day === today)) return no('today');
-  if (messages.filter((message) => message.rule && message.day >= weekStart(today)).length >= RULES_A_WEEK) return no('week');
+  const messages = messagesTo(user, writes);
+  const starts = startsOf(today);
+  if (messages.some(({ at }) => at >= starts.day)) return no('today');
+  if (messages.filter(({ rule: name, at }) => name && at >= starts.week).length >= RULES_A_WEEK) return no('week');
 
   const person = s.people[user];
   if (!person?.nameAr.trim() || !person.form) return no('form');

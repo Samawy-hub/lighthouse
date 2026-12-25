@@ -355,10 +355,11 @@ test('overlap: asks as the server does, by the first day only, and compares with
     id, status: { type }, assignees: [{ id: 2 }],
     custom_fields: [{ id: 'field-leaveStart', value: String(start) }, { id: 'field-leaveEnd', value: end && String(end) }],
   });
-  const late = leave('late', START + 40 * DAY, END + 40 * DAY);
+  const late = leave('late', START + 70 * DAY, END + 70 * DAY);
   const old = leave('old', START - 400 * DAY, END - 400 * DAY, 'open');
   // Over before the days in question, or without a last day: the search returns them, and the server checks the days.
-  const inside = [leave('a', START, END), leave('b', END, END + DAY, 'open'), leave('c', START), leave('d', START - 90 * DAY, END - 90 * DAY, 'open')];
+  const inside = [leave('a', START, END), leave('b', END, END + DAY, 'open'), leave('c', START), leave('d', START - 90 * DAY, END - 90 * DAY, 'open'),
+    leave('e', START + 40 * DAY, END + 40 * DAY)]; // later: the search goes on for dates that are swapped
   const all = [late, ...inside, old];
   // Applies the range without its two ends, unless told what to find.
   const search = (query) => {
@@ -373,7 +374,7 @@ test('overlap: asks as the server does, by the first day only, and compares with
   assert.deepEqual(searchParams.getAll('assignees[]'), ['2']);
   assert.equal(searchParams.get('include_closed'), 'true');
   assert.deepEqual(JSON.parse(searchParams.get('custom_fields')), [
-    { field_id: 'field-leaveStart', operator: 'RANGE', value: [Date.parse('2034-01-07T22:00Z') - 1, Date.parse('2035-01-11T22:00Z')] },
+    { field_id: 'field-leaveStart', operator: 'RANGE', value: [Date.parse('2034-01-07T22:00Z') - 1, Date.parse('2035-03-12T22:00Z')] },
   ]);
   assert.match(said.at(-1), /نعم$/);
   for (const [i, one] of inside.entries()) {

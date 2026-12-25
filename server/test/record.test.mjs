@@ -429,7 +429,6 @@ test('pickJob gives a due rule before any other job, in the order of the rules, 
   const next = (jobs, more) => pickJob(now, { config: CONFIG, counts: [], jobs, settings, trials, ...more });
   assert.deepEqual(next([]), { job: 'rule', rule: 'seen' });
   assert.deepEqual(next([jobRow('rule:seen', now - 24 * HOUR)]), { job: 'rule', rule: 'seen' }, 'finished yesterday only');
-  assert.deepEqual(next([jobRow('rule:seen', null, 'clickup_down')]), { job: 'rule', rule: 'seen' }, 'failed');
   const done = [jobRow('rule:seen', now - RUN)];
   assert.deepEqual(next(done), { job: 'rule', rule: 'unexplained' });
   done.push(jobRow('rule:unexplained', now - RUN));
@@ -440,6 +439,31 @@ test('pickJob gives a due rule before any other job, in the order of the rules, 
   assert.equal(pickJob(now - HOUR, { config: CONFIG, counts: [], jobs: [], settings, trials }).job, 'actions');
   const prepared = withDefaults({ rules: { on: true, seen: { on: true, at: 660, mode: 'prepared' } } });
   assert.equal(next([], { settings: prepared }).job, 'actions');
+});
+
+test('a rule that keeps failing leaves the runs to the others; when all fail, they take turns', () => {
+  const auto = { on: true, at: 660, mode: 'auto' };
+  const settings = withDefaults({ rules: { on: true, seen: auto, unexplained: auto, reminder: { on: true, at: 660 } } });
+  const trials = ['seen', 'unexplained', 'reminder'].map((rule) => ({ rule, day: '2026-12-01' }));
+  const start = NOON - 2 * RUN; // 11:00 in Cairo
+  const picks = (failing) => {
+    const jobs = new Map();
+    return [0, 1, 2, 3].map((i) => {
+      const now = start + i * RUN;
+      const { job: kind, rule } = pickJob(now, { config: CONFIG, counts: [], jobs: [...jobs.values()], settings, trials });
+      if (kind !== 'rule') return kind;
+      const name = `rule:${rule}`;
+      jobs.set(name, failing.includes(rule) ? jobRow(name, null, 'clickup_down') : jobRow(name, now));
+      return rule;
+    });
+  };
+  assert.deepEqual(picks([]), ['seen', 'unexplained', 'reminder', 'actions']);
+  assert.deepEqual(picks(['seen']), ['seen', 'unexplained', 'reminder', 'seen']);
+  assert.deepEqual(picks(['seen', 'unexplained']).slice(0, 3), ['seen', 'unexplained', 'reminder']);
+  const all = ['seen', 'unexplained', 'reminder'];
+  const jobs = all.map((rule) => jobRow(`rule:${rule}`, null, 'clickup_down'));
+  const turns = [0, 1, 2].map((i) => pickJob(start + i * RUN, { config: CONFIG, counts: [], jobs, settings, trials }).rule);
+  assert.deepEqual(turns.sort(), all.sort());
 });
 
 /** Runs `pickJob` every 10 minutes, with some jobs failing always. Returns the picks. */

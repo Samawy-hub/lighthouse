@@ -291,19 +291,43 @@ async function markRun(rule) {
   return async () => [await count('rule_checks'), await count('jobs')];
 }
 
-test('off and on again is a new trial; another mode, text or person is not', async () => {
+test('off and on again is a new trial; preparing it, another text or person is not', async () => {
   await saveRow();
   await putNext(ruled({ seen: at(840) }));
   assert.deepEqual(await trials(), { seen: '2026-12-20' });
   const marks = await markRun('seen');
   // At 14:30, when a trial worked out again would be tomorrow.
   await putNext(ruled({ seen: at(840, { mode: 'prepared' }) }), 150);
-  await putNext({ ...ruled({ seen: at(840) }), texts: { check: { f: 'x' } }, people: { ...PEOPLE, [NOUR]: { show: false } } }, 150);
+  await putNext({ ...ruled({ seen: at(840, { mode: 'prepared' }) }), texts: { check: { f: 'x' } }, people: { ...PEOPLE, [NOUR]: { show: false } } }, 150);
   assert.deepEqual([await trials(), await marks()], [{ seen: '2026-12-20' }, [1, 1]]);
   await putNext(ruled({ seen: { on: false } }), 150);
   assert.deepEqual(await trials(), { seen: '2026-12-20' });
   await putNext(ruled({ seen: at(840) }), 150);
   assert.deepEqual([await trials(), await marks()], [{ seen: '2026-12-21' }, [0, 0]]);
+});
+
+test('a prepared rule that is to send by itself starts its trial again; the other way round it does not', async () => {
+  const both = (mode) => ruled({ seen: at(630, { mode }), stuck: at(780, { mode }) });
+  await saveRow(1, both('prepared'));
+  await setTrial('seen', '2026-12-17');
+  await setTrial('stuck', '2026-12-20');
+  const marks = await markRun('seen');
+  await putNext(both('auto'));
+  assert.deepEqual([await trials(), await marks()], [{ seen: '2026-12-21', stuck: '2026-12-20' }, [0, 0]]);
+  await setTrial('seen', '2026-12-17');
+  await putNext(both('prepared'), 120);
+  assert.deepEqual(await trials(), { seen: '2026-12-17', stuck: '2026-12-20' });
+  await putNext(both('auto'), 120); // 14:00: the time of both is over
+  assert.deepEqual(await trials(), { seen: '2026-12-21', stuck: '2026-12-21' });
+});
+
+test('the main switch off and on again is a new trial for a rule that stayed on', async () => {
+  await saveRow(1, ruled({ seen: at(630) }));
+  await setTrial('seen', '2026-12-17');
+  await putNext(settings({ rules: { on: false, seen: at(630) } }));
+  assert.deepEqual(await trials(), { seen: '2026-12-17' });
+  await putNext(ruled({ seen: at(630) }));
+  assert.deepEqual(await trials(), { seen: '2026-12-21' });
 });
 
 test('a time moved before the trial was seen works the trial day out again, and begins the day anew', async () => {
