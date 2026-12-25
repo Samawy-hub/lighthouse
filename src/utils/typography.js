@@ -32,15 +32,11 @@ export const isRTL = (text) => {
 export const getFontFamily = (type) => {
   switch (type) {
     case 'arabic':
-      // Noto Sans Arabic - optimized for Arabic screen reading
-      return "'Noto Sans Arabic', sans-serif";
+      return "'IBM Plex Sans Arabic', sans-serif";
     case 'number':
-      // JetBrains Mono with tabular figures for aligned numbers
-      return "'JetBrains Mono', monospace";
     case 'english':
     default:
-      // Inter - optimized for UI/screen reading
-      return "'Inter', sans-serif";
+      return "'Figtree', sans-serif";
   }
 };
 

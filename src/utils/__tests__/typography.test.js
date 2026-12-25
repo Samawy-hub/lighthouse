@@ -1,4 +1,11 @@
-import { safeText, isRTL } from '../typography';
+import {
+  safeText,
+  isRTL,
+  getFontFamily,
+  getAdaptiveFontFamily,
+  tabularNumberStyle,
+  getTextFontStyle,
+} from '../typography';
 
 describe('safeText', () => {
   it('passes through strings unchanged', () => {
@@ -48,5 +55,40 @@ describe('isRTL', () => {
     expect(isRTL(undefined)).toBe(false);
     expect(isRTL({ name: 'x' })).toBe(false);
     expect(isRTL(42)).toBe(false);
+  });
+});
+
+describe('font families', () => {
+  it('uses Figtree for english, numbers and default', () => {
+    expect(getFontFamily('english')).toBe("'Figtree', sans-serif");
+    expect(getFontFamily('number')).toBe("'Figtree', sans-serif");
+    expect(getFontFamily()).toBe("'Figtree', sans-serif");
+  });
+
+  it('uses IBM Plex Sans Arabic for arabic', () => {
+    expect(getFontFamily('arabic')).toBe("'IBM Plex Sans Arabic', sans-serif");
+  });
+
+  it('picks the font based on text script', () => {
+    expect(getAdaptiveFontFamily('مرحبا')).toBe("'IBM Plex Sans Arabic', sans-serif");
+    expect(getAdaptiveFontFamily('Hello')).toBe("'Figtree', sans-serif");
+    expect(getAdaptiveFontFamily('')).toBe("'Figtree', sans-serif");
+  });
+
+  it('styles tabular numbers with Figtree and tabular figures', () => {
+    expect(tabularNumberStyle).toEqual({
+      fontFamily: "'Figtree', sans-serif",
+      fontVariantNumeric: 'tabular-nums lining-nums',
+      fontFeatureSettings: '"tnum", "lnum"',
+    });
+  });
+
+  it('returns text font style matching script', () => {
+    expect(getTextFontStyle('مرحبا')).toEqual({
+      fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+    });
+    expect(getTextFontStyle('Hello')).toEqual({
+      fontFamily: "'Figtree', sans-serif",
+    });
   });
 });
