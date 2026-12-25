@@ -23,6 +23,7 @@ const ALL_READS = ['store', 'members', 'timer', 'entries', 'list', 'tasks', 'cha
 async function settle(page, ready = '.cd') {
   await page.clock.resume();
   await expect(page.locator(ready).first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2000);
 }
 
@@ -36,7 +37,11 @@ async function start(page, { path = '/', ready, workspace = withArabicNames, ans
 }
 
 // Never 20 seconds at once: a request on its way would then be given up as too slow.
-const pass = (page, ms) => page.clock.runFor(ms);
+/** The wait is for the answers of what was asked: real time, because the page's clock stands. */
+const pass = async (page, ms) => {
+  await page.clock.runFor(ms);
+  await page.waitForTimeout(100);
+};
 const toast = (page) => page.locator('#toast');
 const title = (page) => page.locator('#toast b').first();
 const slot = (page, id) => page.locator(`[data-ms="${id}"]`);
@@ -581,7 +586,7 @@ test.describe('Messages', () => {
             return found;
           }, size.width === 390);
           expect(problems, name).toEqual([]);
-          await page.screenshot({ path: join(SHOTS_DIR, `messages-${name}-${size.width}-${mode}.png`) });
+          if (test.info().project.name === 'chromium') await page.screenshot({ path: join(SHOTS_DIR, `messages-${name}-${size.width}-${mode}.png`) });
         };
 
         await slot(page, '105').locator('button').click();

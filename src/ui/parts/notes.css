@@ -24,7 +24,6 @@ html[data-stale="1"] .lo .pn {
 html[data-stale="1"] .lo .pn .st,
 html[data-stale="1"] .lo .pn .ac {
   filter: grayscale(1);
-  opacity: 0.85;
 }
 
 html[data-stale="1"] .lo .pn .bad {

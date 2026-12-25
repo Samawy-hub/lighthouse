@@ -2,16 +2,10 @@ import React from 'react';
 import { openPerson } from '../route.js';
 import { Photo, PhotoStack } from '../parts/Photo.jsx';
 import { ChevIcon } from '../parts/Icons.jsx';
+import { goTo } from '../parts/goTo.js';
 import { formatDateRange, formatDayLong, formatDays, formatDayShort, formatFew } from '../parts/format.js';
 
 const unique = (list) => [...new Set(list)];
-
-function goTo(id) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.scrollIntoView({ block: 'start' });
-  el.querySelector('h2')?.focus({ preventScroll: true });
-}
 
 function Counter({ count, label, sub, go }) {
   const body = (

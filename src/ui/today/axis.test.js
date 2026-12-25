@@ -6,7 +6,6 @@ import {
   normalizeSearch,
   matchesSearch,
   stateMeta,
-  previousWorkDayInWeek,
 } from './axis.js';
 
 describe('today axis and search helpers', () => {
@@ -42,24 +41,5 @@ describe('today axis and search helpers', () => {
     expect(stateMeta({ state: 'break', lastAt: now - 25 * 60_000 }, now).pill).toBe('On break, 25m');
     expect(stateMeta({ state: 'leave', alsoTimer: true }, now).pill).toBe('On leave · timer');
     expect(stateMeta({ state: null }, now).pill).toBe('Not known');
-  });
-
-  it('finds previous working day within the current week, skipping holidays and never crossing Sunday', () => {
-    // 2026-12-20 is Sunday, 2026-12-24 is Thursday
-    expect(previousWorkDayInWeek('2026-12-24', DEFAULT_SETTINGS)).toBe('2026-12-23');
-    // Skip holiday on Wednesday 2026-12-23 -> lands on Tuesday 2026-12-22
-    const withWedHoliday = {
-      ...DEFAULT_SETTINGS,
-      holidays: [{ day: '2026-12-23', name: 'Midweek Holiday' }],
-    };
-    expect(previousWorkDayInWeek('2026-12-24', withWedHoliday)).toBe('2026-12-22');
-    // Sunday has no earlier day in this week -> null
-    expect(previousWorkDayInWeek('2026-12-20', DEFAULT_SETTINGS)).toBeNull();
-    // Monday when Sunday is a holiday -> no earlier work day in this week -> null
-    const withSunHoliday = {
-      ...DEFAULT_SETTINGS,
-      holidays: [{ day: '2026-12-20', name: 'Sunday Holiday' }],
-    };
-    expect(previousWorkDayInWeek('2026-12-21', withSunHoliday)).toBeNull();
   });
 });

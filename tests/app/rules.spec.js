@@ -47,7 +47,7 @@ async function start(page, { time = '11:05', path = '/', ready, workspace, answe
 async function pass(page, ms) {
   for (let left = ms; left > 0; left -= 10_000) {
     await page.clock.runFor(Math.min(left, 10_000));
-    await page.waitForTimeout(30);
+    await page.waitForTimeout(100);
   }
 }
 
@@ -397,6 +397,7 @@ test.describe('What the server decides', () => {
   };
 
   test('each refusal has its plain sentence, and no Try again', async ({ page }) => {
+    test.slow(); // twelve reloads
     let why;
     await start(page, {
       workspace: withRules({ behind: PREPARED }),
@@ -569,7 +570,7 @@ for (const size of SIZES) {
           return found;
         }, { isPhone: size.width === 390, where });
         expect(problems, name).toEqual([]);
-        await page.screenshot({ path: join(SHOTS_DIR, `rules-${name}-${size.width}-${mode}.png`), fullPage: true });
+        if (test.info().project.name === 'chromium') await page.screenshot({ path: join(SHOTS_DIR, `rules-${name}-${size.width}-${mode}.png`), fullPage: true });
       };
 
       await expect(ready(page)).toBeVisible();

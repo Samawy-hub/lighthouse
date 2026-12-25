@@ -49,7 +49,6 @@
 .pn.stale .st,
 .pn.stale .ac {
   filter: grayscale(1);
-  opacity: 0.85;
 }
 
 .pn.stale .bad {

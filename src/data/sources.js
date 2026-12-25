@@ -186,6 +186,7 @@ export function createSources({
   let keyRefused = false;
   let slowDownUntil = 0;
   let lastChangesAt = null;
+  let serverAhead = 0; // the server's clock less this device's, which can be wrong
   let tickTimerId = null;
 
   // Normalized in-memory state (null = never loaded)
@@ -489,6 +490,7 @@ export function createSources({
     });
     if (!started || myGen !== gen) return;
     const at = now();
+    if (Number.isFinite(raw?.now)) serverAhead = raw.now - at;
     const shownBefore = monitoredUsers();
     const { settings, version } = storeData ?? {};
     storeData = normalizeStorePayload(raw);
@@ -817,8 +819,10 @@ export function createSources({
     const base = lastChangesAt != null ? lastChangesAt : lookStartedAt;
     const since = Math.max(lookStartedAt - CHANGES_MAX_WINDOW_MS, base - CHANGES_LOOKBACK_MS);
 
+    // The server refuses a time that is not near its own.
+    const askedSince = since + serverAhead;
     const rawTasks = await fetchPaged(myGen, (page) =>
-      api.read('changes', { since, page }),
+      api.read('changes', { since: askedSince, page }),
     );
     if (!started || myGen !== gen) return;
 

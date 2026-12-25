@@ -4,7 +4,7 @@ import { useModel } from '../useModel.js';
 import { TickIcon, WarnIcon } from '../parts/Icons.jsx';
 import { Bar } from '../parts/Shapes.jsx';
 import { formatClock } from '../parts/format.js';
-import { canOfferRetry, buildListStatusColors } from './helpers.js';
+import { canOfferRetry, buildListStatusColors } from '../parts/helpers.js';
 import { StuckRow, openStuckWith } from './StuckList.jsx';
 import './lower.css';
 

@@ -3,6 +3,7 @@ import { addDays, cairoDay, eachDay, weekStart } from '../../rules/time.js';
 import { isWorkDay } from '../../rules/hours.js';
 import { leavesModel, leaveCalendar } from '../../model/leaves.js';
 import { useModel } from '../useModel.js';
+import { NARROW, PHONE, useMediaMatches } from '../parts/useMediaMatches.js';
 import LeavesHero from './LeavesHero.jsx';
 import Requests from './Requests.jsx';
 import Calendar from './Calendar.jsx';
@@ -17,18 +18,6 @@ const NEEDED = [
   ['leave', 'leaves', 'leave'],
 ];
 
-function useMediaMatches(query) {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const update = () => setMatches(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, [query]);
-  return matches;
-}
-
 /** Where the page opens: requests on top when some wait, and the calendar on the first one if it would be out of sight. */
 function openingLayout(requests, today, weeks) {
   const start = weekStart(today);
@@ -38,8 +27,8 @@ function openingLayout(requests, today, weeks) {
 }
 
 function Screen({ model, team, data, settings, status, today }) {
-  const isPhone = useMediaMatches('(max-width: 640px)');
-  const isNarrow = useMediaMatches('(max-width: 1080px)');
+  const isPhone = useMediaMatches(PHONE);
+  const isNarrow = useMediaMatches(NARROW);
   const weeks = isNarrow ? 2 : 4;
 
   // Kept while the lead answers, so nothing jumps when a request leaves the list.

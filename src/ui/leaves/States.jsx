@@ -19,12 +19,12 @@ export function LeavesShapes({ today, team, step }) {
             <span className="dim">
               Reading {step.name}, {step.at} of {step.of}
             </span>
-            <div className="pb">
+            <div className="pb" aria-hidden="true">
               <i style={{ width: `${(step.at / step.of) * 100}%` }} />
             </div>
           </div>
         </div>
-        <div className="ch">
+        <div className="ch" aria-hidden="true">
           <Bar height={104} />
         </div>
         <div className="k" style={{ '--n': 3 }}>

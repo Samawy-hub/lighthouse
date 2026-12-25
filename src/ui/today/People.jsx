@@ -89,7 +89,12 @@ export default function People({
     if (!grid || !showFeed) return undefined;
 
     const updateSpan = () => {
+      // A feed wider than the grid adds columns of its own, so it is one column while they are counted.
+      const feed = grid.lastElementChild;
+      const { gridColumn } = feed.style;
+      feed.style.gridColumn = 'auto';
       const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+      feed.style.gridColumn = gridColumn;
       const sp = cols - (visibleCards.length % cols);
       setFeedSpan(sp);
     };

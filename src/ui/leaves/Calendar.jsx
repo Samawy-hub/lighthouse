@@ -4,9 +4,9 @@ import { openPerson } from '../route.js';
 import Photo from '../parts/Photo.jsx';
 import Text from '../parts/Text.jsx';
 import { CalIcon } from '../parts/Icons.jsx';
-import { formatDateRange, formatDayLong, formatDays, formatDayShort, formatNames, weekdayShort } from '../parts/format.js';
+import { formatDateMonth, formatDateRange, formatDayLong, formatDays, formatDayShort, formatNames, weekdayShort } from '../parts/format.js';
 import LeaveTag from './LeaveTag.jsx';
-import { dayMonth, leaveColor, leaveName } from './words.js';
+import { leaveColor, leaveName } from './words.js';
 
 const barKey = (bar) => `${bar.leave.id}:${bar.leave.user}`;
 
@@ -15,7 +15,7 @@ function Head({ from, to, week, step, onMove }) {
   return (
     <div className="ph2">
       <h2>
-        {dayMonth(from)} to {dayMonth(to)}
+        {formatDateMonth(from)} to {formatDateMonth(to)}
       </h2>
       <span className="ln" style={{ marginInlineStart: 'auto', flexWrap: 'nowrap' }}>
         {week !== 0 ? (
@@ -123,7 +123,7 @@ function Wall({ calendar, byId, today, workDays, weeks }) {
             className={`d${d.day === today ? ' td' : ''}`}
             style={{ '--r': 1, gridColumn: columnOf(d.day) }}
           >
-            <b>{newMonth ? dayMonth(d.day) : Number(d.day.slice(8))}</b>
+            <b>{newMonth ? formatDateMonth(d.day) : Number(d.day.slice(8))}</b>
             {d.day === today ? 'Today' : weekdayShort(d.day)}
           </span>
         );

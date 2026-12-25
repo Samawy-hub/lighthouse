@@ -557,6 +557,41 @@ describe('sources', () => {
     sources.stop();
   });
 
+  for (const [name, wrongBy] of [['10 minutes fast', 10 * 60_000], ['10 minutes slow', -10 * 60_000]]) {
+    it(`asks what changed in the server's time when the clock of the device is ${name}`, async () => {
+      const clock = makeClock();
+      const serverNow = () => clock.now() - wrongBy;
+      const storeData = makeStore({ peopleIds: ['101'] });
+      const asked = [];
+      const sources = createSources({
+        api: makeStubApi({
+          storeData,
+          membersData: makeMembers(['101']),
+          handlers: {
+            store: () => ({ ...structuredClone(storeData), now: serverNow() }),
+            changes: ({ since }) => {
+              asked.push(serverNow() - since);
+              return { tasks: [], last_page: true };
+            },
+          },
+        }),
+        device: makeMemoryDevice(),
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+        isVisible: () => true,
+      });
+      sources.start();
+      await clock.flush();
+      await clock.advance(120_000);
+      // Each look reaches back 5 minutes before the one a minute ago.
+      expect(asked).toEqual([6 * 60_000, 6 * 60_000]);
+      // The age of what is shown stays in the device's own time.
+      expect(sources.snapshot().status.leave).toEqual({ at: clock.now(), state: 'ok', code: null });
+      sources.stop();
+    });
+  }
+
   it('keeps last good leave data when page 3 of leave fails, while other sources go on', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101'] });

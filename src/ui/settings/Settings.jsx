@@ -1,7 +1,8 @@
-import React, { useSyncExternalStore } from 'react';
+import React, { useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useModel } from '../useModel.js';
 import { Bar } from '../parts/Shapes.jsx';
+import { goTo } from '../parts/goTo.js';
 import { toastPlace } from '../parts/Toast.jsx';
 import Account from './Account.jsx';
 import ClickUp from './ClickUp.jsx';
@@ -96,6 +97,11 @@ export default function Settings() {
   const { now, data, status, signedOut } = useModel();
   const save = useSyncExternalStore(saver.subscribe, saver.snapshot);
   const { store, members, lists: statuses } = data;
+  const isShown = Boolean(store);
+
+  useEffect(() => {
+    if (isShown) goTo(window.location.hash.slice(1));
+  }, [isShown]);
 
   if (!store) return status.store.state === 'loading' ? <SettingsShapes /> : <SettingsFailed />;
 

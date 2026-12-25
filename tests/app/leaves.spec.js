@@ -367,7 +367,7 @@ test.describe('Leaves', () => {
             .map((el) => el.id || el.className),
         }));
         expect(fit).toEqual({ page: true, tooWide: [] });
-        await page.screenshot({ path: join(SHOTS_DIR, `leaves-${name}-${mode}.png`), fullPage: true });
+        if (test.info().project.name === 'chromium') await page.screenshot({ path: join(SHOTS_DIR, `leaves-${name}-${mode}.png`), fullPage: true });
       }
       if (size === PHONE) {
         const small = await page

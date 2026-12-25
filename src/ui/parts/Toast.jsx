@@ -10,6 +10,7 @@ import { cairoDay } from '../../rules/time.js';
 import { useModel } from '../useModel.js';
 import Photo, { PhotoStack } from './Photo.jsx';
 import { formatDayShort, formatNames } from './format.js';
+import { langOf } from './helpers.js';
 import {
   isRuleDataRecent, lastRuleMessage, PAGE_RULES, queueFrom, RULE_REASONS, ruleAction, settle, takeKeyboardPress, useWriting,
 } from './writing.js';
@@ -20,6 +21,8 @@ const WAKE_EVERY_MS = 5 * 60_000;
 /** Where toasts stand, one above the other. The one of Settings stands here too. */
 export const toastPlace = document.createElement('div');
 toastPlace.id = 'toasts';
+// It is there before any toast is, so that a screen reader says each one that comes into it.
+toastPlace.setAttribute('aria-live', 'polite');
 
 /** The words of a leave action. `lines` is what it does, then the text that follows it. */
 const leaveWords = ({ doing, done, notDone, unsure, now, title, late, hasText }) => ({
@@ -258,6 +261,7 @@ export default function Toast() {
   const isOver = useRef(false);
   const hasFocus = useRef(false);
   const isPlaced = useRef(false); // the page put the focus on Undo, so it doesn't stop the clock
+  const givenBack = useRef(null); // {items, to}: where the focus went after the last toast
   const settled = useRef(0);
   const mustRead = useRef(false);
 
@@ -331,12 +335,21 @@ export default function Toast() {
       if (!isGoingOn) {
         hasFocus.current = false;
         focusSlot(last.items);
+        givenBack.current = { items: last.items, to: document.activeElement };
       } else if (!toastRef.current.contains(document.activeElement)) {
         toastRef.current.focus({ preventScroll: true });
       }
     }
     clock();
   }, [mode, key, items.length]);
+
+  // `Log leave` goes away once the leave is read, and the focus with it.
+  useEffect(() => {
+    const { items: from, to } = givenBack.current ?? {};
+    if (!to || to.isConnected) return;
+    givenBack.current = null;
+    if (document.activeElement === document.body) focusSlot(from);
+  }, [team]);
 
   if (mode === null) return createPortal(null, toastPlace);
 
@@ -369,7 +382,11 @@ export default function Toast() {
   const tryAgain = (event) => {
     if (off) return;
     close(items);
-    queueFrom(event, failed);
+    const today = Date.now();
+    queueFrom(
+      event,
+      failed.map((item) => (oldMessageDay(item, today) ? { ...item, after: { ...item.after, next: undefined } } : item)),
+    );
   };
 
   let content;
@@ -387,7 +404,7 @@ export default function Toast() {
                   .lines([item])
                   .slice(0, oldMessageDay(item, now) ? 1 : undefined)
                   .map((line, i) => (
-                    <p key={line} dir="auto">
+                    <p key={line} dir="auto" lang={langOf(line)}>
                       {i === 0 && wordsOf(item).title ? `${wordsOf(item).title}: ` : ''}
                       {line}
                     </p>
@@ -440,6 +457,9 @@ export default function Toast() {
             </p>
           ) : null}
           {failed.length && unknown.length ? <p>{words.unknown(namesOf(unknown))}.</p> : null}
+          {canTry && failed.some((item) => oldMessageDay(item, now)) ? (
+            <p>The message is from {formatDayShort(oldMessageDay(failed[0], now))} and will not be sent.</p>
+          ) : null}
           {unknown.some((item) => item.after?.next) ? <p>The message was not sent.</p> : null}
           {unknown.map((item) => (
             <a key={item.id} href={item.link ?? 'https://app.clickup.com'} target="_blank" rel="noopener noreferrer">
@@ -473,7 +493,7 @@ export default function Toast() {
           <b>{mode === 'sent' ? words.done(namesOf(main)) : words.doing(namesOf(main))}</b>
           <span className="pzt"> Paused</span>
           {words.lines(main).map((line) => (
-            <p key={line} dir="auto">
+            <p key={line} dir="auto" lang={langOf(line)}>
               {line}
             </p>
           ))}
@@ -495,7 +515,8 @@ export default function Toast() {
       id="toast"
       ref={toastRef}
       className={isPaused ? 'pz' : undefined}
-      role={mode === 'wrong' ? 'alert' : 'status'}
+      role={mode === 'wrong' ? 'alert' : undefined}
+      aria-atomic="true"
       tabIndex={-1}
       style={{ '--rg': 'transparent' }}
       onPointerMove={onPointerMove}

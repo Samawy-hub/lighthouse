@@ -203,16 +203,17 @@ test.describe('Person panel', () => {
 
   test('saves message draft per person across reload and re-sign-in, and clears on Discard or Sign out wipe', async ({
     page,
+    browserName,
   }) => {
+    // Playwright can't answer with a redirect in WebKit.
+    const signedOut = browserName === 'webkit'
+      ? { status: 401, contentType: 'application/json', body: '{"error":{"code":"signed_out"}}' }
+      : { status: 302, headers: { location: '/cdn-cgi/access/login' }, body: '' };
     let sessionExpired = false;
     await setupPersonPage(page, {
       '/api/store': async (route, _url, ws) => {
         if (sessionExpired) {
-          await route.fulfill({
-            status: 302,
-            headers: { location: '/cdn-cgi/access/login' },
-            body: '',
-          });
+          await route.fulfill(signedOut);
           return;
         }
         await route.fulfill({
@@ -408,7 +409,7 @@ test.describe('Person panel', () => {
           expect(metrics.closeHeight, `${width} ${mode} close button touch target`).toBeGreaterThanOrEqual(44);
         }
 
-        await page.screenshot({
+        if (test.info().project.name === 'chromium') await page.screenshot({
           path: join(SHOTS_DIR, `person-${width}-${mode}.png`),
         });
       }

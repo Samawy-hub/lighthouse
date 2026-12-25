@@ -7,10 +7,11 @@ import Photo from '../parts/Photo.jsx';
 import { ActionPill, StatusPill } from '../parts/Pill.jsx';
 import Text from '../parts/Text.jsx';
 import { ExtIcon, CalIcon, FindIcon, WarnIcon } from '../parts/Icons.jsx';
-import { formatAgo, formatClock, formatDays, formatDue, formatNames } from '../parts/format.js';
+import { formatAgo, formatClock, formatDateMonth, formatDays, formatDue, formatNames } from '../parts/format.js';
+import { buildListStatusColors } from '../parts/helpers.js';
+import { PHONE, useMediaMatches } from '../parts/useMediaMatches.js';
 import { matchesSearch } from './axis.js';
-import { buildListStatusColors } from './helpers.js';
-import { dayDiff, formatDateMonth, safeExternalUrl } from './StuckList.jsx';
+import { dayDiff, safeExternalUrl } from './StuckList.jsx';
 import './lower.css';
 
 export const STAGES = Object.freeze([
@@ -154,24 +155,9 @@ export const ServiceRow = React.memo(function ServiceRow({ item, showPill, teamB
   );
 });
 
-function usePhoneNarrow() {
-  const [narrow, setNarrow] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 640px)').matches : false,
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
-    const mq = window.matchMedia('(max-width: 640px)');
-    const update = () => setNarrow(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, []);
-  return narrow;
-}
-
 export default function ServiceList({ onClose = closePanel }) {
   const { now, data, settings, team, books } = useModel();
-  const isPhone = usePhoneNarrow();
+  const isPhone = useMediaMatches(PHONE);
   const today = cairoDay(now);
 
   const [stage] = useState(() => pendingStage ?? 'need');

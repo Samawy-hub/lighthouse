@@ -35,7 +35,7 @@ Lighthouse is a single-user dashboard for leading a remote book-digitization, au
 | `src/ui/` | `App`, `Header`, `parts/`, `today/`, `week/`, `leaves/`, `settings/`, `person/` |
 | `src/styles/app.css` | Stylesheet |
 | `server/src/` | Worker (`index`, `access`, `guard`, `config`, `clickup`, `store`, `read`, `record`, `writes`, `rules`) |
-| `server/migrations/0001_start.sql` | D1 schema (`server/test/d1.mjs` adapts `node:sqlite` for tests) |
+| `server/migrations/` | D1 schema, applied in order before a deploy (`server/test/d1.mjs` adapts `node:sqlite` for tests) |
 | `tests/app/` | Playwright end-to-end specs against `fake-api.js` |
 
 ## Checks
@@ -47,5 +47,5 @@ npm run test:unit      # Vitest unit tests (Africa/Cairo pinned)
 npm run test:server    # Worker tests via node --test and node:sqlite
 npm run build          # Production build into dist/
 npm run scan:secrets   # Fails if a real key appears in tracked or untracked files
-npm run test:e2e       # Playwright specs (once UI screens exist)
+npm run test:e2e       # Playwright in Chromium, WebKit and Firefox, about 15 min with 6 workers. LH_BROWSERS=chromium for one
 ```

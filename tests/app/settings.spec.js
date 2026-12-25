@@ -598,7 +598,7 @@ test.describe('Settings', () => {
       for (const mode of ['dark', 'light']) {
         await page.click(`button[data-mode="${mode}"]`);
         expect(await problems(), mode).toEqual([]);
-        await page.screenshot({ path: join(SHOTS_DIR, `settings-two-toasts-${name}-${mode}.png`) });
+        if (test.info().project.name === 'chromium') await page.screenshot({ path: join(SHOTS_DIR, `settings-two-toasts-${name}-${mode}.png`) });
       }
 
       // An open window makes the page behind it dead, so both go into it.
@@ -662,7 +662,7 @@ test.describe('Settings', () => {
           ),
         }));
         expect(fit).toEqual({ page: true, tooWide: [], stepNames: true });
-        await page.screenshot({ path: join(SHOTS_DIR, `settings-${name}-${mode}.png`), fullPage: true, animations: 'disabled' });
+        if (test.info().project.name === 'chromium') await page.screenshot({ path: join(SHOTS_DIR, `settings-${name}-${mode}.png`), fullPage: true, animations: 'disabled' });
       }
       const unnamed = await page.locator('#app input, #app select, #app textarea, #app button').evaluateAll((els) =>
         els.filter((el) => !(el.getAttribute('aria-label') || el.labels?.length || el.innerText.trim())).map((el) => el.outerHTML));

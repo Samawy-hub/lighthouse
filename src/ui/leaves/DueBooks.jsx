@@ -3,16 +3,10 @@ import Photo from '../parts/Photo.jsx';
 import Text from '../parts/Text.jsx';
 import { CalIcon, FlagIcon, TickIcon, WarnIcon } from '../parts/Icons.jsx';
 import { formatDateRange, formatDue } from '../parts/format.js';
-
-const PRIORITIES = {
-  urgent: ['Urgent', 'var(--none)'],
-  high: ['High', 'light-dark(#946200,#ffcc00)'],
-  normal: ['Normal', 'var(--mut)'],
-  low: ['Low', 'var(--mut)'],
-};
+import { priorityInfo } from '../parts/helpers.js';
 
 function DueBook({ leave, task, person, today }) {
-  const priority = PRIORITIES[String(task.priority || '').toLowerCase()];
+  const priority = priorityInfo(task.priority);
   return (
     <div className="rq">
       <Photo person={person} size={40} />

@@ -1,8 +1,7 @@
 import React from 'react';
 import { openPerson } from '../route.js';
 import Photo from '../parts/Photo.jsx';
-import { formatDays } from '../parts/format.js';
-import { dayMonth } from './words.js';
+import { formatDateMonth, formatDays } from '../parts/format.js';
 
 function Balance({ row, person, month, homeKnown }) {
   const { annual, booked, sick, home, loses } = row;
@@ -51,7 +50,7 @@ export default function Balances({ balances, byId, today, homeKnown }) {
           key={row.user}
           row={row}
           person={byId.get(row.user)}
-          month={dayMonth(today).split(' ')[1]}
+          month={formatDateMonth(today).split(' ')[1]}
           homeKnown={homeKnown}
         />
       ))}

@@ -459,7 +459,7 @@ test.describe('Today: blue panel, counters, people, feed, search, filters, panel
         expect(fit.panelsFit, `${width} ${mode} panel overflow`).toBe(true);
         expect(fit.headerHeight, `${width} ${mode} one-row header`).toBeLessThan(72);
 
-        await page.screenshot({
+        if (test.info().project.name === 'chromium') await page.screenshot({
           path: join(SHOTS_DIR, `today-${width}-${mode}.png`),
           fullPage: true,
         });

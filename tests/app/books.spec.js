@@ -155,9 +155,11 @@ test.describe('Today: stuck books, projects, and services', () => {
 
     // Stuck today button + search
     await page.locator('.tdy:visible').click();
-    const todayRows = await page.locator('#sl .rw .who').allInnerTexts();
-    expect(todayRows.length).toBeGreaterThanOrEqual(2);
-    expect(todayRows.every((t) => t.includes('Stuck today'))).toBe(true);
+    await expect(async () => {
+      const todayRows = await page.locator('#sl .rw .who').allTextContents();
+      expect(todayRows.length).toBeGreaterThanOrEqual(2);
+      expect(todayRows.every((t) => t.includes('Stuck today'))).toBe(true);
+    }).toPass({ timeout: 5000 });
 
     await page.fill('#sq', 'tessa');
     await expect(page.locator('#sl .rw')).toContainText(['The Salt Lantern']);
@@ -418,12 +420,12 @@ test.describe('Today: stuck books, projects, and services', () => {
             expect(fit.pnFit, `${width} ${mode} ${tab} panel overflow`).toBe(true);
           }
           await page.click('.sgm.nar button[data-low="stuck"]');
-          await page.screenshot({
+          if (test.info().project.name === 'chromium') await page.screenshot({
             path: join(SHOTS_DIR, `books-stuck-${width}-${mode}.png`),
             fullPage: true,
           });
           await page.click('.sgm.nar button[data-low="svc"]');
-          await page.screenshot({
+          if (test.info().project.name === 'chromium') await page.screenshot({
             path: join(SHOTS_DIR, `books-svc-${width}-${mode}.png`),
             fullPage: true,
           });
@@ -437,7 +439,7 @@ test.describe('Today: stuck books, projects, and services', () => {
           expect(fit.docFit, `${width} ${mode} doc overflow`).toBe(true);
           expect(fit.pnFit, `${width} ${mode} panel overflow`).toBe(true);
 
-          await page.screenshot({
+          if (test.info().project.name === 'chromium') await page.screenshot({
             path: join(SHOTS_DIR, `books-${width}-${mode}.png`),
             fullPage: true,
           });
