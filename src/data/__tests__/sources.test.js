@@ -47,14 +47,12 @@ function makeStore({ peopleIds = ['101', '102'], lists } = {}) {
 
 function makeMembers(ids) {
   return {
-    teams: [
-      {
-        id: 'team-1',
-        members: ids.map((id, i) => ({
-          user: { id: Number(id), username: `Person${i + 1} Test`, profilePicture: null },
-        })),
-      },
-    ],
+    team: {
+      id: 'team-1',
+      members: ids.map((id, i) => ({
+        user: { id: Number(id), username: `Person${i + 1} Test`, profilePicture: null },
+      })),
+    },
   };
 }
 
@@ -223,6 +221,37 @@ function makeStubApi({ storeData, membersData, handlers = {} } = {}) {
 }
 
 describe('sources', () => {
+  it('takes members only as {team} of the configured workspace; anything else is clickup_down', async () => {
+    const { team } = makeMembers(['101']);
+    const cases = [
+      [{ team }, 'ok', null],
+      [{ team: { ...team, id: 'team-2' } }, 'failed', 'clickup_down'],
+      [{ team: { id: 'team-1' } }, 'failed', 'clickup_down'],
+      [{ teams: [team] }, 'failed', 'clickup_down'],
+      [{}, 'failed', 'clickup_down'],
+      [null, 'failed', 'clickup_down'],
+    ];
+    for (const [answer, state, code] of cases) {
+      const clock = makeClock();
+      // The saved store is there first, so the configured workspace is known when the members arrive.
+      const storeData = makeStore({ peopleIds: ['101'] });
+      const sources = createSources({
+        api: makeStubApi({ storeData, membersData: answer }),
+        device: makeMemoryDevice({ store: { data: storeData, at: clock.now() } }),
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+        isVisible: () => true,
+      });
+      sources.start();
+      await clock.flush();
+      const { data, status } = sources.snapshot();
+      expect(status.members, JSON.stringify(answer)).toMatchObject({ state, code });
+      expect(data.members?.map((m) => m.id) ?? null).toEqual(state === 'ok' ? ['101'] : null);
+      sources.stop();
+    }
+  });
+
   it('follows reading times: timers/today 30s, changes/store 60s, older/full lists/members hourly; max 4 in flight; never reads counts lists', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101', '102'] });
@@ -968,7 +997,7 @@ describe('sources', () => {
     let resolveLeave;
     const api = makeStubApi({
       storeData,
-      membersData: { teams: [{ id: 'team-1', members: [] }] },
+      membersData: { team: { id: 'team-1', members: [] } },
       handlers: {
         entries: ({ from, to }) => {
           if (from !== to) {
@@ -1045,7 +1074,7 @@ describe('sources', () => {
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
-        members: () => (corrupt ? { teams: [] } : makeMembers(['101'])),
+        members: () => (corrupt ? { team: null } : makeMembers(['101'])),
         timer: () =>
           corrupt
             ? {}

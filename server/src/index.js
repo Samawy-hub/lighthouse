@@ -1,8 +1,10 @@
 /** The Lighthouse Worker. Every request it handles is checked before any route is looked up. */
 
 import { accessIsSetUp, verifyAccess } from './access.js';
+import { ClickUpError } from './clickup.js';
 import { NotSetUp } from './config.js';
 import { fail, guardWrite, json } from './guard.js';
+import { readSource, storeForPage } from './read.js';
 import { runScheduled } from './record.js';
 
 /** The page sends the person here to sign in again: Access asks for the code, then this leads back to the page. */
@@ -15,15 +17,22 @@ const ROUTES = {
   'GET /api/login': backToPage,
 };
 
+const READ = '/api/read/';
+
 async function handle(request, env) {
   if (!accessIsSetUp(env)) return fail('not_set_up');
   const access = await verifyAccess(request, env, Date.now());
   if (!access.ok) return fail('refused');
+  const { pathname, searchParams } = new URL(request.url);
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     const refusal = guardWrite(request, env);
     if (refusal) return refusal;
+  } else if (pathname === '/api/store') {
+    return storeForPage(env, Date.now());
+  } else if (pathname.startsWith(READ)) {
+    return readSource(env, Date.now(), pathname.slice(READ.length), searchParams);
   }
-  const route = ROUTES[`${request.method} ${new URL(request.url).pathname}`];
+  const route = ROUTES[`${request.method} ${pathname}`];
   return route ? route() : fail('not_found');
 }
 
@@ -39,6 +48,7 @@ export default {
       return await handle(request, env);
     } catch (error) {
       if (error instanceof NotSetUp) return fail('not_set_up');
+      if (error instanceof ClickUpError) return fail(error.code, { retryAfter: error.retryAfter });
       console.log(JSON.stringify({ where: 'fetch', error: error.name, at: placeOf(error) }));
       return fail('clickup_down');
     }

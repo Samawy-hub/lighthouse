@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openD1 } from './d1.mjs';
-import { latestActions } from '../src/store.js';
+import { latestActions, readStore } from '../src/store.js';
 
 const JOB = 'INSERT INTO jobs (name, last_ok, last_error) VALUES (?, ?, ?)';
 const ACTION = 'INSERT INTO action_history (task_id, list_key, action, first_seen, exact) VALUES (?, ?, ?, ?, ?)';
@@ -74,4 +74,67 @@ test('latestActions gives the newest row of each task', async () => {
     { task_id: 't2', list_key: 'covers', action: '', first_seen: 100, exact: 0 },
     { task_id: 't3', list_key: 'layout', action: null, first_seen: 300, exact: 1 },
   ]);
+});
+
+test('readStore gives everything the page needs, in one batch', async () => {
+  const db = openD1();
+  const NOW = 1_000_000;
+  const insert = (table, row) => db.prepare(
+    `INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`,
+  ).bind(...Object.values(row));
+  const action = { task_id: 't1', list_key: 'covers', action: 'Approved', first_seen: 200, exact: 1 };
+  const count = { list_key: 'scans', status: 'backlog', count: 7, day: '2026-12-20' };
+  const job = { name: 'actions:covers', last_ok: 5, last_error: 'slow_down' };
+  const message = { id: 'w1', kind: 'message', user_id: '2', task_id: null, rule: 'seen', trial: 1, state: 'failed', created_at: NOW };
+  const log = { id: 'w2', kind: 'leave_log', user_id: '1', task_id: 'l1', rule: null, trial: 0, state: 'sent', created_at: NOW + 1 };
+  await db.batch([
+    insert('settings', { id: 1, body: '{"hiddenLists":["scans"]}', version: 3 }),
+    insert('action_history', { ...action, action: 'Working on it', first_seen: 100 }),
+    insert('action_history', action),
+    insert('counts', count),
+    insert('jobs', job),
+    insert('dismissed_days', { user_id: '1', day: '2026-12-17' }),
+    insert('skips', { user_id: '1', day: '2026-12-19', rule: '' }),
+    insert('skips', { user_id: '1', day: '2026-12-20', rule: '' }),
+    insert('rule_trials', { rule: 'seen', day: '2026-12-21' }),
+    insert('writes', { ...message, error: 'private text', day: '2026-12-20', done_at: NOW + 9 }),
+    insert('writes', log),
+    insert('writes', { ...message, id: 'w0', created_at: NOW - 1 }),
+    insert('writes', { ...log, id: 'old', task_id: 'l0', created_at: 1 }),
+    insert('writes', { ...log, id: 'f', task_id: 'l2', state: 'failed', created_at: 2 }),
+    insert('writes', { ...log, id: 'u', task_id: 'l3', state: 'unknown', created_at: 3 }),
+    insert('writes', { ...log, id: 'a', task_id: 'l4', kind: 'leave_answer', created_at: 4 }),
+  ]);
+
+  // Only a batch may run: a statement run on its own would be one more trip to the store.
+  const alone = async () => { throw new Error('run on its own'); };
+  const guarded = (one) => ({ ...one, bind: (...values) => guarded(one.bind(...values)), run: alone, all: alone, first: alone });
+  let batches = 0;
+  const watched = {
+    prepare: (sql) => guarded(db.prepare(sql)),
+    batch: (statements) => { batches += 1; return db.batch(statements); },
+  };
+  const store = await readStore(watched, { today: '2026-12-20', writesFrom: NOW });
+  assert.equal(batches, 1);
+  assert.deepEqual(store, {
+    saved: { hiddenLists: ['scans'] },
+    version: 3,
+    actions: [action],
+    counts: [count],
+    jobs: [job],
+    dismissed: [{ user: '1', day: '2026-12-17' }],
+    skips: [{ user: '1', day: '2026-12-20', rule: '' }],
+    trials: [{ rule: 'seen', day: '2026-12-21' }],
+    writes: [
+      { id: 'w1', kind: 'message', user: '2', taskId: null, rule: 'seen', trial: true, state: 'failed', at: NOW },
+      { id: 'w2', kind: 'leave_log', user: '1', taskId: 'l1', rule: null, trial: false, state: 'sent', at: NOW + 1 },
+    ],
+    loggedLeaveIds: ['l0', 'l1'],
+  });
+});
+
+test('readStore on an empty store has no saved settings and version 0', async () => {
+  const { saved, version } = await readStore(openD1(), { today: '2026-12-20', writesFrom: 0 });
+  assert.equal(saved, null);
+  assert.equal(version, 0);
 });

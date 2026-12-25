@@ -1,4 +1,4 @@
-/** All the SQL of the recording. */
+/** All the SQL of the store. */
 
 // SQLite takes the other columns from the row that holds the MAX.
 const LATEST = 'SELECT task_id, list_key, action, MAX(first_seen) AS first_seen, exact FROM action_history GROUP BY task_id';
@@ -63,4 +63,35 @@ export async function saveCount(db, { job, listKey, status, count, day, now }) {
 export async function saveFailure(db, job, code) {
   await db.prepare(`INSERT INTO jobs (name, last_ok, last_error) VALUES (?, NULL, ?)
     ON CONFLICT (name) DO UPDATE SET last_error = excluded.last_error`).bind(job, code).run();
+}
+
+/**
+ * What the page needs, in one trip. `saved` is null and `version` 0 before settings were first saved.
+ * `today` picks the skips; `writesFrom` (ms) is the oldest write listed. The error of a write stays here.
+ */
+export async function readStore(db, { today, writesFrom }) {
+  const [settings, actions, counts, jobs, dismissed, skips, trials, writes, logged] = (await db.batch([
+    db.prepare('SELECT body, version FROM settings WHERE id = 1'),
+    db.prepare(LATEST),
+    db.prepare('SELECT list_key, status, count, day FROM counts'),
+    db.prepare('SELECT name, last_ok, last_error FROM jobs'),
+    db.prepare('SELECT user_id AS user, day FROM dismissed_days'),
+    db.prepare('SELECT user_id AS user, day, rule FROM skips WHERE day = ?').bind(today),
+    db.prepare('SELECT rule, day FROM rule_trials'),
+    db.prepare(`SELECT id, kind, user_id AS user, task_id AS taskId, rule, trial, state, created_at AS at
+      FROM writes WHERE created_at >= ? ORDER BY created_at`).bind(writesFrom),
+    db.prepare("SELECT task_id FROM writes WHERE kind = 'leave_log' AND state = 'sent' ORDER BY created_at"),
+  ])).map(({ results }) => results);
+  return {
+    saved: settings.length ? JSON.parse(settings[0].body) : null,
+    version: settings[0]?.version ?? 0,
+    actions,
+    counts,
+    jobs,
+    dismissed,
+    skips,
+    trials,
+    writes: writes.map((write) => ({ ...write, trial: write.trial === 1 })),
+    loggedLeaveIds: logged.map((write) => write.task_id),
+  };
 }
