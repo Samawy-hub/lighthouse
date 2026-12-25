@@ -60,7 +60,7 @@ test('json and fail answer with the agreed codes and are never stored', async ()
   assert.deepEqual(await fail('slow_down', { retryAfter: 40 }).json(), { error: { code: 'slow_down', retryAfter: 40 } });
 });
 
-const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'leaveType', 'supervisor'];
+const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'homeDate', 'leaveType', 'supervisor'];
 
 function goodConfig() {
   return {

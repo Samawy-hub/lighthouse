@@ -9,6 +9,7 @@ const FIELDS = {
   bookTitle: 'fld_book_title',
   leaveStart: 'fld_leave_start',
   leaveEnd: 'fld_leave_end',
+  homeDate: 'fld_home_date',
   leaveType: 'fld_leave_type',
 };
 

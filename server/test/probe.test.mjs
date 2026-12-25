@@ -15,7 +15,7 @@ const EMAIL = 'nour@example.com';
 const REPO = resolve(import.meta.dirname, '../..');
 const V2 = 'https://api.clickup.com/api/v2';
 const CHAT = 'https://api.clickup.com/api/v3/workspaces/100/chat/channels';
-const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'leaveType', 'supervisor'];
+const FIELDS = ['action', 'project', 'bookTitle', 'leaveStart', 'leaveEnd', 'homeDate', 'leaveType', 'supervisor'];
 const CONFIG = {
   team: '100',
   owner: '1',
