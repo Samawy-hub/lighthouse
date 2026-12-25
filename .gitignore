@@ -59,4 +59,5 @@ docs/audit-screens/
 # Lighthouse API (Cloudflare Worker) local files
 server/.wrangler/
 server/.dev.vars
+server/wrangler.local.toml
 server/node_modules/
