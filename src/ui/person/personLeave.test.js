@@ -52,6 +52,12 @@ describe('personLeave', () => {
     expect(res.backOn).toBeNull();
   });
 
+  it('keeps past leave logged here for the days of the quiet line, and no other past leave', () => {
+    const past = (id, day, loggedHere) => ({ id, user: '101', type: 'Sick', from: day, to: day, state: 'approved', home: false, problem: null, loggedHere });
+    const leaves = [past('here', '2026-12-13', true), past('older', '2026-12-10', true), past('filed', '2026-12-14', false)];
+    const res = personLeave('101', leaves, [], TODAY, makeSettings());
+    expect(res.upcoming.map(({ leave }) => leave.id)).toEqual(['here']);
+  });
   it('lists coming approved and waiting leaves sorted by date with working days and due books', () => {
     const leaves = [
       { id: 'lw2', user: '103', type: 'Without Cause', from: '2026-12-29', to: '2026-12-31', state: 'waiting', home: false, problem: null },

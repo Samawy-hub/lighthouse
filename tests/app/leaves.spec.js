@@ -122,7 +122,7 @@ test.describe('Leaves', () => {
     expect(sanaa).toContain('Asked today');
   });
 
-  test('Approve and Decline are visible but off, and pressing them sends nothing', async ({ page }) => {
+  test('Approve and Decline are on, and nothing is sent before a press', async ({ page }) => {
     await openLeaves(page);
     const writes = [];
     page.on('request', (req) => {
@@ -132,9 +132,7 @@ test.describe('Leaves', () => {
     for (const name of ["Approve Tessa's leave", "Decline Tessa's leave"]) {
       const button = tessa.getByRole('button', { name });
       await expect(button).toBeVisible();
-      await expect(button).toHaveAttribute('aria-disabled', 'true');
-      await expect(button).toHaveAttribute('title', /later step/);
-      await button.click({ force: true });
+      await expect(button).not.toHaveAttribute('aria-disabled', 'true');
     }
     await expect(page.locator('#req .rq')).toHaveCount(2);
     expect(writes).toEqual([]);

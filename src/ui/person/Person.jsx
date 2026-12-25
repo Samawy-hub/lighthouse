@@ -4,12 +4,14 @@ import { isWorkDay } from '../../rules/hours.js';
 import { useModel } from '../useModel.js';
 import { usePanel, usePath, screenForPath, closePanel } from '../route.js';
 import Compose from '../parts/Compose.jsx';
+import { AnswerButtons, CancelLeave } from '../parts/Decline.jsx';
+import LogLeave from '../parts/LogLeave.jsx';
 import Panel from '../parts/Panel.jsx';
 import Photo from '../parts/Photo.jsx';
 import { StatusPill, ActionPill, StatePill, statusColor } from '../parts/Pill.jsx';
 import Text from '../parts/Text.jsx';
 import { Bar } from '../parts/Shapes.jsx';
-import { TickIcon, ExtIcon, FlagIcon, CalIcon } from '../parts/Icons.jsx';
+import { ExtIcon, FlagIcon, CalIcon } from '../parts/Icons.jsx';
 import DayBars from '../week/DayBars.jsx';
 import {
   formatHM,
@@ -54,10 +56,6 @@ function priorityInfo(raw) {
   return PRIORITY_COLORS[String(raw).trim().toLowerCase()] || null;
 }
 
-function preventDisabled(event) {
-  event.preventDefault();
-  event.stopPropagation();
-}
 
 function stripPersonParam() {
   const params = new URLSearchParams(window.location.search);
@@ -295,15 +293,7 @@ function PersonBody({ person, team, books, data, status, settings, now, screen }
               ? ''
               : ', ?'}
         </h3>
-        <button
-          type="button"
-          className="bt"
-          aria-disabled="true"
-          title="Logging leave will be turned on in a later step"
-          onClick={preventDisabled}
-        >
-          Log leave
-        </button>
+        <LogLeave person={person} />
       </div>
       {leaveLoading ? (
         <div className="kg">
@@ -342,28 +332,10 @@ function PersonBody({ person, team, books, data, status, settings, now, screen }
                   ))}
                   {leave.state === 'waiting' ? (
                     <div className="act">
-                      <button
-                        type="button"
-                        className="bt go"
-                        aria-disabled="true"
-                        title="Answering leave requests will be turned on in a later step"
-                        aria-label={`Approve ${person.first}'s leave`}
-                        onClick={preventDisabled}
-                      >
-                        <TickIcon />
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        className="bt"
-                        aria-disabled="true"
-                        title="Answering leave requests will be turned on in a later step"
-                        aria-label={`Decline ${person.first}'s leave`}
-                        onClick={preventDisabled}
-                      >
-                        Decline
-                      </button>
+                      <AnswerButtons person={person} leave={leave} days={days} onAnswer={closePanel} />
                     </div>
+                  ) : leave.loggedHere ? (
+                    <CancelLeave person={person} leave={leave} days={days} />
                   ) : null}
                 </div>
                 <div>

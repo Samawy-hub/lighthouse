@@ -1,6 +1,7 @@
 /** Writing a message: the box in a person's panel, and the Message buttons of the screens. */
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { messageFor } from '../../rules/messages.js';
 import { closePanel, navigate, openPerson } from '../route.js';
 import { dropDraft, readDraft, saveDraft } from '../person/draft.js';
 import { SendIcon, TickIcon } from './Icons.jsx';
@@ -13,21 +14,24 @@ const MAX_TEXT = 2000; // the server refuses more
 
 let opened = null;
 
-/** Opens a person's panel at the message box. `item` is the stuck book to write about. */
-export function openCompose(person, { item = null, focus = true } = {}) {
-  opened = { person, item, focus };
+/** Opens a person's panel at the message box. `item` is the stuck book to write about, `day` the unexplained day. */
+export function openCompose(person, { item = null, day = null, focus = true } = {}) {
+  opened = { person, item, day, focus };
   openPerson(person);
 }
 
-const offProps = (off) => (off ? { 'aria-disabled': 'true', title: off } : {});
+export const offProps = (off) => (off ? { 'aria-disabled': 'true', title: off } : {});
 
 const lastWords = (last, done) => `${last.state === 'sent' ? done : 'Not sure'} ${formatClock(last.at)}`;
 
 export default function Compose({ person }) {
   const { now, settings, off, outbox } = useWriting();
-  const [{ item, focus }] = useState(() => (opened?.person === person.id ? opened : { item: null, focus: false }));
+  const [{ item, day, focus }] = useState(() =>
+    opened?.person === person.id ? opened : { item: null, day: null, focus: false },
+  );
   const book = item?.task.id ?? null;
-  const draftKey = book ? `${person.id}|${book}` : person.id;
+  const about = book ?? day;
+  const draftKey = about ? `${person.id}|${about}` : person.id;
   const [draft, setDraft] = useState(() => readDraft(draftKey));
   const boxRef = useRef(null);
 
@@ -43,7 +47,13 @@ export default function Compose({ person }) {
     [],
   );
 
-  const suggested = useMemo(() => suggestText(person, item, settings, now), [person, item, settings, now]);
+  const suggested = useMemo(
+    () =>
+      day
+        ? messageFor('unexplained', settings?.people?.[person.id], { day }, now, settings)
+        : suggestText(person, item, settings, now),
+    [person, item, day, settings, now],
+  );
   const last = lastMessage(outbox, { person: person.id, book }, now);
   const isTyped = Boolean(draft);
   const text = draft ?? suggested.text;
@@ -58,7 +68,7 @@ export default function Compose({ person }) {
     }
     const after = isTyped ? { draft: draftKey } : { seen: suggested.seen };
     closePanel();
-    queueFrom(event, [messageAction(person, words, { book, ...after })]);
+    queueFrom(event, [messageAction(person, words, { book, ...(day ? { day } : {}), ...after })]);
   };
 
   return (

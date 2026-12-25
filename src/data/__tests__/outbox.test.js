@@ -226,10 +226,23 @@ describe('outbox', () => {
       outbox.queue(message());
       await pass(1000);
       outbox.hold();
-      await pass(10 * 60_000);
+      await pass(2 * 60_000);
       outbox.resume();
       await pass(4000);
       expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['held from the start', 'pressed while held'])('is not sent after more than two minutes under the pointer: %s', async (when) => {
+      const { outbox, send } = openTab(storage);
+      if (when === 'pressed while held') outbox.hold();
+      const id = outbox.queue(message());
+      outbox.hold();
+      sleep(2 * 60_000 + 1);
+      expect(outbox.snapshot().waiting).toHaveLength(1);
+      outbox.resume();
+      expect(outbox.snapshot()).toMatchObject({ waiting: [], unsent: [{ id, state: 'unsent' }], results: [] });
+      await pass(60_000);
+      expect(send).not.toHaveBeenCalled();
     });
 
     it('sends by hand after a long hold', async () => {
@@ -395,6 +408,15 @@ describe('outbox', () => {
       expect(next.outbox.snapshot()).toMatchObject({ unsent: [], results: [{ id, state: 'sent' }] });
     });
 
+    it.each(['waiting', 'calling'])('does not save again what signing out wiped: %s', async (state) => {
+      const { outbox } = openTab(storage, vi.fn(() => new Promise(() => {})));
+      outbox.queue(message());
+      if (state === 'calling') await pass(5000);
+      expect(outbox.snapshot().waiting).toMatchObject([{ state }]);
+      storage.removeItem(OUTBOX_KEY);
+      outbox.close();
+      expect(saved(storage)).toEqual([]);
+    });
     describe('while it was being sent', () => {
       const never = () => vi.fn(() => new Promise(() => {}));
 
@@ -522,6 +544,88 @@ describe('outbox', () => {
     });
   });
 
+  describe('a message that follows a leave action', () => {
+    const declined = {
+      ...leaveAnswer,
+      body: { taskId: 'lv_1', answer: 'rejected' },
+      after: { person: '103', next: message('103', 'Sorry') },
+    };
+
+    it('goes at once, with its own ID, only after the server said yes', async () => {
+      let answer;
+      const send = vi.fn((route) => (route === 'message'
+        ? Promise.resolve({ state: 'sent', at: START })
+        : new Promise((resolve) => { answer = resolve; })));
+      const { outbox } = openTab(storage, send);
+      const id = outbox.queue(declined);
+      await pass(9000);
+      expect(send.mock.calls.map(([route]) => route)).toEqual(['leave/answer']);
+      answer({ state: 'sent', at: START });
+      await pass(0);
+      expect(send.mock.calls[1]).toEqual(['message', { user: '103', text: 'Sorry', id: expect.any(String) }]);
+      expect(send.mock.calls[1][1].id).not.toBe(id);
+      expect(outbox.snapshot().results).toMatchObject([{ kind: 'leave_answer', state: 'sent' }, { kind: 'message', state: 'sent' }]);
+      expect(saved(storage)).toEqual([]);
+    });
+
+    it.each(['failed', 'unknown'])('does not go when the first is %s', async (state) => {
+      const { outbox, send } = openTab(storage, vi.fn(async () => ({ state, code: 'clickup_down', at: START })));
+      outbox.queue(declined);
+      await pass(60_000);
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays behind when an unsent action is sent alone', async () => {
+      const first = openTab(storage);
+      first.outbox.queue(declined);
+      first.outbox.close();
+      const { outbox, send } = openTab(storage);
+      outbox.sendNow(outbox.snapshot().unsent[0].id, { alone: true });
+      await pass(60_000);
+      expect(send.mock.calls.map(([route]) => route)).toEqual(['leave/answer']);
+      expect(outbox.snapshot().results).toMatchObject([{ kind: 'leave_answer', state: 'sent' }]);
+    });
+
+    it('does not go after an undo', async () => {
+      const { outbox, send } = openTab(storage);
+      outbox.undo(outbox.queue(declined));
+      await pass(60_000);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('keeps its ID when the page closed while the first was sent, so it can never go twice', async () => {
+      const first = openTab(storage, vi.fn(() => new Promise(() => {})));
+      first.outbox.queue(declined);
+      await pass(5000);
+      const { id } = saved(storage)[0].after.next;
+      first.outbox.close();
+      const next = openTab(storage);
+      await pass(0);
+      expect(next.send.mock.calls.map(([route, body]) => [route, body.id])).toEqual([
+        ['leave/answer', next.outbox.snapshot().results[0].id],
+        ['message', id],
+      ]);
+    });
+
+    it('does not go when signing out wiped the device meanwhile', async () => {
+      let answer;
+      const { outbox, send } = openTab(storage, vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+      outbox.queue(declined);
+      await pass(5000);
+      storage.removeItem(OUTBOX_KEY);
+      answer({ state: 'sent', at: START });
+      await pass(0);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(saved(storage)).toEqual([]);
+    });
+  });
+
+  it('keeps the days the server refused', async () => {
+    const { outbox } = openTab(storage, vi.fn(async () => ({ state: 'failed', code: 'already_logged', days: ['2026-12-20'], at: START })));
+    outbox.queue(message());
+    await pass(5000);
+    expect(outbox.snapshot().results).toMatchObject([{ code: 'already_logged', days: ['2026-12-20'] }]);
+  });
   it('tells about each change, with a new snapshot', async () => {
     const { outbox, onChange } = openTab(storage);
     const before = outbox.snapshot();

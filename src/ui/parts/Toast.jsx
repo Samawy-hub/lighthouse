@@ -3,10 +3,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { discard, hold, resume, sendNow, undo } from '../../data/outbox.js';
-import { readStore } from '../../data/sources.js';
+import { readLeave, readStore } from '../../data/sources.js';
+import { cairoDay } from '../../rules/time.js';
 import { useModel } from '../useModel.js';
 import Photo, { PhotoStack } from './Photo.jsx';
-import { formatNames } from './format.js';
+import { formatDayShort, formatNames } from './format.js';
 import { queueFrom, settle, takeKeyboardPress, useWriting } from './writing.js';
 
 const SENT_MS = 2500;
@@ -15,7 +16,65 @@ const SENT_MS = 2500;
 export const toastPlace = document.createElement('div');
 toastPlace.id = 'toasts';
 
+/** The words of a leave action. `lines` is what it does, then the text that follows it. */
+const leaveWords = ({ doing, done, notDone, unsure, now, title, late, hasText }) => ({
+  doing: (names) => `${doing} for ${names}…`,
+  done: (names) => `${done} for ${names}`,
+  failed: (names) => `${notDone} for ${names}`,
+  unknown: (names) => `Not sure the leave was ${unsure} for ${names}`,
+  nothing: 'Nothing changed in ClickUp.',
+  link: 'Open the leave',
+  lines: ([{ after }]) => [after.what, after.next?.body.text ?? (hasText ? 'No message.' : null)].filter(Boolean),
+  title,
+  now,
+  nowLabel: (name) => `${now} for ${name}`,
+  discardLabel: (name) => `Discard this for ${name}`,
+  reasons: { not_waiting: late, bad_request: "The server couldn't accept these days." },
+});
+
+const ANSWERED = 'This request was already answered in ClickUp.';
+
+const ANSWER_WORDS = {
+  approve: leaveWords({
+    doing: 'Approving leave',
+    done: 'Leave approved',
+    notDone: 'Leave not approved',
+    unsure: 'approved',
+    now: 'Approve now',
+    title: 'Approve leave',
+    late: ANSWERED,
+  }),
+  decline: leaveWords({
+    doing: 'Declining leave',
+    done: 'Leave declined',
+    notDone: 'Leave not declined',
+    unsure: 'declined',
+    now: 'Decline now',
+    title: 'Decline leave',
+    late: ANSWERED,
+    hasText: true,
+  }),
+  cancel: leaveWords({
+    doing: 'Cancelling leave',
+    done: 'Leave cancelled',
+    notDone: 'Leave not cancelled',
+    unsure: 'cancelled',
+    now: 'Cancel now',
+    title: 'Cancel leave',
+    late: 'This leave was already changed in ClickUp.',
+  }),
+};
+
 const WORDS = {
+  leave_log: leaveWords({
+    doing: 'Logging leave',
+    done: 'Leave logged',
+    notDone: 'Leave not logged',
+    unsure: 'logged',
+    now: 'Log now',
+    title: 'Log leave',
+    hasText: true,
+  }),
   message: {
     doing: (names) => `Sending to ${names}…`,
     done: (names) => `Sent to ${names}`,
@@ -23,7 +82,10 @@ const WORDS = {
     unknown: (names) => `Not sure it was sent to ${names}`,
     nothing: 'Nothing was sent.',
     link: 'Open the chat',
-    text: (items) => (items.length > 1 ? 'Everyone gets their own text.' : items[0].body.text),
+    lines: (items) => [items.length > 1 ? 'Everyone gets their own text.' : items[0].body.text],
+    now: 'Send now',
+    nowLabel: (name) => `Send now to ${name}`,
+    discardLabel: (name) => `Discard the message to ${name}`,
   },
 };
 
@@ -38,8 +100,31 @@ const REASONS = {
 };
 
 const namesOf = (items) => formatNames(items.map((item) => item.label));
-const reasonOf = (item) => REASONS[item.code] ?? "It didn't go through.";
-const keyOf = (item) => item.after?.group ?? item.id;
+const isLeave = (item) => item.kind === 'leave_answer' || item.kind === 'leave_log';
+const wordsOf = (item) => (item.kind === 'leave_answer' ? ANSWER_WORDS[item.after?.words] : WORDS[item.kind]) ?? WORDS.message;
+// `group` is one press for several people, `pair` a leave action and the message that follows it.
+const keyOf = (item) => item.after?.group ?? item.after?.pair ?? item.id;
+const hasDraft = (item) => Boolean(item.after?.draft || item.after?.next?.after?.draft);
+
+function reasonOf(item) {
+  if (item.code === 'already_logged') {
+    const days = item.days?.length ? formatNames(item.days.map(formatDayShort)) : 'these days';
+    return `There is already leave or a request on ${days}.`;
+  }
+  return wordsOf(item).reasons?.[item.code] ?? REASONS[item.code] ?? "It didn't go through.";
+}
+
+// Trying these again gives the same answer.
+const FINAL_CODES = ['key_refused', 'not_waiting', 'already_logged'];
+
+/** The day the message after `Log leave` was written, when that day is over: it may say "today". */
+function oldMessageDay({ kind, after }, now) {
+  return kind === 'leave_log' && after.next && after.written < cairoDay(now) ? after.written : null;
+}
+
+/** Whether ClickUp's leave is not what the page shows. */
+const isLeaveChanged = (item) =>
+  isLeave(item) && (item.state !== 'failed' || ['not_waiting', 'already_logged'].includes(item.code));
 
 /** The one thing to show: {mode, key, items, more}. What can still be undone comes first, then what went wrong. */
 function pickView({ waiting, unsent, results }, closed) {
@@ -65,7 +150,7 @@ function pickView({ waiting, unsent, results }, closed) {
 
 /** The toasts sit in the open window, because the page behind a window can't be pressed. */
 function seat() {
-  const host = document.querySelector('dialog[open]') ?? document.body;
+  const host = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body; // the last one is on top
   if (toastPlace.parentElement === host) return;
   const focused = toastPlace.contains(document.activeElement) ? document.activeElement : null;
   host.append(toastPlace);
@@ -74,8 +159,13 @@ function seat() {
 
 /** Back to the button the message came from, or the nearest thing that is still there. */
 function focusSlot(items) {
-  const { person, book, group } = items[0]?.after ?? {};
+  const { person, book, group, pair, request } = items[0]?.after ?? {};
   const wanted = [
+    request && `[data-rq="${CSS.escape(request)}"] button`,
+    pair && `[data-lv="${CSS.escape(person)}"] button`,
+    pair && '#ux button',
+    pair && '#req .act button',
+    pair && '#reqh',
     group && '#bulk button',
     book && `[data-mk="${CSS.escape(book)}"] button`,
     person && `[data-ms="${CSS.escape(person)}"] button`,
@@ -93,7 +183,7 @@ function focusSlot(items) {
 
 export default function Toast() {
   const { team } = useModel();
-  const { off, outbox } = useWriting();
+  const { now, off, outbox } = useWriting();
   const { waiting, results } = outbox;
   const [closed, setClosed] = useState(() => new Set());
   const [isPaused, setIsPaused] = useState(false);
@@ -108,10 +198,12 @@ export default function Toast() {
   const mustRead = useRef(false);
 
   const { mode, key, items, more } = pickView(outbox, closed);
-  const words = WORDS[items[0]?.kind] ?? WORDS.message;
-  const people = items.map(
-    (item) => team?.find((person) => person.id === item.after?.person) ?? { id: item.id, name: item.label },
-  );
+  // The message that follows a leave action takes its place, and the leave is said under it.
+  const main = items.filter((item) => item.kind === items.at(-1).kind);
+  const before = items.filter((item) => item.kind !== items.at(-1).kind);
+  const words = main.length ? wordsOf(main[0]) : WORDS.message;
+  const personOf = (item) =>
+    team?.find((person) => person.id === item.after?.person) ?? { id: item.id, name: item.label };
 
   /** Also puts away every "Sent" that had no turn: its button says it already. */
   const close = (gone) => {
@@ -147,7 +239,8 @@ export default function Toast() {
     const fresh = results.slice(settled.current);
     settled.current = results.length;
     fresh.forEach(settle);
-    if (fresh.length) mustRead.current = true;
+    if (fresh.some(isLeaveChanged)) readLeave(); // the store too
+    if (!fresh.every(isLeaveChanged)) mustRead.current = true;
     if (!mustRead.current || waiting.some((item) => item.state === 'calling')) return;
     mustRead.current = false;
     readStore();
@@ -162,7 +255,7 @@ export default function Toast() {
   // The focus and the clock follow what is shown.
   useEffect(() => {
     seat();
-    const before = shown.current;
+    const last = shown.current;
     shown.current = { key, items };
     isOver.current = false;
     isPlaced.current = false;
@@ -170,10 +263,10 @@ export default function Toast() {
       isPlaced.current = true;
       undoRef.current?.focus({ preventScroll: true });
     } else if (hasFocus.current) {
-      const isGoingOn = before.key === key && ['calling', 'wrong', 'unsent'].includes(mode);
+      const isGoingOn = last.key === key && ['calling', 'wrong', 'unsent'].includes(mode);
       if (!isGoingOn) {
         hasFocus.current = false;
-        focusSlot(before.items);
+        focusSlot(last.items);
       } else if (!toastRef.current.contains(document.activeElement)) {
         toastRef.current.focus({ preventScroll: true });
       }
@@ -219,26 +312,37 @@ export default function Toast() {
   if (mode === 'unsent') {
     content = (
       <div>
-        <b>Not sent: the page was closed</b>
+        <b>{items.some(isLeave) ? 'Not done' : 'Not sent'}: the page was closed or asleep</b>
         <ul>
-          {items.map((item, i) => (
+          {items.map((item) => (
             <li key={item.id}>
-              <Photo person={people[i]} size={28} />
+              <Photo person={personOf(item)} size={28} />
               <div>
                 <b>{item.label}</b>
-                <p dir="auto">{words.text([item])}</p>
+                {wordsOf(item)
+                  .lines([item])
+                  .slice(0, oldMessageDay(item, now) ? 1 : undefined)
+                  .map((line, i) => (
+                    <p key={line} dir="auto">
+                      {i === 0 && wordsOf(item).title ? `${wordsOf(item).title}: ` : ''}
+                      {line}
+                    </p>
+                  ))}
+                {oldMessageDay(item, now) ? (
+                  <p>The message is from {formatDayShort(oldMessageDay(item, now))} and will not be sent.</p>
+                ) : null}
                 <button
                   type="button"
-                  aria-label={`Send now to ${item.label}`}
+                  aria-label={wordsOf(item).nowLabel(item.label)}
                   aria-disabled={off ? 'true' : undefined}
                   title={off ?? undefined}
                   onClick={() => {
-                    if (!off) sendNow(item.id);
+                    if (!off) sendNow(item.id, { alone: oldMessageDay(item, Date.now()) !== null });
                   }}
                 >
-                  Send now
+                  {wordsOf(item).now}
                 </button>
-                <button type="button" aria-label={`Discard the message to ${item.label}`} onClick={() => discard(item.id)}>
+                <button type="button" aria-label={wordsOf(item).discardLabel(item.label)} onClick={() => discard(item.id)}>
                   Discard
                 </button>
               </div>
@@ -249,10 +353,10 @@ export default function Toast() {
     );
   } else if (mode === 'wrong') {
     const reasons = [...new Set(failed.map(reasonOf))];
-    const canTry = failed.length > 0 && failed.every((item) => item.code !== 'key_refused');
+    const canTry = failed.length > 0 && failed.every((item) => !FINAL_CODES.includes(item.code));
     content = (
       <>
-        <PhotoStack people={people.filter((_, i) => items[i].state !== 'sent').slice(0, 3)} size={32} />
+        <PhotoStack people={[...failed, ...unknown].map(personOf).slice(0, 3)} size={32} />
         <div>
           <b>{failed.length ? words.failed(namesOf(failed)) : words.unknown(namesOf(unknown))}</b>
           {reasons.length > 1 ? (
@@ -263,17 +367,18 @@ export default function Toast() {
             ))
           ) : failed.length ? (
             <p>
-              {reasons[0]} {failed.some((item) => item.after?.draft) ? 'Your text is kept.' : words.nothing}
+              {reasons[0]} {failed.some(hasDraft) ? 'Your text is kept.' : words.nothing}
             </p>
           ) : null}
           {failed.length && unknown.length ? <p>{words.unknown(namesOf(unknown))}.</p> : null}
+          {unknown.some((item) => item.after?.next) ? <p>The message was not sent.</p> : null}
           {unknown.map((item) => (
             <a key={item.id} href={item.link ?? 'https://app.clickup.com'} target="_blank" rel="noopener noreferrer">
               {item.link ? words.link : 'Open ClickUp'}
               {unknown.length > 1 ? `, ${item.label}` : ''}
             </a>
           ))}
-          {sent.length ? <p>{words.done(namesOf(sent))}.</p> : null}
+          {sent.length ? <p>{wordsOf(sent[0]).done(namesOf(sent))}.</p> : null}
         </div>
         {canTry ? (
           <button
@@ -294,11 +399,17 @@ export default function Toast() {
   } else {
     content = (
       <>
-        <PhotoStack people={people.slice(0, 3)} size={32} />
+        <PhotoStack people={main.map(personOf).slice(0, 3)} size={32} />
         <div>
-          <b>{mode === 'sent' ? words.done(namesOf(items)) : words.doing(namesOf(items))}</b>
+          <b>{mode === 'sent' ? words.done(namesOf(main)) : words.doing(namesOf(main))}</b>
           <span className="pzt"> Paused</span>
-          <p dir="auto">{words.text(items)}</p>
+          {words.lines(main).map((line) => (
+            <p key={line} dir="auto">
+              {line}
+            </p>
+          ))}
+          {before.length ? <p>{wordsOf(before[0]).done(namesOf(before))}.</p> : null}
+          {items.some((item) => item.code === 'no_supervisor') ? <p>Its supervisor is empty in ClickUp.</p> : null}
           {more ? <p>{more} more {more === 1 ? 'is' : 'are'} waiting</p> : null}
         </div>
         {mode === 'waiting' ? (

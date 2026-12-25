@@ -151,6 +151,11 @@ export function readStore() {
   current?.readStore();
 }
 
+/** Reads the store and what changed in ClickUp again at once, after leave was written. */
+export function readLeave() {
+  current?.readLeave();
+}
+
 export function createSources({
   api,
   device,
@@ -178,6 +183,7 @@ export function createSources({
   let settingsEdits = 0; // counts applySettings, to know a store answer asked for before it
   let shownEdits = 0; // counts the times someone was newly shown
   let storeAsks = 0; // counts readStore, to know a store answer asked for before it
+  let leaveAsks = 0; // counts readLeave, to know an answer about leave asked for before it
   let membersData = null;
   let runningData = null;
   let todayEntries = null;
@@ -988,6 +994,7 @@ export function createSources({
     active.set(job, myGen);
     const shownAtStart = shownEdits;
     const asksAtStart = storeAsks;
+    const leaveAsksAtStart = leaveAsks;
     const runner = async () => {
       try {
         if (job === 'store') await runStore(myGen);
@@ -1002,6 +1009,8 @@ export function createSources({
         // It read the hours of the people shown before.
         if (shownAtStart !== shownEdits && USER_JOBS.includes(job)) nextDue[job] = now();
         if (asksAtStart !== storeAsks && job === 'store') nextDue.store = now();
+        // A full read of leave that began before the write brings the old leave back.
+        if (leaveAsksAtStart !== leaveAsks && ['changes', 'leave', 'home'].includes(job)) nextDue.changes = now();
       } catch (err) {
         if (started && myGen === gen) handleJobError(job, err);
       } finally {
@@ -1247,6 +1256,12 @@ export function createSources({
     if (started && visible) schedule();
   }
 
+  function readLeaveHere() {
+    leaveAsks += 1;
+    if (storeBootstrapped) nextDue.changes = now(); // before that, leave was not read at all yet
+    readStoreHere();
+  }
+
   const sources = {
     start() {
       current = sources;
@@ -1258,6 +1273,7 @@ export function createSources({
     snapshot,
     applySettings: applySettingsHere,
     readStore: readStoreHere,
+    readLeave: readLeaveHere,
   };
   return sources;
 }
