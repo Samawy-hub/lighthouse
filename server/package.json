@@ -2,13 +2,12 @@
   "name": "lighthouse-api",
   "private": true,
   "version": "1.0.0",
-  "description": "Read-only ClickUp proxy for the Lighthouse dashboard (Cloudflare Worker)",
+  "description": "The Lighthouse Worker: a small API behind Cloudflare Access",
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "token": "node scripts/new-access-token.mjs",
-    "dev": "npx wrangler@3 dev",
-    "deploy": "npx wrangler@3 deploy"
+    "dev": "npx wrangler@4 dev",
+    "deploy": "npx wrangler@4 deploy"
   },
-  "engines": { "node": ">=18" }
+  "engines": { "node": ">=22.13" }
 }
