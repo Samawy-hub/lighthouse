@@ -41,10 +41,14 @@ export function createDevice(db, storage) {
   async function wipe() {
     const current = instance || openDefaultDb();
     if (typeof current.close === 'function') current.close();
-    if (typeof current.delete === 'function') await current.delete();
-    if (!db) instance = null;
-    const store = getStorage();
-    if (store && typeof store.clear === 'function') store.clear();
+    // Each is removed even when the other can't be; the storage first, a delete can wait for another tab.
+    try {
+      const store = getStorage();
+      if (store && typeof store.clear === 'function') store.clear();
+    } finally {
+      if (typeof current.delete === 'function') await current.delete();
+      if (!db) instance = null;
+    }
   }
 
   return { saveSource, loadAll, wipe };

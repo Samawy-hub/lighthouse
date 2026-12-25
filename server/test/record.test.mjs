@@ -560,7 +560,7 @@ test('a run that fails says so and never throws', async () => {
 });
 
 test('an unexpected error in fetch leaves its name and place, never its message', async () => {
-  const broken = { ...env, get ACCESS_TEAM() { throw new TypeError(`private text\n    at secret (private.js:1:2)\n${KEY}`); } };
+  const broken = { ...env, get GOOGLE_CLIENT_ID() { throw new TypeError(`private text\n    at secret (private.js:1:2)\n${KEY}`); } };
   const res = await worker.fetch(new Request('https://app.example/api/health'), broken);
   assert.equal(res.status, 502);
   assert.equal(logged.length, 1);

@@ -24,6 +24,7 @@ export class ApiError extends Error {
 
 function statusToCode(status) {
   if (status === 400) return 'bad_request';
+  if (status === 401) return 'signed_out';
   if (status === 403) return 'refused';
   if (status === 404) return 'not_found';
   if (status === 409) return 'conflict';

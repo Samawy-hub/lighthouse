@@ -203,12 +203,8 @@ test.describe('Person panel', () => {
 
   test('saves message draft per person across reload and re-sign-in, and clears on Discard or Sign out wipe', async ({
     page,
-    browserName,
   }) => {
-    // Playwright can't answer with a redirect in WebKit.
-    const signedOut = browserName === 'webkit'
-      ? { status: 401, contentType: 'application/json', body: '{"error":{"code":"signed_out"}}' }
-      : { status: 302, headers: { location: '/cdn-cgi/access/login' }, body: '' };
+    const signedOut = { status: 401, contentType: 'application/json', body: '{"error":{"code":"signed_out"}}' };
     let sessionExpired = false;
     await setupPersonPage(page, {
       '/api/store': async (route, _url, ws) => {
@@ -251,7 +247,7 @@ test.describe('Person panel', () => {
     await expect(page.locator('#dlg[open]')).toBeVisible();
     await expect(page.locator('#nt')).toHaveValue('Draft for Nour Salem <i>plain</i>');
 
-    // Signing in again: Access session expires (302 -> signed_out), then user signs back in
+    // Signing in again: the session ends (401 -> signed_out), then user signs back in
     sessionExpired = true;
     await page.goto('/?person=101');
     await expect(page.locator('#lvt')).toHaveText('Signed out');

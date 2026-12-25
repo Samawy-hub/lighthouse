@@ -629,30 +629,296 @@ test.describe('Settings', () => {
     });
   }
 
-  test('Sign out asks once, wipes the device and opens the sign-out address', async ({ page }) => {
-    await openSettings(page);
-    await page.route('**/cdn-cgi/access/logout', (route) =>
-      route.fulfill({ contentType: 'text/html', body: '<h1>Signed out</h1>' }));
-    await page.click('button[data-mode="light"]');
-    await expect(page.locator('#cus')).toHaveText('Connected, read at 13:30');
-
-    const signOut = box(page, 'Account').getByRole('button', { name: 'Sign out' });
-    await signOut.click();
-    await page.locator('#tp').getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.locator('#tp[open]')).toHaveCount(0);
-    await expect(signOut).toBeFocused();
-    expect(await page.evaluate(() => localStorage.length)).toBeGreaterThan(0);
-
-    await signOut.click();
-    await page.locator('#tp').getByRole('button', { name: 'Sign out' }).click();
-    await expect(page).toHaveURL(/\/cdn-cgi\/access\/logout$/);
-    const left = await page.evaluate(async () => ({
-      databases: (await indexedDB.databases()).map((db) => db.name),
-      storage: localStorage.length,
-    }));
-    expect(left).toEqual({ databases: [], storage: 0 });
+  /** What is kept on the device: the names of the stored sources, and of the local values. */
+  const kept = (page) => page.evaluate(async () => {
+    const isThere = (await indexedDB.databases()).some(({ name }) => name === 'lighthouse-3');
+    const sources = !isThere ? [] : await new Promise((resolve, reject) => {
+      const opening = indexedDB.open('lighthouse-3');
+      opening.onerror = () => reject(opening.error);
+      opening.onsuccess = () => {
+        const db = opening.result;
+        const reading = db.transaction('sources').objectStore('sources').getAllKeys();
+        reading.onsuccess = () => { db.close(); resolve(reading.result); };
+        reading.onerror = () => { db.close(); reject(reading.error); };
+      };
+    });
+    return { sources, storage: Object.keys(localStorage).sort() };
   });
 
+  /** Opens Settings with data kept on the device, then the question. `calls` is what the server was asked. */
+  async function askToSignOut(page, answer = (route) => route.fallback()) {
+    const calls = [];
+    await openSettings(page);
+    await page.route('**/api/logout', async (route) => {
+      calls.push([route.request().method(), route.request().headers()['content-type']]);
+      await answer(route, calls.length);
+    });
+    await page.click('button[data-mode="light"]');
+    await expect(page.locator('#cus')).toHaveText('Connected, read at 13:30');
+    await expect.poll(async () => (await kept(page)).sources).toContain('store');
+    const signOut = box(page, 'Account').getByRole('button', { name: 'Sign out' });
+    await signOut.click();
+    const panel = page.locator('#tp');
+    return { calls, signOut, panel, press: panel.getByRole('button', { name: 'Sign out' }) };
+  }
+
+  async function expectSignedOut(page) {
+    await expect(page).toHaveURL((url) => url.pathname === '/' && url.search === '');
+    await expect(page.locator('.nb b')).toHaveText('Sign in to Lighthouse');
+    expect(await kept(page)).toEqual({ sources: [], storage: [] });
+  }
+
+  test('Sign out asks once, ends the session, wipes the device and opens the first page', async ({ page }) => {
+    const { calls, signOut, panel, press } = await askToSignOut(page);
+    await panel.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('#tp[open]')).toHaveCount(0);
+    await expect(signOut).toBeFocused();
+    expect((await kept(page)).storage).not.toEqual([]);
+    expect(calls).toEqual([]);
+
+    await signOut.click();
+    await press.click();
+    await expectSignedOut(page);
+    expect(calls).toEqual([['POST', 'application/json']]);
+  });
+
+  for (const [name, refuse] of [
+    ['the server refuses', (route) => route.fulfill({ status: 502, contentType: 'application/json', body: '{"error":{"code":"clickup_down"}}' })],
+    ['has no connection', (route) => route.abort('failed')],
+  ]) {
+    test(`a sign-out that ${name} wipes nothing, the page still works, and a second press signs out`, async ({ page }) => {
+      const { calls, panel, press } = await askToSignOut(page, (route, nth) => (nth === 1 ? refuse(route) : route.fallback()));
+      const before = await kept(page);
+      await press.click();
+      await expect(panel.getByRole('alert')).toHaveText("Lighthouse couldn't sign you out. Check your connection and try again.");
+      await expect(page).toHaveURL(/\/settings$/);
+      const after = await kept(page);
+      expect(after.storage).toEqual(before.storage);
+      expect(after.sources).toEqual(expect.arrayContaining(before.sources)); // more can have arrived meanwhile
+
+      await panel.getByRole('button', { name: 'Cancel' }).click();
+      await type(page, '#n-goal', '35');
+      await expect(note(page)).toHaveText('Saved');
+
+      await box(page, 'Account').getByRole('button', { name: 'Sign out' }).click();
+      await expect(panel.getByRole('alert')).toHaveCount(0);
+      await press.click();
+      await expectSignedOut(page);
+      expect(calls).toHaveLength(2);
+    });
+  }
+
+  test('data that could not be removed is told apart, and a second press removes it, without a connection too', async ({ page }) => {
+    const { calls, panel, press } = await askToSignOut(page, (route, nth) => (nth === 1 ? route.fallback() : route.abort('failed')));
+    await page.evaluate(() => {
+      const real = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = () => {
+        IDBFactory.prototype.deleteDatabase = real;
+        throw new DOMException('Invented', 'UnknownError');
+      };
+    });
+    await press.click();
+    await expect(panel.getByRole('alert')).toHaveText("You are signed out, but the data on this device couldn't be removed. Try again.");
+    await expect(page).toHaveURL(/\/settings$/);
+    await press.click();
+    await expectSignedOut(page);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('closing the window while the sign-out runs leaves a button that works', async ({ page }) => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const { calls, signOut, panel, press } = await askToSignOut(page, async (route, nth) => {
+      if (nth > 1) return route.fallback();
+      await gate;
+      return route.abort('failed');
+    });
+    await press.click();
+    await expect(press).toHaveAttribute('aria-disabled', 'true');
+    // The browser itself closes a window on a second Escape, whatever the page says.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#tp[open]')).toHaveCount(0);
+    await signOut.click();
+    await expect(page.locator('#tp[open]')).toBeVisible();
+    release();
+    await expect(panel.getByRole('alert')).toContainText("couldn't sign you out");
+    await press.click();
+    await expectSignedOut(page);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('pressing Sign out twice asks the server once', async ({ page }) => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const { calls, press } = await askToSignOut(page, async (route) => { await gate; await route.fallback(); });
+    await press.evaluate((button) => { button.click(); button.click(); });
+    await expect(press).toHaveAttribute('aria-disabled', 'true');
+    await press.press('Enter');
+    release();
+    await expectSignedOut(page);
+    expect(calls).toHaveLength(1);
+  });
+
+  test.describe('what is left after a sign-out', () => {
+    // The new page must come from the network, where a test can answer for it.
+    test.use({ serviceWorkers: 'block' });
+    const isCleanPage = (url) => url.search === '?signed-out';
+    const NOTE = 'Sign in to Lighthouse';
+
+    /** Puts back what a late writer could: a source, a draft, and a message whose request had begun. */
+    const writeLate = (page) => page.evaluate(async () => {
+      const now = Date.now();
+      localStorage.setItem('lh-draft-101', 'Late');
+      localStorage.setItem('lh-outbox', JSON.stringify([{
+        id: 'late-one', kind: 'message', route: 'message', body: { user: '101', text: 'Late' }, label: 'Late', state: 'calling', owner: 'gone', beat: 0, began: now,
+      }]));
+      await new Promise((resolve, reject) => {
+        const opening = indexedDB.open('lighthouse-3', 10);
+        opening.onupgradeneeded = () => {
+          if (!opening.result.objectStoreNames.contains('sources')) opening.result.createObjectStore('sources', { keyPath: 'name' });
+        };
+        opening.onerror = () => reject(opening.error);
+        opening.onsuccess = () => {
+          const db = opening.result;
+          const writing = db.transaction('sources', 'readwrite');
+          writing.objectStore('sources').put({ name: 'store', data: { version: 1 }, at: now });
+          writing.oncomplete = () => { db.close(); resolve(); };
+          writing.onerror = () => { db.close(); reject(writing.error); };
+        };
+      });
+    });
+
+    test('data written after the wipe is gone before the new page reads or sends anything', async ({ page }) => {
+      const { press } = await askToSignOut(page);
+      const messages = [];
+      page.on('request', (request) => { if (request.url().endsWith('/api/message')) messages.push(request.url()); });
+      let asked = 0;
+      // 204: the old page stays for as long as the late writer needs.
+      await page.route(isCleanPage, (route) => { asked += 1; return route.fulfill({ status: 204 }); });
+      await page.evaluate(() => window.addEventListener('pagehide', () => localStorage.setItem('lh-seen-101', 'late')));
+      await press.click();
+      await expect.poll(() => asked).toBe(1);
+      await writeLate(page);
+      expect(await kept(page)).toEqual({ sources: ['store'], storage: ['lh-draft-101', 'lh-outbox'] });
+      await page.unroute(isCleanPage);
+      await page.goto('/?signed-out');
+      await expectSignedOut(page);
+      await expect(page.locator('#toast')).toHaveCount(0);
+      expect(messages).toEqual([]);
+    });
+
+    test('the wipe deletes the whole database, and the page left behind reloads when the browser brings it back', async ({ page }) => {
+      const { press } = await askToSignOut(page);
+      let asked = 0;
+      // 204: the browser stays on the old page, as if it had kept it.
+      await page.route(isCleanPage, (route) => { asked += 1; return route.fulfill({ status: 204 }); });
+      const comeBack = (persisted) => page.evaluate((value) => {
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: value }));
+      }, persisted);
+      let loads = 0;
+      page.on('domcontentloaded', () => { loads += 1; });
+      await comeBack(true); // before the sign-out it is only a page that came back
+      await press.click();
+      await expect.poll(() => asked).toBe(1);
+      expect(await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name))).toEqual([]);
+      expect(await page.evaluate(() => localStorage.length)).toBe(0);
+      await comeBack(false);
+      expect(loads).toBe(0);
+      await comeBack(true);
+      await expect.poll(() => loads).toBe(1);
+      await expect(page).toHaveURL(/\/settings$/);
+      await expect(page.locator('.nb b')).toHaveText(NOTE);
+    });
+
+    for (const [name, breakIt] of [
+      ['fails', () => { IDBFactory.prototype.deleteDatabase = () => { throw new DOMException('Invented', 'UnknownError'); }; }],
+      ['never ends', () => { IDBFactory.prototype.deleteDatabase = () => ({}); }],
+    ]) {
+      test(`a new page whose cleaning ${name} still starts`, async ({ page }) => {
+        await page.addInitScript(breakIt);
+        await installFakeApi(page, { signedOut: true });
+        await page.goto('/?signed-out');
+        await expect(page.locator('.nb b')).toHaveText(NOTE, { timeout: 15_000 });
+        expect(new URL(page.url()).search).toBe('');
+      });
+    }
+
+    test('every other open tab leaves the data too, once', async ({ context }) => {
+      await context.clock.install({ time: DEFAULT_NOW });
+      await installFakeApi(context);
+      const [one, two] = [await context.newPage(), await context.newPage()];
+      await two.goto('/');
+      await expect(two.locator('.cd h3 button')).toHaveCount(8);
+      await one.goto('/settings');
+      const loads = [0, 0];
+      await box(one, 'Account').getByRole('button', { name: 'Sign out' }).click();
+      [one, two].forEach((page, i) => page.on('domcontentloaded', () => { loads[i] += 1; }));
+      await one.locator('#tp').getByRole('button', { name: 'Sign out' }).click();
+      await expectSignedOut(one);
+      await expectSignedOut(two);
+      await expect(two.locator('.cd h3 button')).toHaveCount(0);
+      await one.waitForTimeout(1000); // time for a loop to show itself
+      expect(loads).toEqual([1, 1]);
+    });
+
+    test('a browser without BroadcastChannel signs out all the same', async ({ page }) => {
+      await page.addInitScript(() => { delete window.BroadcastChannel; });
+      const { press } = await askToSignOut(page);
+      expect(await page.evaluate(() => 'BroadcastChannel' in window)).toBe(false);
+      await press.click();
+      await expectSignedOut(page);
+    });
+  });
+
+  test('when Settings did not load, signing out is still there', async ({ page }) => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    await openSettings(page, { fail: { store: 'clickup_down' }, delay: () => gate });
+    await expect(page.locator('#app [aria-busy="true"]')).toBeVisible();
+    await expect(box(page, 'Account')).toHaveCount(0);
+    release();
+    await expect(page.locator('.hero.dn h2')).toHaveText("Settings didn't load");
+    await box(page, 'Account').getByRole('button', { name: 'Sign out' }).click();
+    await page.locator('#tp').getByRole('button', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL((url) => url.pathname === '/' && url.search === '');
+    await expect.poll(() => kept(page)).toEqual({ sources: [], storage: [] });
+  });
+
+  test('when the session is already over, the data is removed without asking the server', async ({ page }) => {
+    await openSettings(page);
+    await expect.poll(async () => (await kept(page)).sources).toContain('store');
+    await page.route('**/api/**', (route) => route.fulfill({ status: 401, json: { error: { code: 'signed_out' } } }));
+    await page.clock.fastForward(31_000);
+    await expect(page.locator('.nb b')).toHaveText('Your session ended');
+    let calls = 0;
+    await page.route('**/api/logout', (route) => { calls += 1; return route.abort('failed'); });
+    await box(page, 'Account').getByRole('button', { name: 'Sign out' }).click();
+    await page.locator('#tp').getByRole('button', { name: 'Sign out' }).click();
+    await expectSignedOut(page);
+    expect(calls).toBe(0);
+  });
+
+  test('a sign-out that succeeded is remembered when Settings is left and opened again', async ({ page }) => {
+    const { calls, panel, press } = await askToSignOut(page, (route, nth) => (nth === 1 ? route.fulfill({ json: { ok: true } }) : route.abort('failed')));
+    await page.evaluate(() => {
+      const real = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = () => {
+        IDBFactory.prototype.deleteDatabase = real;
+        throw new DOMException('Invented', 'UnknownError');
+      };
+    });
+    await press.click();
+    await expect(panel.getByRole('alert')).toContainText('You are signed out');
+    await panel.getByRole('button', { name: 'Cancel' }).click();
+    await page.click('header .tabs a[href="/week"]');
+    await expect(box(page, 'Account')).toHaveCount(0);
+    await page.click('#gear');
+    await box(page, 'Account').getByRole('button', { name: 'Sign out' }).click();
+    await press.click();
+    await expect(page).toHaveURL((url) => url.pathname === '/' && url.search === '');
+    expect(calls).toHaveLength(1);
+  });
   for (const [name, size] of SIZES) {
     test(`everything fits, dark and light, with screenshots, ${name}`, async ({ page }) => {
       mkdirSync(SHOTS_DIR, { recursive: true });

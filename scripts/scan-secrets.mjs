@@ -14,6 +14,7 @@ import { readFileSync, statSync } from 'node:fs';
 const PATTERNS = [
   { name: 'ClickUp personal API key', re: /pk_[0-9]+_[A-Z0-9]{20,}/g },
   { name: 'Google / Gemini API key', re: /AIza[0-9A-Za-z_-]{35}/g },
+  { name: 'Google client secret', re: /GOCSPX-[0-9A-Za-z_-]{20,}/g },
   { name: 'Generic api key assignment', re: /api[_-]?key\s*[:=]\s*['"][^'"]{20,}['"]/gi },
 ];
 

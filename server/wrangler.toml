@@ -1,11 +1,11 @@
 # Cloudflare Worker for Lighthouse.
 # This repo is public: every setting below is a secret, set once with `npx wrangler@4 secret put <NAME>`:
-#   CLICKUP_API_KEY, CLICKUP_CONFIG, ACCESS_TEAM, ACCESS_AUD, ALLOWED_EMAIL, APP_ORIGIN
+#   CLICKUP_API_KEY, CLICKUP_CONFIG, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAIL, APP_ORIGIN
 name = "lighthouse"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
 workers_dev = true
-# Preview addresses would sit outside the Access application.
+# A preview address is another origin: signing in and writing only work on APP_ORIGIN.
 preview_urls = false
 
 [triggers]

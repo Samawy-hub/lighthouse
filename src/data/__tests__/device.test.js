@@ -86,4 +86,20 @@ describe('device', () => {
     expect(storage.length).toBe(0);
     expect(await device.loadAll()).toEqual({});
   });
+
+  it('wipe() clears the storage even when the database cannot be deleted, and still rejects', async () => {
+    const db = createFakeDb();
+    db.delete = async () => { throw new Error('Invented'); };
+    const storage = createFakeStorage();
+    storage.setItem('draft:101', 'hello');
+    await expect(createDevice(db, storage).wipe()).rejects.toThrow('Invented');
+    expect(storage.length).toBe(0);
+  });
+
+  it('wipe() deletes the database even when the storage cannot be cleared, and still rejects', async () => {
+    const db = createFakeDb();
+    const storage = { clear() { throw new Error('Invented'); } };
+    await expect(createDevice(db, storage).wipe()).rejects.toThrow('Invented');
+    expect(db.deleted).toBe(true);
+  });
 });

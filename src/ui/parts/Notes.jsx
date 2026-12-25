@@ -135,15 +135,17 @@ export default function Notes() {
   };
 
   if (active.kind === 'signed_out') {
+    const isFirstVisit = active.lastAt == null; // nothing was ever loaded on this device
     return (
       <section className="nb">
         <WarnIcon />
         <div>
-          <b role="status">Your session ended</b>
-          <p>Sign in again to keep updating Lighthouse.</p>
+          <b role="status">{isFirstVisit ? 'Sign in to Lighthouse' : 'Your session ended'}</b>
+          <p>{isFirstVisit ? 'Use your Google account to continue.' : 'Sign in again to keep updating Lighthouse.'}</p>
         </div>
+        {/* A plain link in the same window: an installed iPhone app loses its cookies in any other. */}
         <a className="bt" href="/api/login">
-          Sign in again
+          {isFirstVisit ? 'Sign in' : 'Sign in again'}
         </a>
       </section>
     );

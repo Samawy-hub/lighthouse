@@ -1,7 +1,7 @@
-import { test, before, beforeEach, afterEach, mock } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { openD1 } from './d1.mjs';
-import { resetKeys } from '../src/access.js';
+import { openSession, SIGN_IN } from './session.mjs';
 import { addDays, dayStart } from '../../src/rules/time.js';
 import { ruleWriteId } from '../../src/rules/standing.js';
 import { runScheduled } from '../src/record.js';
@@ -9,7 +9,6 @@ import { runRule } from '../src/rules.js';
 import worker from '../src/index.js';
 
 const APP = 'https://app.example';
-const ISS = 'https://invented-team.cloudflareaccess.com';
 const API = 'https://api.clickup.com/api';
 const KEY = 'pk_test_invented';
 const HOUR = 3600_000;
@@ -46,8 +45,7 @@ const SERVICES = '/v2/list/990201/task';
 const CHAT = `/v3/workspaces/${CONFIG.team}/chat/channels`;
 
 const realFetch = globalThis.fetch;
-let token;
-let jwk;
+let cookie;
 let env;
 let asked; // [{method, path, query, body}]
 let sent; // [{to, text}]
@@ -58,18 +56,6 @@ let entries;
 let leaves;
 let homes;
 let broken; // path -> (user) => Response | undefined
-
-const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-
-before(async () => {
-  const rsa = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
-  const pair = await crypto.subtle.generateKey(rsa, true, ['sign', 'verify']);
-  jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
-  const claims = { iss: ISS, aud: ['aud-of-the-app'], email: 'lead@example.com', exp: Date.parse('2028-01-01T00:00Z') / 1000 };
-  const signed = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64(claims)}`;
-  const signature = await crypto.subtle.sign(rsa.name, pair.privateKey, new TextEncoder().encode(signed));
-  token = `${signed}.${Buffer.from(signature).toString('base64url')}`;
-});
 
 const person = (more) => ({ show: true, nameAr: 'نور', form: 'f', ...more });
 const entry = (user, start, end) => ({ id: 'e1', user: { id: Number(user) }, start: String(start), end: String(end), duration: String(end - start) });
@@ -123,12 +109,11 @@ async function clickup(method, path, query, body) {
 }
 
 beforeEach(async () => {
-  resetKeys();
   mock.timers.enable({ apis: ['Date'], now: SEEN });
   env = {
-    ACCESS_TEAM: 'invented-team', ACCESS_AUD: 'aud-of-the-app', ALLOWED_EMAIL: 'lead@example.com', APP_ORIGIN: APP,
-    DB: openD1(), CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG),
+    ...SIGN_IN, DB: openD1(), CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG),
   };
+  cookie = await openSession(env);
   asked = [];
   sent = [];
   logged = [];
@@ -140,7 +125,6 @@ beforeEach(async () => {
   team = [[OWNER, 'Lead Person'], [NOUR, 'Nour Adel'], [OMAR, 'Omar Samir']];
   for (const name of ['log', 'error', 'warn', 'info', 'debug']) mock.method(console, name, (...args) => { logged.push(...args); });
   globalThis.fetch = async (address, init) => {
-    if (String(address).startsWith(ISS)) return Response.json({ keys: [jwk] });
     const url = new URL(address);
     const path = url.pathname.slice('/api'.length);
     assert.ok(url.href.startsWith(API));
@@ -685,7 +669,7 @@ test('the working day after the trial, it goes to the member', async () => {
 async function putSeen(version, minutes) {
   const settings = { people: { [NOUR]: person() }, rules: { on: true, seen: { on: true, at: minutes } } };
   const headers = {
-    Origin: APP, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json', 'Cf-Access-Jwt-Assertion': token,
+    Origin: APP, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json', Cookie: cookie,
   };
   const body = JSON.stringify({ version, settings });
   assert.equal((await worker.fetch(new Request(`${APP}/api/settings`, { method: 'PUT', headers, body }), env)).status, 200);
@@ -1046,7 +1030,7 @@ const TEXT = 'Invented words, nobody wrote them';
 
 function post(route, body) {
   const headers = {
-    Origin: APP, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json', 'Cf-Access-Jwt-Assertion': token,
+    Origin: APP, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json', Cookie: cookie,
   };
   return worker.fetch(new Request(`${APP}/api/${route}`, { method: 'POST', headers, body: JSON.stringify(body) }), env);
 }
@@ -1304,11 +1288,11 @@ test('skip: one rule or all, today only, twice is fine', async () => {
   assert.deepEqual(asked, []);
 });
 
-test('skip needs Access and our own origin', async () => {
+test('skip needs a session and our own origin', async () => {
   const body = JSON.stringify({ user: NOUR, day: TODAY });
   const own = { Origin: APP, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' };
-  for (const headers of [own, { ...own, 'Cf-Access-Jwt-Assertion': token, Origin: 'https://other.example' }]) {
-    assert.equal((await worker.fetch(new Request(`${APP}/api/rules/skip`, { method: 'POST', headers, body }), env)).status, 403);
+  for (const [headers, status] of [[own, 401], [{ ...own, Cookie: cookie, Origin: 'https://other.example' }, 403]]) {
+    assert.equal((await worker.fetch(new Request(`${APP}/api/rules/skip`, { method: 'POST', headers, body }), env)).status, status);
   }
   assert.deepEqual(await rows('skips'), []);
 });
@@ -1317,7 +1301,7 @@ test("the page's store tells about today's checks, trials, skips, writes and rul
   await insert('rule_checks', { rule: 'seen', day: THURSDAY, user_id: NOUR });
   await runRule(env, SEEN, 'seen');
   await insert('skips', { user_id: NOUR, day: TODAY, rule: 'stuck' });
-  const res = await worker.fetch(new Request(`${APP}/api/store`, { headers: { 'Cf-Access-Jwt-Assertion': token } }), env);
+  const res = await worker.fetch(new Request(`${APP}/api/store`, { headers: { Cookie: cookie } }), env);
   const store = await res.json();
   assert.deepEqual(store.checks, [{ rule: 'seen', day: TODAY, user: NOUR }]);
   assert.deepEqual(store.trials.find(({ rule }) => rule === 'seen'), { rule: 'seen', day: LONG_AGO });

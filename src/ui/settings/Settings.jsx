@@ -104,7 +104,19 @@ export default function Settings() {
     if (isShown) goTo(window.location.hash.slice(1));
   }, [isShown]);
 
-  if (!store) return status.store.state === 'loading' ? <SettingsShapes /> : <SettingsFailed />;
+  if (!store && status.store.state === 'loading') return <SettingsShapes />;
+  if (!store) {
+    return (
+      <>
+        <SettingsFailed />
+        <section className="lo">
+          <div className="lc">
+            <Account />
+          </div>
+        </section>
+      </>
+    );
+  }
 
   const s = save.draft ?? store.settings;
   const { lists } = store.config;

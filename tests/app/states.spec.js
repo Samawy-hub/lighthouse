@@ -280,21 +280,49 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
     await expect(page.locator('.nb')).toContainText(/set up|configuration/i);
   });
 
-  test('signed_out shows "Sign in again" linking to /api/login', async ({ page, browserName }) => {
-    await page.clock.install({ time: DEFAULT_NOW });
-    // Playwright can't answer with a redirect in WebKit.
-    const signedOut = browserName === 'webkit'
-      ? { status: 401, contentType: 'application/json', body: '{"error":{"code":"signed_out"}}' }
-      : { status: 302, headers: { location: '/cdn-cgi/access/login' }, body: '' };
-    await page.route('**/api/**', (route) => route.fulfill(signedOut));
+  test('the first visit on a device asks to sign in, with a link that stays in the same window', async ({ page, context }) => {
+    await setup(page, { signedOut: true });
     await page.goto('/');
 
     const nb = page.locator('.nb');
     await expect(nb).toHaveCount(1);
-    const link = nb.locator('a[href="/api/login"]');
-    await expect(link).toBeVisible();
-    await expect(link).toHaveText('Sign in again');
+    await expect(nb.locator('b')).toHaveText('Sign in to Lighthouse');
+    await expect(nb.locator('p')).toHaveText('Use your Google account to continue.');
     await expect(nb.locator('[data-try]')).toHaveCount(0);
+    const link = nb.locator('a');
+    await expect(link).toHaveText('Sign in');
+    expect(await link.evaluate((a) => a.getAttributeNames().sort())).toEqual(['class', 'href']);
+
+    await page.route('**/api/login', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Google</h1>' }));
+    await link.click();
+    await expect(page).toHaveURL(/\/api\/login$/);
+    await expect(page.locator('h1')).toHaveText('Google');
+    expect(context.pages()).toHaveLength(1);
+  });
+
+  test('a session that ended shows "Sign in again" linking to /api/login, and keeps the last data', async ({ page }) => {
+    const fail = {};
+    await setup(page, { fail });
+    await page.goto('/');
+    await expect(page.locator('.cd h3 button')).toHaveCount(8);
+    await expect(page.locator('.nb')).toHaveCount(0);
+
+    Object.assign(fail, { store: 'signed_out', timers: 'signed_out', today: 'signed_out' });
+    await page.clock.fastForward(31_000);
+    const check = async () => {
+      const nb = page.locator('.nb');
+      await expect(nb).toHaveCount(1);
+      await expect(nb.locator('b')).toHaveText('Your session ended');
+      await expect(nb.locator('p')).toHaveText('Sign in again to keep updating Lighthouse.');
+      const link = nb.locator('a[href="/api/login"]');
+      await expect(link).toHaveText('Sign in again');
+      expect(await link.getAttribute('target')).toBeNull();
+      await expect(nb.locator('[data-try]')).toHaveCount(0);
+      await expect(page.locator('.cd h3 button')).toHaveCount(8);
+    };
+    await check();
+    await page.reload();
+    await check();
   });
 
   test('one note at a time for the whole page, worst first (key_refused beats clickup_down)', async ({
