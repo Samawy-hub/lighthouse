@@ -7,13 +7,13 @@ Lighthouse answers five questions in one look: who is working right now, who is 
 ## How it works
 
 - **Browser app:** React 18, Vite 5, plain CSS, and Dexie. Pure rule functions calculate hours, live state, stuck books, service stages, leave balances, and Arabic messages on the device, keeping the last good data locally.
-- **Cloudflare Worker (`server/`):** sits behind Cloudflare Access (single allowed email), guards the ClickUp API key, proxies named reads, stores shared settings and history in D1, and runs every 10 minutes to record service action changes, count long waiting lists nightly, and execute standing rules.
+- **Cloudflare Worker (`server/`):** signs one allowed email in with Google and keeps its own sessions, guards the ClickUp API key, proxies named reads, stores shared settings and history in D1, and runs every 10 minutes to record service action changes, count long waiting lists nightly, and execute standing rules.
 - **Three writes only:** the Worker can send a private ClickUp chat message, approve or decline a leave request, and log an approved leave request. No other ClickUp write exists.
 
 ## Requirements
 
 - Node.js 22.13 or later
-- All secrets and workspace configuration (`CLICKUP_API_KEY`, `CLICKUP_CONFIG`, `ACCESS_TEAM`, `ACCESS_AUD`, `ALLOWED_EMAIL`, `APP_ORIGIN`) live in Cloudflare Worker secrets, never in the repository.
+- All secrets and workspace configuration (`CLICKUP_API_KEY`, `CLICKUP_CONFIG`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAIL`, `APP_ORIGIN`) live in Cloudflare Worker secrets, never in the repository.
 
 ## Commands
 

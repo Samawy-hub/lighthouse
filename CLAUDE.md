@@ -1,6 +1,6 @@
 # Lighthouse — Project Guide
 
-Lighthouse is a single-user dashboard for leading a remote book-digitization, audiobooks, and publishing-services team in ClickUp. The page runs on the device (React 18, Vite 5, plain CSS, Dexie) and reads named sources through one Cloudflare Worker behind Cloudflare Access. The Worker guards the ClickUp key, stores shared settings and history in D1, runs every 10 minutes to record action changes, count long lists, and run standing rules, and performs three explicit writes.
+Lighthouse is a single-user dashboard for leading a remote book-digitization, audiobooks, and publishing-services team in ClickUp. The page runs on the device (React 18, Vite 5, plain CSS, Dexie) and reads named sources through one Cloudflare Worker, which signs one allowed email in with Google. The Worker guards the ClickUp key, stores shared settings and history in D1, runs every 10 minutes to record action changes, count long lists, and run standing rules, and performs three explicit writes.
 
 - **Design spec:** [docs/superpowers/specs/2026-12-25-lighthouse-dashboard-design.md](docs/superpowers/specs/2026-12-25-lighthouse-dashboard-design.md)
 - **Implementation plan:** [docs/superpowers/plans/2026-12-25-lighthouse-dashboard.md](docs/superpowers/plans/2026-12-25-lighthouse-dashboard.md)
@@ -8,7 +8,7 @@ Lighthouse is a single-user dashboard for leading a remote book-digitization, au
 
 ## Global constraints
 
-- **Public repo:** no real names, book titles, emails, workspace, list, field, or user IDs in code, tests, docs, commits, or logs. All configuration and secrets live in Cloudflare Worker secrets (`CLICKUP_API_KEY`, `CLICKUP_CONFIG`, `ACCESS_TEAM`, `ACCESS_AUD`, `ALLOWED_EMAIL`, `APP_ORIGIN`). Test data is invented.
+- **Public repo:** no real names, book titles, emails, workspace, list, field, or user IDs in code, tests, docs, commits, or logs. All configuration and secrets live in Cloudflare Worker secrets (`CLICKUP_API_KEY`, `CLICKUP_CONFIG`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAIL`, `APP_ORIGIN`). Test data is invented.
 - **Frozen UI:** prototype 15's look and behaviour are frozen (with the spec's listed differences). Never copy the prototype file, its photos, or its path into the repository.
 - **Languages:** interface in English; member messages in Egyptian Arabic copied character-for-character from spec §6 Messages.
 - **Time zone:** always `Africa/Cairo` by name; never a fixed offset and never the device's local zone.
@@ -34,7 +34,7 @@ Lighthouse is a single-user dashboard for leading a remote book-digitization, au
 | `src/model/` | `team`, `books`, `leaves` (screen view models, no JSX) |
 | `src/ui/` | `App`, `Header`, `parts/`, `today/`, `week/`, `leaves/`, `settings/`, `person/` |
 | `src/styles/app.css` | Stylesheet |
-| `server/src/` | Worker (`index`, `access`, `guard`, `config`, `clickup`, `store`, `read`, `record`, `writes`, `rules`) |
+| `server/src/` | Worker (`index`, `signin`, `guard`, `config`, `clickup`, `store`, `read`, `record`, `writes`, `rules`) |
 | `server/migrations/` | D1 schema, applied in order before a deploy (`server/test/d1.mjs` adapts `node:sqlite` for tests) |
 | `tests/app/` | Playwright end-to-end specs against `fake-api.js` |
 

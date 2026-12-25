@@ -8,7 +8,7 @@
 - **Cloudflare:** الشركة اللي هيشتغل عندها الموقع. الخطة المجانية كفاية.
 - **Worker:** برنامجنا الصغير هناك. بيشيل مفتاح ClickUp وبيعرض الصفحة.
 - **D1:** قاعدة البيانات، يعني المكان اللي بيتحفظ فيه السجل والإعدادات.
-- **Access:** البواب. بيطلب إيميلك وكود قبل ما الصفحة تفتح.
+- **الدخول:** زرار بيفتح صفحة Google تختار منها حسابك، والخادم بيقبل إيميلك إنت بس.
 - **سر (secret):** قيمة بتتكتب مرة واحدة عند Cloudflare ومحدش يقدر يقراها بعد كده.
 - **الورقة الخاصة:** ملف بيجهزه لك المدير بره المشروع، فيه القيم اللي هتلصقها.
 
@@ -42,7 +42,7 @@ node --version
 2. أكد الإيميل من الرسالة اللي هتوصلك.
 3. شغل التحقق بخطوتين من إعدادات حسابك (Two-Factor Authentication).
 
-**المفروض تشوف:** لوحة Cloudflare. مش محتاج تضيف دومين.
+**المفروض تشوف:** لوحة Cloudflare. مش محتاج تضيف دومين ولا وسيلة دفع. لو طلب وسيلة دفع في أي خطوة، ما تحطهاش ووقف وكلم المدير.
 
 ## 2. ربط جهازك بالحساب
 
@@ -120,9 +120,9 @@ database_id = "<الرقم الطويل>"
 npx wrangler@4 d1 migrations apply lighthouse --remote --config wrangler.local.toml
 ```
 
-هيعرض `0001_start.sql` و`0002_rules.sql` ويسألك تكمل؟ اكتب `y`.
+هيعرض `0001_start.sql` و`0002_rules.sql` و`0003_sessions.sql` ويسألك تكمل؟ اكتب `y`.
 
-**المفروض تشوف:** علامة ✅ جنب الاتنين.
+**المفروض تشوف:** علامة ✅ جنب التلاتة.
 **لو قال `No migrations to apply`:** الجداول معمولة خلاص، كمل.
 **لو قال `Couldn't find a D1 DB`:** ارجع للخطوة 4.2 وراجع الأسماء.
 
@@ -165,11 +165,52 @@ https://lighthouse.<اسم الحساب>.workers.dev
 اكتب العنوان ده في الورقة الخاصة. ده **عنوان الموقع** في باقي الخطوات.
 
 - ما تستعملش `npm run deploy`: مش بيقرا نسختك الخاصة.
-- دلوقتي الصفحة مفتوحة من غير بواب، بس فاضية: الخادم بيرفض أي طلب بيانات لحد ما الأسرار الستة كلها تتحط. كمل الخطوتين 7 و8 في نفس القعدة.
+- أي حد معاه العنوان يقدر يفتح الصفحة، بس فاضية. البيانات بتطلع لإيميلك إنت بس، ولحد ما الأسرار الستة تتحط الخادم بيرفض أي طلب.
 
-## 7. أول أربع أسرار
+## 7. مفتاح الدخول من Google
 
-شغل أمر واحد في المرة. هيقولك `Enter a secret value`: الصق القيمة من الورقة الخاصة واضغط Enter. هتشوف نجوم بس.
+ده اللي بيخلي زرار الدخول يفتح صفحة Google. كله من `https://console.cloud.google.com`، بأي حساب Google بتاعك.
+أسماء القوايم ممكن تتغير شوية. لو مش لاقي اسم، وقف واسأل المدير. **لو طلب وسيلة دفع في أي خطوة، ما تحطهاش ووقف.**
+
+### 7.1 مشروع جديد
+
+1. افتح قايمة المشاريع من فوق، واختار **New project**.
+2. الاسم: `Lighthouse`. اضغط **Create**، وبعدها اختار المشروع ده من نفس القايمة.
+
+### 7.2 شاشة الموافقة
+
+1. من القايمة: **Google Auth Platform ← Overview ← Get started**.
+2. **App name:** `Lighthouse`. **User support email:** إيميلك. اضغط **Next**.
+3. **Audience:** اختار **External**، وبعدها **Next**.
+4. **Contact information:** إيميلك، وبعدها **Next**.
+5. وافق على الشروط، وبعدها **Continue** و**Create**.
+
+### 7.3 إيميلك إنت بس
+
+1. **Google Auth Platform ← Audience**.
+2. سيب الحالة **Testing**. ما تضغطش **Publish app**.
+3. تحت **Test users** اضغط **Add users**، واكتب الإيميل اللي هتدخل بيه، وبعدها **Save**.
+
+كده Google نفسه بيمنع أي حساب تاني، والخادم بتاعنا بيمنعه كمان.
+
+### 7.4 المفتاح
+
+1. **Google Auth Platform ← Clients ← Create client**.
+2. **Application type:** اختار **Web application**. الاسم: `Lighthouse`.
+3. سيب **Authorized JavaScript origins** فاضية.
+4. تحت **Authorized redirect URIs** اضغط **Add URI**، واكتب عنوان الموقع من الخطوة 6 وبعده `/api/callback`:
+
+```text
+https://lighthouse.<اسم الحساب>.workers.dev/api/callback
+```
+
+5. اضغط **Create**. هيظهر **Client ID** و**Client secret**.
+
+ما تقفلش النافذة دي غير بعد الخطوة 8: **Client secret** ممكن ما يظهرش تاني. لو ضاع، اعمل واحد جديد من نفس الصفحة.
+
+## 8. الأسرار الستة
+
+شغل أمر واحد في المرة، من فولدر `server`. هيقولك `Enter a secret value`: الصق القيمة واضغط Enter. هتشوف نجوم بس.
 
 ```powershell
 npx wrangler@4 secret put CLICKUP_API_KEY --config wrangler.local.toml
@@ -177,6 +218,14 @@ npx wrangler@4 secret put CLICKUP_API_KEY --config wrangler.local.toml
 
 ```powershell
 npx wrangler@4 secret put CLICKUP_CONFIG --config wrangler.local.toml
+```
+
+```powershell
+npx wrangler@4 secret put GOOGLE_CLIENT_ID --config wrangler.local.toml
+```
+
+```powershell
+npx wrangler@4 secret put GOOGLE_CLIENT_SECRET --config wrangler.local.toml
 ```
 
 ```powershell
@@ -191,84 +240,14 @@ npx wrangler@4 secret put APP_ORIGIN --config wrangler.local.toml
 |---|---|
 | `CLICKUP_API_KEY` | مفتاح ClickUp، بيبدأ بـ `pk_` |
 | `CLICKUP_CONFIG` | سطر واحد طويل، بيبدأ بـ `{` وبينتهي بـ `}` |
-| `ALLOWED_EMAIL` | إيميلك اللي هتدخل بيه |
+| `GOOGLE_CLIENT_ID` | من الخطوة 7.4، بينتهي بـ `.apps.googleusercontent.com` |
+| `GOOGLE_CLIENT_SECRET` | من الخطوة 7.4 |
+| `ALLOWED_EMAIL` | إيميلك اللي هتدخل بيه، نفس اللي في الخطوة 7.3 |
 | `APP_ORIGIN` | عنوان الموقع من الخطوة 6، بـ `https://` ومن غير `/` في الآخر |
 
 **المفروض تشوف بعد كل أمر:** `Success! Uploaded secret`.
 **لو غلطت في قيمة:** شغل نفس الأمر تاني، القيمة الجديدة بتاخد مكان القديمة.
 **لو سألك تعمل Worker جديد:** جاوب `n`. ده معناه إن النشر في الخطوة 6 ما كملش.
-
-## 8. البواب (Access)
-
-كل ده من لوحة `https://dash.cloudflare.com`. أسماء القوايم ممكن تتغير شوية. لو مش لاقي اسم، وقف واسأل المدير.
-
-### 8.1 افتح Zero Trust
-
-`Zero Trust` هو الجزء اللي فيه البواب.
-
-1. من القايمة اختار **Zero Trust**.
-2. اختار اسم فريق (team name): حروف إنجليزي صغيرة وأرقام و`-` بس. ده كمان بيبان للناس، فما تكتبش اسمك.
-3. اختار الخطة المجانية **Free**. Cloudflare بيطلب وسيلة دفع حتى مع المجانية، وبيقول إنه مش هيخصم حاجة. لو مش عايز تحطها، وقف وكلم المدير.
-4. اكتب اسم الفريق في الورقة الخاصة. هتلاقيه بعدين في **Zero Trust ← Settings**.
-
-### 8.2 شغل الدخول بكود
-
-1. **Zero Trust ← Integrations ← Identity providers**.
-2. **Add new identity provider**، وبعدها **One-time PIN**. ده كود بيوصل على الإيميل ويتستعمل مرة واحدة.
-
-**المفروض تشوف:** `One-time PIN` في القايمة. لو موجود من الأول، كمل.
-
-### 8.3 قاعدة: إيميلك إنت بس
-
-1. **Zero Trust ← Access controls ← Policies ← Add a policy**.
-2. **Policy name:** اكتب `Owner only`.
-3. **Action:** اختار `Allow`.
-4. **Session duration:** اختار شهر (`1 month`)، أو نفس مدة التطبيق لو ده الاختيار الموجود.
-5. في القواعد، تحت **Include**: اختار `Emails` واكتب إيميلك بس، نفس اللي في `ALLOWED_EMAIL`.
-6. **Save**.
-
-ما تختارش `Everyone` ولا `Emails ending in`: دول بيدخلوا ناس تانية.
-
-### 8.4 حط البواب على الموقع
-
-1. **Workers & Pages**، وافتح `lighthouse`.
-2. افتح **Access**، واضغط **Protect this Worker behind Access**.
-3. اختار **All traffic**.
-4. تحت **Authentication policy** اختار القاعدة `Owner only`، وشيل أي قاعدة تانية.
-5. لو فيه مدة جلسة (session duration) اختار شهر.
-6. **Apply Access**.
-
-### 8.5 راجع التطبيق وهات رقمه
-
-1. **Zero Trust ← Access controls ← Applications**. هتلاقي تطبيق جديد للموقع. اختار **Edit**.
-2. **الاسم:** `Lighthouse`.
-3. **القواعد (policies):** `Owner only` بس.
-4. **طرق الدخول (identity providers):** `One-time PIN` بس.
-5. **Session Duration:** شهر.
-6. من **Additional settings** انسخ **Application Audience (AUD) Tag** للورقة الخاصة. ده رقم التطبيق.
-7. احفظ.
-
-### 8.6 شكل صفحة الدخول
-
-1. **Zero Trust ← Reusable components ← Custom pages**.
-2. جنب **Access login page** اختار **Manage**.
-3. حط الاسم، ورابط الشعار، ولون الخلفية، والكلام اللي فوق وتحت، من الورقة الخاصة.
-4. بص على المعاينة، وبعدها **Save**.
-
-### 8.7 آخر سرين
-
-```powershell
-npx wrangler@4 secret put ACCESS_TEAM --config wrangler.local.toml
-```
-
-```powershell
-npx wrangler@4 secret put ACCESS_AUD --config wrangler.local.toml
-```
-
-| السر | القيمة |
-|---|---|
-| `ACCESS_TEAM` | اسم الفريق بس، من غير `.cloudflareaccess.com` |
-| `ACCESS_AUD` | رقم التطبيق من الخطوة 8.5 |
 
 اتأكد إن الستة موجودين. الأمر ده بيعرض الأسماء بس:
 
@@ -276,14 +255,12 @@ npx wrangler@4 secret put ACCESS_AUD --config wrangler.local.toml
 npx wrangler@4 secret list --config wrangler.local.toml
 ```
 
-**المفروض تشوف ستة أسماء:** `CLICKUP_API_KEY` و`CLICKUP_CONFIG` و`ALLOWED_EMAIL` و`APP_ORIGIN` و`ACCESS_TEAM` و`ACCESS_AUD`.
-
 ## 9. اتأكد إن القفل شغال
 
 ما تكملش غير لما الأربعة ينجحوا.
 
 **1. نافذة خاصة.** افتح نافذة خاصة في المتصفح (Ctrl+Shift+N) وافتح عنوان الموقع.
-المفروض صفحة الدخول تطلب إيميل. لو الصفحة فتحت على طول، البواب مش شغال: ارجع للخطوة 8.4.
+المفروض الصفحة تفتح فاضية وعليها `Sign in to Lighthouse`. لو ظهر أي اسم أو رقم من الشغل، وقف فورا وكلم المدير.
 
 **2. من غير دخول.** بدل العنوان وشغل:
 
@@ -291,28 +268,37 @@ npx wrangler@4 secret list --config wrangler.local.toml
 curl.exe -s -o NUL -w "%{http_code}" "https://lighthouse.<اسم الحساب>.workers.dev/api/health"
 ```
 
-المفروض تشوف `302`، يعني اتحولت لصفحة الدخول. لو `200` وقف فورا وكلم المدير. لو `403` أو `500` يبقى الخادم رفض بس البواب مش قدامه: ارجع للخطوة 8.4.
+المفروض تشوف `401`، يعني الخادم رفض. لو `200` وقف فورا وكلم المدير. لو `500` يبقى فيه سر ناقص أو مكتوب غلط: ارجع للخطوة 8.
 
-**3. إيميل تاني.** في نافذة خاصة جديدة اكتب إيميل تاني تقدر تفتحه.
-الصفحة هتقول إن الكود اتبعت في كل الأحوال، وده طبيعي. المهم إن **مفيش كود يوصل** للإيميل التاني. لو وصل، راجع الخطوة 8.3.
+**3. حساب تاني.** في النافذة الخاصة اضغط **Sign in** وادخل بحساب Google تاني.
+المفروض ما يدخلش: يا إما Google يقول `Access blocked`، يا إما صفحتنا تقول `This Google account can't open Lighthouse`.
 
-**4. إيميلك.** ادخل بإيميلك والكود، وبعدها افتح:
-
-```text
-https://lighthouse.<اسم الحساب>.workers.dev/api/health
-```
-
-المفروض تشوف:
-
-```json
-{"ok":true}
-```
+**4. حسابك.** ادخل بحسابك من عنوان الموقع. Google ممكن يقول إن التطبيق لسه تحت التجربة: ده طبيعي، اضغط **Continue**.
+المفروض الصفحة تفتح وتبدأ تتملي بالبيانات. الدخول بيفضل 30 يوم على الجهاز.
 
 | لو ظهر | السبب | الحل |
 |---|---|---|
-| `not_set_up` | سر من بتوع الدخول ناقص، أو اسم الفريق مكتوب غلط | راجع الخطوتين 7 و8.7 |
-| `refused` | `ACCESS_AUD` أو `ACCESS_TEAM` أو `ALLOWED_EMAIL` غلط | حط التلاتة تاني من الورقة |
-| الكود ما وصلش | ممكن في الرسايل المزعجة | دور على رسالة من `noreply@notify.cloudflare.com` |
+| `Lighthouse isn't set up yet` | سر ناقص أو شكله غلط | راجع جدول الخطوة 8، وأكتر حاجة بتحصل `/` في آخر `APP_ORIGIN` |
+| `redirect_uri_mismatch` من Google | العنوان في الخطوة 7.4 مش مطابق | لازم يبقى `APP_ORIGIN` وبعده `/api/callback` بالظبط. التعديل ممكن ياخد دقايق |
+| `Access blocked` بحسابك إنت | إيميلك مش في **Test users** | الخطوة 7.3 |
+| `This Google account can't open Lighthouse` بحسابك إنت | `ALLOWED_EMAIL` غلط | حطه تاني |
+| `Sign-in didn't work` | الدخول أخد أكتر من 10 دقايق، أو `GOOGLE_CLIENT_SECRET` غلط | جرب تاني، ولو اتكررت حط السر تاني |
+
+### على الموبايل
+
+1. افتح عنوان الموقع من Safari على الآيفون، أو Chrome على الأندرويد.
+2. ضيفه للشاشة الرئيسية: على الآيفون **Share ← Add to Home Screen**، وعلى الأندرويد من القايمة **Install app** أو **Add to Home screen**.
+3. افتحه من الأيقونة، وادخل من جواه، حتى لو كنت داخل من المتصفح.
+
+### لو جهاز ضاع
+
+الأمر ده بيخرج كل الأجهزة فورا، ومن فولدر `server`. بعده ادخل تاني من أجهزتك:
+
+```powershell
+npx wrangler@4 d1 execute lighthouse --remote --config wrangler.local.toml --command "DELETE FROM sessions"
+```
+
+ده بيقفل الدخول على البيانات الجديدة. آخر بيانات اتعرضت بتفضل على الجهاز نفسه، فاقفله أو امسحه عن بعد من Apple أو Google كمان.
 
 ## 10. تجربة ClickUp
 
@@ -457,7 +443,8 @@ cd server
 npx wrangler@4 deploy --config wrangler.local.toml
 ```
 
-لو المدير قال إن `wrangler.toml` اتغير، اعمل الخطوتين 3 و4.2 تاني الأول. رقم القاعدة بتجيبه بـ `npx wrangler@4 d1 list`.
+لو المدير قال إن فيه جداول جديدة، شغل أمر الخطوة 4.3 قبل النشر.
+لو قال إن `wrangler.toml` اتغير، اعمل الخطوتين 3 و4.2 تاني الأول. رقم القاعدة بتجيبه بـ `npx wrangler@4 d1 list`.
 
 ## 14. الرجوع للنسخة اللي قبلها
 
