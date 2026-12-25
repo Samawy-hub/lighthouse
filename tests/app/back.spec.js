@@ -63,6 +63,34 @@ async function back(page, path) {
   await isPlain(page, path);
 }
 
+/** Presses without bringing it into view first, which would scroll the page. Several are pressed in the same moment. */
+const press = (page, ...queries) =>
+  page.evaluate((all) => all.forEach((query) => document.querySelector(query).click()), queries);
+
+async function scrollTo(page, y) {
+  await page.evaluate((to) => window.scrollTo(0, to), y);
+  await staysAt(page, y);
+}
+
+/** In the very moment the window is gone, before the history has come back: scrolls the page there, or presses this. */
+const whenClosed = (page, { scroll, press: query }) =>
+  page.evaluate(([y, selector]) => {
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      if (root.classList.contains('modal-open')) return;
+      observer.disconnect();
+      if (selector) document.querySelector(selector).click();
+      else window.scrollTo(0, y);
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+  }, [scroll, query]);
+/** Also a little later: the browser puts a page back only after the step in the history. */
+async function staysAt(page, y) {
+  const isThere = async () => expect(Math.abs((await page.evaluate(() => window.scrollY)) - y)).toBeLessThan(1.5);
+  await expect(isThere).toPass({ timeout: 3000 });
+  await page.waitForTimeout(150);
+  await isThere();
+}
 const CLOSE = {
   button: (page) => page.locator('dialog[open]').last().locator('[data-close]').click(),
   Escape: (page) => page.keyboard.press('Escape'),
@@ -261,8 +289,6 @@ for (const viewport of SIZES) {
 
     test('what is opened in the same moment as something closes stays open', async ({ page }) => {
       await startToday(page);
-      const press = (...queries) =>
-        page.evaluate((all) => all.forEach((query) => document.querySelector(query).click()), queries);
       const stays = async (box) => {
         await page.waitForTimeout(150);
         await expect(windows(page)).toHaveCount(1);
@@ -270,16 +296,16 @@ for (const viewport of SIZES) {
       };
 
       await openCard(page);
-      await press('#dlg [data-close]', '.cd [data-lv="102"] button'); // a person, then a dialog
+      await press(page, '#dlg [data-close]', '.cd [data-lv="102"] button'); // a person, then a dialog
       await stays(logLeave(page));
       await at(page, '/');
-      await press('#lgp [data-close]', '.cd h3 [data-open="105"]'); // a dialog, then a person
+      await press(page, '#lgp [data-close]', '.cd h3 [data-open="105"]'); // a dialog, then a person
       await stays(person(page));
       await at(page, '/?person=105');
-      await press('#dlg [data-close]', '.cd h3 [data-open="101"]'); // a person, then another
+      await press(page, '#dlg [data-close]', '.cd h3 [data-open="101"]'); // a person, then another
       await stays(person(page));
       await at(page, '/?person=101');
-      await press('#dlg [data-close]', 'header a[href="/leaves"]'); // a person, then a screen
+      await press(page, '#dlg [data-close]', 'header a[href="/leaves"]'); // a person, then a screen
       await isPlain(page, '/leaves');
       await back(page, '/');
       await back(page, '/week');
@@ -347,6 +373,112 @@ for (const viewport of SIZES) {
       await isPlain(page, '/');
       await tab(page, '/week');
       await back(page, '/');
+    });
+
+    // The page is scrolled as the window closes, as an app does that shows what was just made.
+    const WINDOWS = {
+      'a plain dialog': { open: '.cd [data-lv="102"] button', closes: { ...CLOSE, 'its own button': (page) => page.click('#lgp [data-type="Sick"]') } },
+      'a person': { open: '.cd h3 [data-open="101"]', closes: { ...CLOSE, 'its own button': (page) => page.click('#dlg .msg [data-own]') } },
+      'a list': { open: '.hero .k [data-go="none"]', closes: CLOSE },
+    };
+    for (const [what, { open, closes }] of Object.entries(WINDOWS)) {
+      for (const [name, close] of Object.entries(closes)) {
+        // On a phone a person fills the screen, so there is no outside.
+        if (what === 'a person' && name === 'a click outside' && viewport.width <= 460) continue;
+        test(`${what} closed by ${name} does not move the page`, async ({ page }) => {
+          await startToday(page);
+          await scrollTo(page, 150);
+          await press(page, open);
+          await expect(windows(page)).toHaveCount(1);
+          await staysAt(page, 150);
+          await whenClosed(page, { scroll: 320 });
+          await close(page);
+          await isPlain(page, '/');
+          await staysAt(page, 320);
+          if (!CLOSE[name]) return; // what it did took its button away
+
+          await press(page, open);
+          await expect(windows(page)).toHaveCount(1);
+          await close(page);
+          await isPlain(page, '/');
+          await staysAt(page, 320);
+        });
+      }
+    }
+
+    for (const what of Object.keys(WINDOWS)) {
+      test(`Back that closes ${what} leaves the page where it is`, async ({ page }) => {
+        await startToday(page);
+        await scrollTo(page, 150);
+        await press(page, WINDOWS[what].open);
+        await expect(windows(page)).toHaveCount(1);
+        await page.evaluate(() => window.scrollTo(0, 320)); // the app may do this behind the window
+        await back(page, '/');
+        await staysAt(page, 320);
+      });
+    }
+
+    const leaveAndReturn = async (page, y) => {
+      await scrollTo(page, y);
+      await press(page, 'header a[href="/leaves"]');
+      await expect(page.locator('#req')).toBeVisible();
+      await staysAt(page, 0);
+      await scrollTo(page, 90);
+      await back(page, '/');
+      await staysAt(page, y);
+      await page.goForward();
+      await isPlain(page, '/leaves');
+      await staysAt(page, 90);
+      await back(page, '/');
+      await staysAt(page, y);
+    };
+
+    test('Back and Forward between screens return to the old place', async ({ page }) => {
+      await startToday(page);
+      await leaveAndReturn(page, 300);
+    });
+
+    for (const [what, { open }] of Object.entries(WINDOWS)) {
+      test(`Back and Forward between screens return to the old place after ${what} was open there`, async ({ page }) => {
+        await startToday(page);
+        await press(page, open);
+        await expect(windows(page)).toHaveCount(1);
+        await CLOSE.button(page);
+        await isPlain(page, '/');
+        await leaveAndReturn(page, 200);
+        await press(page, open);
+        await expect(windows(page)).toHaveCount(1);
+        await back(page, '/');
+        await leaveAndReturn(page, 340);
+      });
+    }
+
+    test('a screen left in the moment a window closes is found again where it was', async ({ page }) => {
+      await startToday(page);
+      for (const { open } of Object.values(WINDOWS)) {
+        await scrollTo(page, 260);
+        await press(page, open);
+        await expect(windows(page)).toHaveCount(1);
+        await whenClosed(page, { press: 'header a[href="/leaves"]' });
+        await CLOSE.button(page);
+        await isPlain(page, '/leaves');
+        await staysAt(page, 0);
+        await back(page, '/');
+        await staysAt(page, 260);
+      }
+    });
+
+    test('a screen left from inside a dialog is found again where it was', async ({ page }) => {
+      await page.setViewportSize({ width: viewport.width, height: 420 }); // the week is short
+      await start(page, '/week', { workspace: withOneNameless, ready: '[data-bulk]' });
+      await scrollTo(page, 100);
+      await press(page, '[data-bulk]');
+      await expect(list(page)).toBeVisible();
+      await press(page, '#tp [data-at="b-msg"]');
+      await isPlain(page, '/settings#b-msg');
+      await expect(page.locator('#b-msg h2')).toBeInViewport();
+      await back(page, '/week');
+      await staysAt(page, 100);
     });
   });
 }

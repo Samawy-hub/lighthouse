@@ -35,11 +35,11 @@ describe('route helpers', () => {
 
 /** A browser's history: going back is asynchronous, and going too far does nothing. */
 function fakeWindow(start) {
-  const entries = [{ url: start, state: null }];
+  const entries = [{ url: start, state: null, scroll: 'auto' }];
   let index = 0;
   let onPop;
   const url = () => new URL(entries[index].url, 'https://app.test');
-  const put = (state, target) => ({ state, url: target ?? entries[index].url });
+  const put = (state, target) => ({ state, url: target ?? entries[index].url, scroll: entries[index].scroll });
   return {
     entries,
     address: () => entries[index].url,
@@ -51,6 +51,8 @@ function fakeWindow(start) {
     },
     history: {
       get state() { return entries[index].state; },
+      get scrollRestoration() { return entries[index].scroll; },
+      set scrollRestoration(value) { entries[index].scroll = value; },
       pushState(state, _, target) {
         entries.splice(index + 1, Infinity, put(state, target));
         index += 1;
@@ -82,8 +84,12 @@ describe('the history', () => {
     vi.resetModules();
     const win = fakeWindow(start);
     vi.stubGlobal('window', win);
+    vi.stubGlobal('MessageChannel', class {
+      port1 = { close: () => {} };
+      port2 = { postMessage: () => setTimeout(() => this.port1.onmessage(), 0) };
+    });
     const route = await import('./route.js');
-    const wait = () => vi.advanceTimersByTimeAsync(20);
+    const wait = () => vi.advanceTimersByTimeAsync(40);
     const back = async (steps = 1) => {
       win.history.go(-steps);
       await wait();
@@ -153,6 +159,35 @@ describe('the history', () => {
     await wait();
     expect(win.entries.map((entry) => entry.url)).toEqual(['/', '/leaves']);
     expect(win.address()).toBe('/leaves');
+  });
+
+  it('the browser does not scroll on the way back to what is under a window, and does again between screens', async () => {
+    const { win, route, wait, back } = await open('/');
+    const modes = () => win.entries.map((entry) => entry.scroll);
+    route.openList('stuck');
+    route.openPerson('101');
+    const one = dialog(route);
+    await wait();
+    expect(modes()).toEqual(['manual', 'manual', 'manual', 'auto']);
+    one.close();
+    await wait();
+    expect(modes().slice(0, 3)).toEqual(['manual', 'manual', 'auto']);
+    await back();
+    expect(modes().slice(0, 2)).toEqual(['manual', 'auto']);
+    route.closePanel();
+    route.navigate('/leaves'); // in the same moment
+    await wait();
+    expect(modes()).toEqual(['auto', 'auto']);
+  });
+
+  it('what is opened from a dialog above a dialog takes the place of both', async () => {
+    const { win, route, wait } = await open('/');
+    const all = [dialog(route), dialog(route)];
+    await wait();
+    for (const one of all) one.close();
+    route.navigate('/settings');
+    await wait();
+    expect(win.entries.map((entry) => [entry.url, entry.scroll])).toEqual([['/', 'auto'], ['/settings', 'auto']]);
   });
 
   it('a dialog that opens as another closes takes over its entry', async () => {

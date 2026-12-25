@@ -38,6 +38,11 @@ export function panelFromSearch(rawSearch) {
  * `dialogs` how many of those are plain dialogs, which have no address. Closing goes back over the entries instead of
  * adding one. Going back is asynchronous: `view` is what the page shows and changes at once, and whatever is asked
  * before the history has landed waits in `queue`.
+ *
+ * The browser puts the page back where it was when an entry was left, and does so after `popstate`. Between screens that
+ * is right. When a window closes it would undo what was scrolled since the window opened, so every entry under a window
+ * is `manual`, which is kept with the entry, and `auto` again once the page is back on it. Safari looks at that and
+ * scrolls only when `popstate` is over, so what waits in `queue` waits for that too.
  */
 const LAND_MS = 2000; // the browser gives no sign when it has nowhere to go
 
@@ -45,7 +50,7 @@ const isBrowser = typeof window !== 'undefined';
 const listeners = new Set();
 const dialogs = []; // the close of each open plain dialog, the top one last
 const queue = [];
-let landing = null; // while the history is on its way back: {then, timer}
+let landing = null; // while the history is on its way back: {then, timer, isThere}
 let isMatching = false;
 
 const readAddress = () => ({
@@ -64,14 +69,20 @@ function show(next) {
   for (const fn of listeners) fn();
 }
 
+/** An entry for a window, over the one the page is on. */
+function pushOver(state, target) {
+  window.history.scrollRestoration = 'manual';
+  window.history.pushState(state, '', target);
+  window.history.scrollRestoration = 'auto'; // the new entry took it over
+}
+
 function goUp(steps, then) {
   landing = { then, timer: setTimeout(() => land(true), LAND_MS) };
   window.history.go(-steps);
 }
 
 function land(isStuck = false) {
-  const { then, timer } = landing;
-  clearTimeout(timer);
+  const { then } = landing;
   landing = null;
   if (isStuck) window.history.replaceState(null, '');
   then?.();
@@ -99,7 +110,7 @@ function match() {
     return;
   }
   for (let i = 1; i <= dialogs.length - count; i += 1) {
-    window.history.pushState({ up: up + i, dialogs: count + i }, '');
+    pushOver({ up: up + i, dialogs: count + i });
   }
 }
 
@@ -113,11 +124,28 @@ function matchSoon() {
   });
 }
 
+/** Not a timer: those are slowed down in a hidden tab. */
+function afterThisEvent(callback) {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => {
+    port1.close();
+    callback();
+  };
+  port2.postMessage(null);
+}
+
 function onPop() {
   if (landing) {
-    land();
-    return;
+    if (landing.isThere) return;
+    landing.isThere = true;
+    clearTimeout(landing.timer);
   }
+  const isOurs = landing !== null;
+  afterThisEvent(() => {
+    window.history.scrollRestoration = 'auto';
+    if (isOurs) land();
+  });
+  if (isOurs) return;
   const { dialogs: count } = entry();
   while (dialogs.length > count) {
     const close = dialogs.at(-1);
@@ -147,18 +175,20 @@ export function openDialog(close) {
   };
 }
 
-/** What is opened from a dialog takes the place of the dialog. */
-function enter(target, up) {
-  const now = entry();
-  const isOnDialog = now.dialogs > 0;
-  window.history[isOnDialog ? 'replaceState' : 'pushState']({ up: up(isOnDialog ? now.up - 1 : now.up) }, '', target);
+/** What is opened from a dialog takes its place: the step is done on the entry under the dialogs. */
+function runUnderDialogs(step) {
+  run(() => {
+    const { dialogs: count } = entry();
+    if (count > 0) goUp(count, step);
+    else step();
+  });
 }
 
 export function navigate(path) {
   const target = path || '/';
-  run(() => {
+  runUnderDialogs(() => {
     if (addressOf(readAddress()) === target) return;
-    enter(target, () => 0);
+    window.history.pushState(null, '', target);
     window.scrollTo(0, 0);
   });
 }
@@ -174,9 +204,9 @@ function withPanel(name, value) {
 }
 
 function openPanel(name, value) {
-  run(() => {
+  runUnderDialogs(() => {
     const target = addressOf(withPanel(name, value));
-    if (addressOf(readAddress()) !== target) enter(target, (up) => up + 1);
+    if (addressOf(readAddress()) !== target) pushOver({ up: entry().up + 1 }, target);
   });
 }
 
