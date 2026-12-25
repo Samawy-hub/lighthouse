@@ -32,12 +32,12 @@ async function type(page, selector, value) {
 }
 
 test.describe('Settings', () => {
-  test('the boxes of the page, in order, and nothing for rules yet', async ({ page }) => {
+  test('the boxes of the page, in order', async ({ page }) => {
     await openSettings(page);
     await expect(page.locator('#app .bar h2')).toHaveText('Settings');
     await expect(note(page)).toHaveText('Changes save on their own');
     await expect(page.locator('#app .ph2 h2')).toHaveText([
-      'Working hours', 'When a book is stuck', 'Messages', 'People', 'Live status', 'Leave and holidays', 'ClickUp', 'Account',
+      'Working hours', 'When a book is stuck', 'Messages', 'Rules', 'People', 'Live status', 'Leave and holidays', 'ClickUp', 'Account',
     ]);
   });
 

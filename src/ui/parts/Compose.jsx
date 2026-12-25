@@ -1,7 +1,10 @@
 /** Writing a message: the box in a person's panel, and the Message buttons of the screens. */
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../../data/api.js';
+import { readStore } from '../../data/sources.js';
 import { messageFor } from '../../rules/messages.js';
+import { cairoDay } from '../../rules/time.js';
 import { closePanel, navigate, openPerson } from '../route.js';
 import { dropDraft, readDraft, saveDraft } from '../person/draft.js';
 import { SendIcon, TickIcon } from './Icons.jsx';
@@ -22,7 +25,8 @@ export function openCompose(person, { item = null, day = null, focus = true } = 
 
 export const offProps = (off) => (off ? { 'aria-disabled': 'true', title: off } : {});
 
-const lastWords = (last, done) => `${last.state === 'sent' ? done : 'Not sure'} ${formatClock(last.at)}`;
+const lastWords = (last, done) =>
+  `${last.state !== 'sent' ? 'Not sure' : last.trial ? 'Sent to you only' : done} ${formatClock(last.at)}`;
 
 export default function Compose({ person }) {
   const { now, settings, off, outbox } = useWriting();
@@ -172,6 +176,38 @@ export function MessageButton({ person }) {
   );
 }
 
+/** Stops one rule for a person today, or without `rule` all of them. What it stood on goes away with the next store answer. */
+export function SkipButton({ person, rule = null, className = 'bt', label, onDone, children }) {
+  const { off } = useWriting();
+  const [state, setState] = useState(null);
+
+  const skip = async () => {
+    if (off || state === 'sending') return;
+    setState('sending');
+    try {
+      await api.send('rules/skip', { user: person.id, day: cairoDay(Date.now()), ...(rule ? { rule } : {}) });
+    } catch {
+      setState('failed');
+      return;
+    }
+    onDone?.();
+    readStore();
+  };
+
+  return (
+    <>
+      {state === 'failed' ? (
+        <span className="sm bad" role="alert">
+          Not skipped. Try again.
+        </span>
+      ) : null}
+      <button type="button" className={className} aria-label={label} {...offProps(off)} onClick={skip}>
+        {children}
+      </button>
+    </>
+  );
+}
+
 /** The button of a stuck book. With two people on the book it first asks who. */
 export function AskButton({ item, people }) {
   const { now, settings, off, outbox } = useWriting();
@@ -258,7 +294,11 @@ export function AskButton({ item, people }) {
 export function BulkMessage({ people }) {
   const { now, settings, off, outbox } = useWriting();
   const [isOpen, setIsOpen] = useState(false);
-  const left = people.filter((person) => !lastMessage(outbox, { person: person.id }, now));
+  // What a rule sent on its first day went to the lead, not to them.
+  const left = people.filter((person) => {
+    const last = lastMessage(outbox, { person: person.id }, now);
+    return !last || last.trial;
+  });
   const drafts = left.map((person) => ({ person, ...behindText(person, settings, now) }));
   const ready = drafts.filter((one) => one.complete);
   const close = () => setIsOpen(false);

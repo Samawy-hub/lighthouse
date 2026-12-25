@@ -1,11 +1,12 @@
 import React from 'react';
 import { addDays, cairoDay, cairoMinutes } from '../../rules/time.js';
 import { openPerson } from '../route.js';
+import { useModel } from '../useModel.js';
 import Photo from '../parts/Photo.jsx';
 import { StatusPill, ActionPill, StatePill, statusColor } from '../parts/Pill.jsx';
 import Text from '../parts/Text.jsx';
 import { FlagIcon, CalIcon } from '../parts/Icons.jsx';
-import { MessageButton } from '../parts/Compose.jsx';
+import { MessageButton, SkipButton } from '../parts/Compose.jsx';
 import LogLeave from '../parts/LogLeave.jsx';
 import {
   formatHM,
@@ -53,6 +54,33 @@ function subtitleFor(person, today, todayStart) {
   if (person.state === 'off') return 'Day off';
   if (person.state === null || person.timeline === null) return 'Hours not known';
   return 'No start yet';
+}
+
+/** While a rule is on: stops every rule for this person until midnight. */
+function SkipToday({ person, today }) {
+  const { data, settings } = useModel();
+  const { on, seen, unexplained, behind, stuck } = settings.rules;
+  if (!on || ![seen, unexplained, behind, stuck].some((rule) => rule.on)) return null;
+  const isSkipped = data.store.skips.some((skip) => skip.user === person.id && skip.day === today && skip.rule === '');
+  return (
+    <div data-sk={person.id}>
+      <span className="mut">Rules</span>
+      <span className="ln">
+        {isSkipped ? (
+          <span>Skipped today</span>
+        ) : (
+          <SkipButton
+            person={person}
+            className="lk"
+            label={`Skip today for ${person.name}`}
+            onDone={() => document.querySelector(`[data-open="${person.id}"]`)?.focus({ preventScroll: true })}
+          >
+            Skip today
+          </SkipButton>
+        )}
+      </span>
+    </div>
+  );
 }
 
 export default function Card({
@@ -282,6 +310,7 @@ export default function Card({
             )}
           </span>
         </div>
+        {isOff || person.state === 'leave' ? null : <SkipToday person={person} today={today} />}
       </div>
 
       <div className={`ft${person.state === 'none' ? ' two' : ''}`}>

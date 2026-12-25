@@ -26,7 +26,8 @@ function KeySteps() {
 }
 
 function LastRun({ jobs, now }) {
-  const at = Math.max(0, ...jobs.map((job) => job.last_ok ?? 0));
+  // A standing rule that ran says nothing about recording.
+  const at = Math.max(0, ...jobs.filter((job) => !job.name.startsWith('rule:')).map((job) => job.last_ok ?? 0));
   let text = 'No good run yet';
   if (at) {
     const day = cairoDay(at);

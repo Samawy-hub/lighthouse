@@ -90,6 +90,8 @@ or the page. The workspace, the leave list and the services folder are server co
 - The page asks for named data ("timers", "leave"), never for a ClickUp address. The server builds the ClickUp request
   itself and passes the answer through without processing it.
 - Reading stops while the tab is hidden and starts again at once when it is shown.
+  One exception: when Behind or Stuck book is set to "by itself" and its time has come, a hidden tab reads what is due for
+  2 minutes, at most every 5 minutes, so that a message never goes from old data.
 - Every list is read to its last page. (The old code stops at the first 100 leave requests.)
 - Each source stands alone. One failing source never blanks the others.
 - The page keeps the last good data of each source on the device, with its time. It opens on that data, marked as old,
@@ -288,7 +290,7 @@ The owner's choice (D-20). Each rule has a switch, a time and, for the first fou
   whole book lists for them. Stuck services in "Ready to send", "With the client" or "Client replied" are never drafted
   to a member; they belong in the lead's reminder.
 - If the owner switches Behind or Stuck book to "by itself", the page sends them at the rule's time only while it is
-  open, and Settings says so.
+  open, and Settings says so. It sends only from data it has just read; if the reading fails, nothing goes.
 - **Coming messages show first.** From the start of the working day, Today says who a rule may write to and when, with
   `Cancel`.
 - **`Skip today`** on a card stops every rule for that person until midnight, for someone who told the lead privately.

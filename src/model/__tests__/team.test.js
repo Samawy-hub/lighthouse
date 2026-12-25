@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { withDefaults } from '../../rules/settings.js';
 import { dayStart } from '../../rules/time.js';
-import { teamModel } from '../team.js';
+import { booksModel } from '../books.js';
+import { comingMessages, missedRules, preparedMessages, teamModel } from '../team.js';
 
 const HOUR = 3_600_000;
 const MIN = 60_000;
@@ -665,6 +666,276 @@ describe('teamModel', () => {
       const days = (hoursFor) => teamModel({ ...data, hoursFor }, baseSettings(), at('2026-12-25', 12))[0].week.days.length;
       expect(days(['101', '102'])).toBe(6);
       expect(days(['101'])).toBe(5);
+    });
+  });
+});
+
+describe('the standing rules', () => {
+  const SUN = '2026-12-20';
+  const WED = '2026-12-23';
+  const THU = '2026-12-24';
+  const OLD_TRIALS = ['seen', 'unexplained', 'behind', 'stuck'].map((rule) => ({ rule, day: '2026-12-01' }));
+
+  const entry = (user, day, minutes, from = 9 * 60) => ({
+    id: `${user}-${day}-${from}`, user, start: at(day, 0, from), end: at(day, 0, from + minutes), task: null,
+  });
+  const write = (over = {}) => ({
+    id: 'w', kind: 'message', user: '101', taskId: null, rule: null, trial: false, state: 'sent', at: at(WED, 9), ...over,
+  });
+
+  const ruleSettings = (rules = {}, more = {}) => ({
+    ...baseSettings(),
+    ...withDefaults({ people: baseSettings().people, rules: { on: true, ...rules }, ...more }),
+  });
+  const ON = { on: true, mode: 'prepared' };
+
+  /** Everybody worked six hours on each earlier day of the week. `store` is laid over the store. */
+  function setup({ now, rules, more, store = {}, ...data }) {
+    const s = ruleSettings(rules, more);
+    const base = baseData();
+    const worked = ['101', '102'].flatMap((user) => [SUN, '2026-12-21', '2026-12-22', WED].map((day) => entry(user, day, 360)));
+    const all = deepFreeze({
+      ...base,
+      entries: worked.filter((one) => one.end <= now),
+      ...data,
+      store: { ...base.store, trials: OLD_TRIALS, ...store },
+    });
+    const model = [teamModel(all, s, now), booksModel(all, s, now), all, s, now];
+    return {
+      prepared: () => preparedMessages(...model),
+      coming: () => comingMessages(...model),
+      missed: () => missedRules(...model),
+    };
+  }
+
+  const behindBy = (minutes) => [entry('101', SUN, 360), entry('101', '2026-12-21', 360), entry('101', '2026-12-22', 360 - minutes),
+    ...[SUN, '2026-12-21', '2026-12-22'].map((day) => entry('102', day, 360))];
+  const users = (list) => list.map((one) => one.user);
+
+  it('gives nothing with the rules off, or before anything loaded', () => {
+    expect(setup({ now: at(WED, 11), rules: { on: false, behind: ON }, entries: behindBy(300) }).prepared()).toEqual([]);
+    expect(setup({ now: at(WED, 11), entries: behindBy(300) }).prepared()).toEqual([]);
+    const s = ruleSettings({ behind: ON });
+    expect(preparedMessages(null, null, { store: null }, s, at(WED, 11))).toEqual([]);
+    expect(comingMessages(null, null, { store: null }, s, at(WED, 9))).toEqual([]);
+    expect(missedRules(null, null, { store: null }, s, at(WED, 13))).toEqual([]);
+  });
+
+  describe('behind', () => {
+    const run = (now, minutes, over = {}) => setup({ now, rules: { behind: ON }, entries: behindBy(minutes), ...over });
+
+    it('is prepared on Wednesday from 11:00, for more than three hours', () => {
+      const [one, ...others] = run(at(WED, 11), 181).prepared();
+      expect(others).toEqual([]);
+      expect(one).toMatchObject({ rule: 'behind', user: '101' });
+      expect(one.why).toBeUndefined();
+      expect(one.text).toContain('نور');
+      expect(one.text).toContain('٣ ساعات');
+      expect(run(at(WED, 10, 59), 300).prepared()).toEqual([]);
+      expect(run(at(WED, 11), 180).prepared()).toEqual([]);
+      expect(run(at('2026-12-22', 11), 300).prepared()).toEqual([]);
+      expect(users(run(at(WED, 14, 30), 300).prepared())).toEqual(['101']);
+    });
+
+    it('follows the hours of the settings', () => {
+      expect(users(run(at(WED, 11), 120, { rules: { behind: { ...ON, over: 90 } } }).prepared())).toEqual(['101']);
+    });
+
+    it('leaves out who is on leave today, and says nothing without hours or leave', () => {
+      const leave = { id: 'lv', user: '101', type: 'Sick', from: WED, to: WED, state: 'approved', home: false, problem: null };
+      expect(run(at(WED, 11), 300, { leaves: [leave] }).prepared()).toEqual([]);
+      expect(run(at(WED, 11), 300, { leaves: null }).prepared()).toEqual([]);
+      expect(run(at(WED, 11), 300, { entries: null }).prepared()).toEqual([]);
+      expect(run(at(WED, 11), 300, { hoursFor: ['102'] }).prepared()).toEqual([]);
+    });
+
+    it('is not repeated once written, in its trial too', () => {
+      for (const trial of [false, true]) {
+        const store = { writes: [write({ rule: 'behind', trial, at: at(WED, 11, 5) })] };
+        expect(run(at(WED, 11, 30), 300, { store }).prepared()).toEqual([]);
+      }
+      const unsure = { writes: [write({ rule: 'behind', state: 'unknown', at: at(WED, 11, 5) })] };
+      expect(run(at(WED, 11, 30), 300, { store: unsure }).prepared()).toMatchObject([{ user: '101', why: 'unknown' }]);
+    });
+  });
+
+  it('says why somebody may not be written to', () => {
+    const run = (store, over = {}) =>
+      setup({ now: at(WED, 11), rules: { behind: ON }, entries: behindBy(300), store, ...over }).prepared().map((one) => one.why);
+    expect(run({ writes: [write()] })).toEqual(['today']);
+    const two = [SUN, '2026-12-21'].map((day, i) => write({ id: `w${i}`, rule: 'seen', at: at(day, 10, 30) }));
+    expect(run({ writes: two })).toEqual(['week']);
+    expect(run({}, { more: { people: { ...baseSettings().people, '101': { show: true, nameAr: '', form: 'f' } } } })).toEqual(['form']);
+    expect(run({}, { now: at(WED, 15, 1) })).toEqual(['hours']);
+    expect(run({ skips: [{ user: '101', day: WED, rule: 'behind' }] })).toEqual([]);
+    expect(run({ skips: [{ user: '101', day: WED, rule: '' }] })).toEqual([]);
+  });
+
+  describe('stuck', () => {
+    // `in progress` has a limit of three working days, so a book from Sunday passes it on Wednesday.
+    const book = (id, over = {}) => makeTask({ id, name: `Book ${id}`, due: null, ...over });
+    const run = (now, tasks, over = {}) =>
+      setup({
+        now,
+        rules: { stuck: ON },
+        tasks: { digitization: tasks, audiobooks: [], projects: [], covers: [] },
+        since: Object.fromEntries(tasks.map((task) => [task.id, at(SUN, 9)])),
+        ...over,
+      });
+
+    it('is prepared once, on the day the book passes its limit', () => {
+      expect(run(at('2026-12-22', 12), [book('a')]).prepared()).toEqual([]);
+      expect(run(at(WED, 10, 59), [book('a')]).prepared()).toEqual([]);
+      const [one] = run(at(WED, 11), [book('a')]).prepared();
+      expect(one).toMatchObject({ rule: 'stuck', user: '101', books: [{ task: { id: 'a' } }] });
+      expect(one.text).toContain('"Book a"');
+      expect(run(at(THU, 12), [book('a')]).prepared()).toEqual([]);
+    });
+
+    it('is one message for two books of one person', () => {
+      const list = run(at(WED, 11), [book('a'), book('b'), book('c', { assignees: ['102'] })]).prepared();
+      expect(users(list)).toEqual(['101', '102']);
+      expect(list[0].books.map((item) => item.task.id).sort()).toEqual(['a', 'b']);
+      expect(list[0].text).toContain('Book a');
+      expect(list[0].text).toContain('Book b');
+    });
+
+    it('counts a due date that passed today, or on the days off before today', () => {
+      const due = (day, now, since = SUN) =>
+        run(now, [book('a', { due: day, status: 'sample' })], { since: { a: at(since, 9) } }).prepared().length;
+      expect(due(WED, at(WED, 11))).toBe(1);
+      expect(due('2026-12-22', at(WED, 11))).toBe(0);
+      expect(due('2026-12-25', at('2026-12-27', 11))).toBe(1);
+      expect(due(THU, at('2026-12-27', 11))).toBe(0);
+    });
+
+    it('counts a book that became stuck yesterday after 11:00, unless that person was written to then', () => {
+      const tasks = [book('a', { due: '2026-12-22', status: 'sample' })];
+      const since = (h) => ({ since: { a: at('2026-12-22', h) } });
+      expect(run(at(WED, 11), tasks, since(14)).prepared()).toHaveLength(1);
+      expect(run(at(WED, 11), tasks, since(9)).prepared()).toHaveLength(0);
+      const store = { writes: [write({ rule: 'stuck', at: at('2026-12-22', 11, 1) })] };
+      expect(run(at(WED, 11), tasks, { ...since(14), store }).prepared()).toHaveLength(0);
+    });
+
+    it('gives a book of two people to nobody, and leaves out who was skipped or is on leave', () => {
+      const tasks = [book('a', { assignees: ['101', '102'] })];
+      const [one, ...others] = run(at(WED, 11), tasks).prepared();
+      expect(others).toEqual([]);
+      expect(one).toMatchObject({ rule: 'stuck', user: null, text: '', books: [{ people: [{ id: '101' }, { id: '102' }] }] });
+      const store = { skips: [{ user: '101', day: WED, rule: '' }] };
+      expect(run(at(WED, 11), tasks, { store }).prepared()[0].books[0].people).toMatchObject([{ id: '102' }]);
+      const leaves = ['101', '102'].map((user) => (
+        { id: user, user, type: 'Sick', from: WED, to: WED, state: 'approved', home: false, problem: null }));
+      expect(run(at(WED, 11), tasks, { leaves }).prepared()).toEqual([]);
+    });
+
+    it('never goes to a member for a service that waits for us or for the client', () => {
+      const actions = { work: 'Applying Client Feedback', send: 'Ready for Client', client: 'Awaiting Client', reply: 'Client Feedback Received' };
+      const service = (action) => book('v', { listKey: 'covers', listKind: 'services', action, projectId: 'p' });
+      const stuckOn = (action) =>
+        run(at(WED, 11), [], {
+          tasks: {
+            digitization: [], audiobooks: [], covers: [service(action)],
+            projects: [makeTask({ id: 'p', name: 'Project', listKey: 'projects', listKind: 'projects', due: WED })],
+          },
+        }).prepared().length;
+      expect(stuckOn(actions.work)).toBe(1);
+      expect([actions.send, actions.client, actions.reply].map(stuckOn)).toEqual([0, 0, 0]);
+    });
+
+    it('says nothing when a list never loaded', () => {
+      expect(run(at(WED, 11), [book('a')], { tasks: { digitization: [book('a')] } }).prepared()).toEqual([]);
+      expect(run(at(WED, 11), [book('a')], { leaves: null }).prepared()).toEqual([]);
+    });
+  });
+
+  describe('not started, and unexplained days', () => {
+    const waiting = { id: 'lv', user: '101', type: 'Other', from: WED, to: WED, state: 'waiting', home: false, problem: null };
+    const started = [entry('102', WED, 60)];
+
+    it('is prepared from its time when it is not sent by itself, and the two texts take turns', () => {
+      const run = (now, over = {}) => setup({ now, rules: { seen: ON }, entries: started, ...over });
+      expect(run(at(WED, 10, 29)).prepared()).toEqual([]);
+      const [one] = run(at(WED, 10, 30)).prepared();
+      expect(one).toMatchObject({ rule: 'seen', user: '101' });
+      expect(one.text).toContain('لسه ما ظهرتيش');
+      const [again] = run(at(WED, 10, 30), { store: { writes: [write({ rule: 'seen', at: at(SUN, 10, 30) })] } }).prepared();
+      expect(again.text).toContain('فينك النهاردة');
+      expect(run(at(WED, 10, 30), { leaves: [waiting] }).prepared()).toEqual([]);
+      expect(run(at(WED, 10, 30), { leaves: null }).prepared()).toEqual([]);
+      expect(run(at(WED, 10, 30), { running: { '102': null } }).prepared()).toEqual([]);
+      expect(run(at(WED, 10, 30), { rules: { seen: { on: true, mode: 'auto' } } }).prepared()).toEqual([]);
+    });
+
+    it('asks about the working day before, once', () => {
+      const entries = [...[SUN, '2026-12-21', '2026-12-22'].map((day) => entry('102', day, 360)), entry('101', SUN, 360)];
+      const run = (over = {}) => setup({ now: at(WED, 11), rules: { unexplained: ON }, entries, ...over }).prepared();
+      const [one, ...others] = run();
+      expect(others).toEqual([]);
+      expect(one).toMatchObject({ rule: 'unexplained', user: '101' });
+      expect(one.text).toContain('التلات');
+      expect(run({ store: { dismissed: [{ user: '101', day: '2026-12-22' }] } })).toEqual([]);
+      const asked = write({ id: 'rule-unexplained-101-2026-12-22-2026-12-22', rule: 'unexplained', at: at('2026-12-22', 11) });
+      expect(run({ store: { writes: [asked] } })).toEqual([]);
+      expect(run({ leaves: [waiting] })).toEqual([]);
+    });
+  });
+
+  it('gives a person one message, of the first rule in the order', () => {
+    const rules = { seen: ON, behind: ON };
+    const list = setup({ now: at(WED, 11), rules, entries: behindBy(300) }).prepared();
+    expect(list.filter((one) => one.user === '101')).toMatchObject([{ rule: 'seen' }]);
+    const store = { skips: [{ user: '101', day: WED, rule: 'seen' }] };
+    const after = setup({ now: at(WED, 11), rules, entries: behindBy(300), store }).prepared();
+    expect(after.filter((one) => one.user === '101')).toMatchObject([{ rule: 'behind' }]);
+  });
+
+  describe('what is coming', () => {
+    const run = (now, over = {}) => setup({ now, rules: { seen: { on: true, mode: 'auto' } }, entries: [entry('102', WED, 60, 8 * 60)], ...over });
+
+    it('names who has not started, from the start of the working day until 10:30', () => {
+      expect(run(at(WED, 9, 30)).coming()).toEqual([{ rule: 'seen', user: '101', at: 630 }]);
+      expect(run(at(WED, 7, 59)).coming()).toEqual([]);
+      expect(run(at(WED, 10, 30)).coming()).toEqual([]);
+      expect(run(at('2026-12-25', 9, 30)).coming()).toEqual([]);
+      expect(run(at(WED, 9, 30), { leaves: null }).coming()).toEqual([]);
+    });
+
+    it('leaves out who is skipped, already written to, or may not be written to', () => {
+      expect(run(at(WED, 9, 30), { store: { skips: [{ user: '101', day: WED, rule: 'seen' }] } }).coming()).toEqual([]);
+      expect(run(at(WED, 9, 30), { store: { skips: [{ user: '101', day: WED, rule: '' }] } }).coming()).toEqual([]);
+      expect(run(at(WED, 9, 30), { store: { writes: [write()] } }).coming()).toEqual([]);
+    });
+
+    it('names a person once, with the message that goes first', () => {
+      const rules = { seen: ON, behind: { ...ON, at: 610 } };
+      const list = setup({ now: at(WED, 9, 30), rules, entries: behindBy(300) }).coming();
+      expect(list.filter((one) => one.user === '101')).toEqual([{ rule: 'behind', user: '101', at: 610 }]);
+    });
+  });
+
+  describe('a rule that did not run', () => {
+    const seen = { seen: { on: true, mode: 'auto' } };
+    const run = (now, over = {}) => setup({ now, rules: seen, entries: [], ...over }).missed();
+
+    it('is one of the server that is over without a run and without a message', () => {
+      expect(run(at(WED, 11, 15))).toEqual([]);
+      expect(run(at(WED, 11, 16))).toEqual(['seen']);
+      expect(run(at(WED, 13), { store: { jobs: [{ name: 'rule:seen', last_ok: at(WED, 10, 40), last_error: null }] } })).toEqual([]);
+      expect(run(at(WED, 13), { store: { jobs: [{ name: 'rule:seen', last_ok: at(SUN, 10, 40), last_error: 'x' }] } })).toEqual(['seen']);
+      expect(run(at(WED, 13), { store: { writes: [write({ rule: 'seen', at: at(WED, 10, 40) })] } })).toEqual([]);
+      expect(run(at(WED, 13), { store: { trials: [{ rule: 'seen', day: THU }] } })).toEqual([]);
+      expect(run(at(WED, 13), { rules: { seen: ON } })).toEqual([]);
+      expect(run(at(WED, 13), { rules: { reminder: { on: true } }, store: { trials: [{ rule: 'reminder', day: SUN }] } })).toEqual(['reminder']);
+    });
+
+    it('is one of the page only when it had somebody to write to', () => {
+      const auto = { behind: { on: true, mode: 'auto' } };
+      expect(run(at(WED, 11, 46), { rules: auto, entries: behindBy(300) })).toEqual(['behind']);
+      expect(run(at(WED, 11, 46), { rules: auto, entries: behindBy(60) })).toEqual([]);
+      expect(run(at(WED, 11, 45), { rules: auto, entries: behindBy(300) })).toEqual([]);
+      expect(setup({ now: at(WED, 11, 46), rules: auto, entries: behindBy(300) }).prepared()).toEqual([]);
     });
   });
 });

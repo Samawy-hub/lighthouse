@@ -92,6 +92,14 @@ describe('outbox', () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
+    it('gives back why the server refused a rule message', async () => {
+      const refused = new ApiError('refused', { status: 400, body: { error: { code: 'refused', why: 'not_needed' } } });
+      const { outbox } = openTab(storage, vi.fn(async () => { throw refused; }));
+      outbox.sendNow(outbox.queue(message()));
+      await pass(0);
+      expect(outbox.snapshot().results).toMatchObject([{ state: 'failed', code: 'refused', why: 'not_needed' }]);
+    });
+
     it('gives an ID the server accepts', () => {
       const id = openTab(storage).outbox.queue(message());
       expect(id).toMatch(/^[A-Za-z0-9_-]{8,80}$/);

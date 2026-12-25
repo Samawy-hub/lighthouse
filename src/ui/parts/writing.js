@@ -2,7 +2,9 @@
 
 import { cairoDay } from '../../rules/time.js';
 import { messageFor, seenVariant } from '../../rules/messages.js';
+import { ruleSubject } from '../../rules/standing.js';
 import { queue, useOutbox } from '../../data/outbox.js';
+import { readEvery } from '../../data/sources.js';
 import { useModel } from '../useModel.js';
 import { dropDraft, readDraft } from '../person/draft.js';
 import { pickTrouble } from './Notes.jsx';
@@ -78,6 +80,92 @@ export function messageAction(person, text, after = {}) {
   };
 }
 
+// The standing rules
+
+export const RULE_NAMES = {
+  seen: 'Not started',
+  unexplained: 'Unexplained day',
+  behind: 'Behind',
+  stuck: 'Stuck',
+  reminder: 'Waiting for you',
+};
+
+/** Behind and Stuck need the page's books and hours, so by itself only an open page sends them. */
+export const PAGE_RULES = ['behind', 'stuck'];
+
+/** Why a rule's message does not go: `why` of the server's refusal, of mayWrite, or what became of it today. */
+export const RULE_REASONS = {
+  today: 'Already written to today.',
+  week: 'Two messages this week. Better to talk in person.',
+  form: 'Needs an Arabic name and form.',
+  hours: 'Rules write between 10:00 and 15:00.',
+  skipped: 'Skipped today.',
+  day: 'This message is from another day.',
+  hidden: 'This person is hidden in Settings.',
+  off: 'This rule is switched off, or it is not its time.',
+  missed: 'More than 45 minutes late, so it is skipped.',
+  asked: 'This day was already asked about.',
+  dismissed: 'This day was dismissed.',
+  not_needed: 'Not needed any more: there are hours or leave now.',
+  unknown: 'Not sure it was sent. It will not be sent again.',
+  failed: 'It was not sent today.',
+};
+
+const HOURS = ['today', 'older', 'timers', 'leave'];
+const RULE_SOURCES = {
+  seen: ['today', 'timers', 'leave'],
+  unexplained: HOURS,
+  behind: HOURS,
+  stuck: ['books', 'services', 'leave'],
+};
+const NOT_LOADED = {
+  store: "Settings didn't load.",
+  members: "People didn't load.",
+  today: "Today's hours didn't load.",
+  older: "Earlier hours didn't load.",
+  timers: "Running timers didn't load.",
+  leave: "Leave didn't load.",
+  books: "Books didn't load.",
+  services: "Services didn't load.",
+};
+
+const LATE_MS = 3 * 60_000;
+const sourcesOf = (rule) => ['store', 'members', ...RULE_SOURCES[rule]];
+
+/** Whether all that a rule rests on is as new as the page keeps it. Nothing goes by itself without this. */
+export function isRuleDataRecent(rule, status, now) {
+  return sourcesOf(rule).every((name) => {
+    const { state, at } = status?.[name] ?? {};
+    return state === 'ok' && at !== null && at <= now && now - at <= readEvery(name) + LATE_MS;
+  });
+}
+
+/** Null when all that a rule rests on was read today. Otherwise which part failed, or '' while it is still being read. */
+export function ruleTrouble(rule, status, now) {
+  const names = sourcesOf(rule);
+  const failed = names.find((name) => status?.[name]?.state === 'failed');
+  if (failed) return NOT_LOADED[failed];
+  const isRead = (name) => status?.[name]?.state === 'ok' && cairoDay(status[name].at) === cairoDay(now);
+  return names.every(isRead) ? null : '';
+}
+
+/** On a rule's first day the server sends to the lead, not to the member. */
+export function isTrialDay(rule, store, now) {
+  return Boolean(store?.trials?.some((row) => row.rule === rule && row.day === cairoDay(now)));
+}
+
+export function ruleAction(person, rule, text, { store, settings, now }, after = {}) {
+  const day = cairoDay(now);
+  const action = messageAction(person, text, { trial: isTrialDay(rule, store, now), ...after });
+  return { ...action, body: { ...action.body, rule: { name: rule, day, subject: ruleSubject(rule, day, settings) } } };
+}
+
+/** This page's own message of the rule to the person today, on its way or answered, or null. */
+export function lastRuleMessage(outbox, rule, user, now) {
+  const isIt = ({ body }) => body.user === user && body.rule?.name === rule && body.rule.day === cairoDay(now);
+  return outbox.waiting.find(isIt) ?? outbox.results.findLast(isIt) ?? null;
+}
+
 let isFromKeyboard = false;
 
 /** Queues what a press asked for. After a press with the keyboard, the toast takes the focus. */
@@ -92,7 +180,7 @@ export function takeKeyboardPress() {
   return was;
 }
 
-/** The last message to a person, or about a book: {state: 'waiting' | 'sent' | 'unknown', at?}, or null. Today's only. */
+/** The last message to a person, or about a book: {state: 'waiting' | 'sent' | 'unknown', at?, trial?}, or null. Today's only. */
 export function lastMessage(outbox, { person = null, book = null }, now) {
   const isIt = ({ kind, after }) =>
     kind === 'message' && (after?.book ?? null) === book && (person === null || after?.person === person);
@@ -100,7 +188,7 @@ export function lastMessage(outbox, { person = null, book = null }, now) {
   const last = outbox.results.findLast(
     (result) => isIt(result) && result.state !== 'failed' && cairoDay(result.at) === cairoDay(now),
   );
-  return last ? { state: last.state, at: last.at } : null;
+  return last ? { state: last.state, at: last.at, trial: Boolean(last.after?.trial) } : null;
 }
 
 /** What a result changes on the device. A draft typed after the press stays. */

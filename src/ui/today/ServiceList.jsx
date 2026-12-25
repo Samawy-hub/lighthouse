@@ -48,7 +48,7 @@ export function recordingStaleInfo(data, settings, now) {
       j.name.startsWith('actions:') &&
       serviceKeys.has(j.name.slice('actions:'.length)),
   );
-  const relevant = actionJobs.length > 0 ? actionJobs : jobs;
+  const relevant = actionJobs.length > 0 ? actionJobs : jobs.filter((j) => !String(j?.name).startsWith('rule:'));
   const okTimes = relevant
     .map((j) => j?.last_ok)
     .filter((t) => typeof t === 'number' && Number.isFinite(t));
