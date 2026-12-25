@@ -447,3 +447,62 @@ export function teamModel(data, settings, now) {
     };
   });
 }
+
+export function lastWeekModel(data, settings, now) {
+  if (!data || !Array.isArray(data.members) || !Array.isArray(data.entries)) return null;
+
+  const s = settings || DEFAULT_SETTINGS;
+  const today = cairoDay(now);
+  const shown = selectShownMembers(data.members, s);
+  const runningLoaded = data.running != null && typeof data.running === 'object';
+  const leavesLoaded = Array.isArray(data.leaves);
+
+  const allMerged = [];
+  for (const person of shown) {
+    const runEntry = runningLoaded ? (data.running[person.id] ?? null) : null;
+    for (const entry of mergeUserEntries(data.entries, runEntry, person.id)) {
+      allMerged.push(entry);
+    }
+  }
+
+  const doneByUser = minutesByDay(allMerged, now);
+
+  const lastWeekFirstDay = addDays(weekStart(today), -7);
+  const allLastWeekDays = eachDay(lastWeekFirstDay, addDays(lastWeekFirstDay, 6));
+  const workDaySet = new Set(s.hours.workDays);
+  const visibleDays = allLastWeekDays.filter(
+    (day) =>
+      workDaySet.has(weekday(day)) ||
+      shown.some((p) => (doneByUser[p.id]?.[day] || 0) > 0),
+  );
+
+  return shown.map((person) => {
+    const userDone = doneByUser[person.id] || {};
+    const leaveDays = leavesLoaded ? leaveDaysOf(person.id, data.leaves, s) : null;
+
+    let done = 0;
+    for (const day of allLastWeekDays) {
+      done += userDone[day] || 0;
+    }
+
+    const target = leavesLoaded ? weekTarget(lastWeekFirstDay, leaveDays, s) : null;
+    const shortfall = target != null ? target - done : null;
+
+    return {
+      id: person.id,
+      name: person.name,
+      first: person.first,
+      photo: person.photo,
+      week: {
+        done,
+        target,
+        behind: shortfall != null ? (shortfall >= 60 ? shortfall : 0) : null,
+        days: visibleDays.map((day) => ({
+          day,
+          minutes: userDone[day] || 0,
+          leave: leaveDays ? (leaveDays.get(day) ?? null) : null,
+        })),
+      },
+    };
+  });
+}

@@ -63,7 +63,7 @@ test.describe('new shell', () => {
 
     await page.click('header .tabs a[href="/week"]');
     await expect(page).toHaveURL(/\/week$/);
-    await expect(page.locator('#app h2')).toHaveText('Week');
+    await expect(page.locator('#app h2')).toContainText('This week');
     await expect(page.locator('header .tabs a[href="/week"]')).toHaveAttribute('aria-current', 'page');
 
     await page.click('header .tabs a[href="/leaves"]');
