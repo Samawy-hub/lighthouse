@@ -189,6 +189,76 @@ test('a failed or empty refetch keeps the good keys', async () => {
   assert.equal(source.calls, 3);
 });
 
+test('only keys meant for checking RS256 signatures are kept', async () => {
+  const good = await sign({});
+  const { use, alg, key_ops, ...plain } = jwk;
+  const usable = [plain, { ...plain, use: 'sig' }, { ...plain, alg: 'RS256' }, { ...plain, key_ops: ['sign', 'verify'] }];
+  for (const key of usable) {
+    resetKeys();
+    assert.equal((await check(good, NOW, keySource(null, key))).ok, true, JSON.stringify(Object.keys(key)));
+  }
+
+  const useless = [
+    { kty: 'EC' }, { kid: undefined }, { kid: 7 }, { n: undefined }, { n: 7 }, { e: undefined }, { e: '' },
+    { use: 'enc' }, { use: null }, { alg: 'RS512' }, { alg: null }, { key_ops: ['encrypt'] }, { key_ops: [] }, { key_ops: 'verify' },
+  ];
+  const unknown = await sign({}, { header: { kid: 'k2' } });
+  for (const changes of useless) {
+    resetKeys();
+    const source = keySource();
+    await check(good, NOW, source);
+    source.keys = [{ ...plain, ...changes }];
+    assert.deepEqual(await check(unknown, NOW, source), REFUSED);
+    assert.equal(source.calls, 2);
+    assert.equal((await check(good, NOW, source)).ok, true, `good keys stay after ${JSON.stringify(changes)}`);
+    assert.equal(source.calls, 2);
+  }
+});
+
+test('an answer that is not a list keeps the good keys', async () => {
+  const good = await sign({});
+  const unknown = await sign({}, { header: { kid: 'k2' } });
+  for (const keys of [undefined, null, 'keys', {}, { filter: () => [otherJwk] }]) {
+    resetKeys();
+    const source = keySource();
+    await check(good, NOW, source);
+    source.keys = keys;
+    assert.deepEqual(await check(unknown, NOW, source), REFUSED);
+    assert.equal((await check(good, NOW, source)).ok, true);
+  }
+});
+
+test('after a failed refetch the next try is allowed after 5 s, after a good one after 60 s', async () => {
+  const source = keySource();
+  const rotated = await sign({}, { header: { kid: 'k2' }, key: otherPair.privateKey });
+  const unknown = await sign({}, { header: { kid: 'k3' } });
+  await check(await sign({}), NOW, source);
+  source.fails = true;
+  assert.deepEqual(await check(rotated, NOW, source), REFUSED);
+  assert.equal(source.calls, 2);
+
+  source.fails = false;
+  source.keys = [jwk, otherJwk];
+  assert.deepEqual(await check(rotated, NOW + 4_999, source), REFUSED);
+  assert.equal(source.calls, 2);
+  assert.equal((await check(rotated, NOW + 5_000, source)).ok, true);
+  assert.equal(source.calls, 3);
+
+  await check(unknown, NOW + 64_999, source);
+  assert.equal(source.calls, 3);
+  await check(unknown, NOW + 65_000, source);
+  assert.equal(source.calls, 4);
+});
+
+test('one request with an unknown kid never fetches the keys twice', async () => {
+  const source = keySource();
+  const unknown = await sign({ exp: NOW / 1000 + 9000 }, { header: { kid: 'k2' } });
+  assert.deepEqual(await check(unknown, NOW, source), REFUSED);
+  assert.equal(source.calls, 1, 'cold start');
+  assert.deepEqual(await check(unknown, NOW + HOUR, source), REFUSED);
+  assert.equal(source.calls, 2, 'the hour is over');
+});
+
 test('verifyAccess on its own is closed when a secret is missing', async () => {
   for (const aud of [undefined, '']) {
     const token = await sign({ aud });
@@ -245,6 +315,26 @@ test('keys that Access does not give leave the router closed', async () => {
   await assertError(await worker.fetch(request(await signNow()), env), 403, 'refused');
   globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
   await assertError(await worker.fetch(request(await signNow()), env), 403, 'refused');
+});
+
+test('the fetch of the keys gives up after 5 s', async (t) => {
+  const token = await signNow();
+  const timer = new AbortController();
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => timer.signal);
+  globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+    assert.equal(init?.signal, timer.signal);
+    timer.signal.addEventListener('abort', () => reject(timer.signal.reason));
+    timer.abort();
+  });
+  await assertError(await worker.fetch(request(token), env), 403, 'refused');
+  assert.deepEqual(timeout.mock.calls.map((call) => call.arguments), [[5000]]);
+});
+
+test('the body of a refused key answer is cancelled', async () => {
+  let cancelled = 0;
+  globalThis.fetch = async () => new Response(new ReadableStream({ cancel() { cancelled++; } }), { status: 503 });
+  await assertError(await worker.fetch(request(await signNow()), env), 403, 'refused');
+  assert.equal(cancelled, 1);
 });
 
 test('a missing, blank or malformed Access secret answers not_set_up', async () => {
