@@ -1,0 +1,1117 @@
+import { cairoDay, addDays, weekStart } from '../rules/time.js';
+import { withDefaults } from '../rules/settings.js';
+import { openStatuses } from '../rules/stuck.js';
+import { ApiError } from './api.js';
+import { toEntry, toTask, toLeave, toMember } from './normalize.js';
+
+const SOURCE_NAMES = [
+  'timers',
+  'today',
+  'older',
+  'books',
+  'services',
+  'projects',
+  'leave',
+  'home',
+  'members',
+  'store',
+];
+
+const LIST_KINDS = ['books', 'services', 'projects', 'leave', 'home'];
+const TASK_KINDS = ['books', 'services', 'projects'];
+
+const INTERVALS = {
+  timers: 30_000,
+  today: 30_000,
+  store: 60_000,
+  changes: 60_000,
+  older: 3_600_000,
+  books: 3_600_000,
+  services: 3_600_000,
+  projects: 3_600_000,
+  leave: 3_600_000,
+  home: 3_600_000,
+  members: 3_600_000,
+};
+
+const MAX_IN_FLIGHT = 4;
+const MAX_BACKOFF_MS = 300_000;
+const CHANGES_LOOKBACK_MS = 5 * 60_000;
+const CHANGES_MAX_WINDOW_MS = 2 * 3_600_000;
+const SINCE_BATCH_SIZE = 100;
+const MAX_PAGES = 1000;
+
+class CancelledError extends Error {
+  constructor() {
+    super('cancelled');
+    this.name = 'CancelledError';
+  }
+}
+
+function normStatus(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function shouldKeepBookTask(task, list, listStatuses) {
+  const taskStatus = normStatus(task?.status);
+  const known = Array.isArray(listStatuses) ? listStatuses : [];
+  const knownNames = new Set(known.map((s) => normStatus(s?.status)).filter(Boolean));
+
+  if (knownNames.has(taskStatus)) {
+    const openSet = new Set(openStatuses(known, list?.waiting).map(normStatus));
+    return openSet.has(taskStatus);
+  }
+
+  return openStatuses([{ status: task?.status, type: task?.statusType }], list?.waiting).length > 0;
+}
+
+function mergeEntries(olderList, todayList) {
+  const byId = new Map();
+  for (const e of olderList || []) {
+    if (e && e.id) byId.set(e.id, e);
+  }
+  for (const e of todayList || []) {
+    if (e && e.id) byId.set(e.id, e);
+  }
+  return [...byId.values()];
+}
+
+function toMs(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function dedupeByLatestUpdate(rawTasks) {
+  const latestById = new Map();
+  for (const raw of rawTasks) {
+    const id = raw?.id != null ? String(raw.id) : null;
+    if (!id) continue;
+    const prev = latestById.get(id);
+    if (!prev) {
+      latestById.set(id, raw);
+    } else {
+      const prevUpd = toMs(prev.date_updated) ?? -Infinity;
+      const nextUpd = toMs(raw.date_updated) ?? -Infinity;
+      if (nextUpd >= prevUpd) latestById.set(id, raw);
+    }
+  }
+  return [...latestById.values()];
+}
+
+function extractMembers(raw, teamId) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.teams)) {
+    throw new ApiError('clickup_down');
+  }
+  const team =
+    teamId != null
+      ? raw.teams.find((t) => t && String(t.id) === String(teamId))
+      : raw.teams[0];
+  if (!team || !Array.isArray(team.members)) {
+    throw new ApiError('clickup_down');
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of team.members) {
+    const m = toMember(item);
+    if (m && !seen.has(m.id)) {
+      seen.add(m.id);
+      out.push(m);
+    }
+  }
+  return out;
+}
+
+function normalizeStorePayload(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    ...raw,
+    settings: withDefaults(raw.settings),
+  };
+}
+
+export function createSources({
+  api,
+  device,
+  now = () => Date.now(),
+  setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimer = (id) => globalThis.clearTimeout(id),
+  onChange = () => {},
+  isVisible = () => (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'),
+  random: _random,
+}) {
+  let started = false;
+  let visible = Boolean(isVisible());
+  let gen = 0;
+  let hydrated = false;
+  let storeBootstrapped = false;
+
+  let signedOut = false;
+  let keyRefused = false;
+  let slowDownUntil = 0;
+  let lastChangesAt = null;
+  let tickTimerId = null;
+
+  // Normalized in-memory state (null = never loaded)
+  let storeData = null;
+  let membersData = null;
+  let runningData = null;
+  let todayEntries = null;
+  let todayEntriesDay = null;
+  let olderEntries = null;
+  let tasksByKind = { books: {}, services: {}, projects: {} };
+  let leavesByKind = { leave: null, home: null };
+  let leaveUpdatedAt = new Map();
+  let sinceData = {};
+  let listsData = {};
+
+  const status = {};
+  for (const name of SOURCE_NAMES) {
+    status[name] = { at: null, state: 'loading', code: null };
+  }
+
+  const fullReadOk = {
+    books: false,
+    services: false,
+    projects: false,
+    leave: false,
+    home: false,
+  };
+
+  const nextDue = {};
+  const failures = {};
+  const active = new Map();
+
+  // Concurrency pool (never more than MAX_IN_FLIGHT requests in flight)
+  let inFlight = 0;
+  const waitQueue = [];
+
+  function buildTasksMap() {
+    return {
+      ...tasksByKind.books,
+      ...tasksByKind.services,
+      ...tasksByKind.projects,
+    };
+  }
+
+  function buildSnapshot() {
+    const statusCopy = {};
+    for (const name of SOURCE_NAMES) {
+      statusCopy[name] = { ...status[name] };
+    }
+    return {
+      data: {
+        members: membersData !== null ? [...membersData] : null,
+        running: runningData !== null ? { ...runningData } : null,
+        entries:
+          todayEntries !== null && olderEntries !== null
+            ? mergeEntries(olderEntries, todayEntries)
+            : null,
+        tasks: buildTasksMap(),
+        leaves:
+          leavesByKind.leave !== null
+            ? [...leavesByKind.leave, ...(leavesByKind.home || [])]
+            : null,
+        since: { ...sinceData },
+        store: storeData,
+        lists: { ...listsData },
+      },
+      status: statusCopy,
+      signedOut,
+    };
+  }
+
+  let currentSnapshot = buildSnapshot();
+
+  function emit() {
+    currentSnapshot = buildSnapshot();
+    onChange(currentSnapshot);
+  }
+
+  function clearTick() {
+    if (tickTimerId != null) {
+      clearTimer(tickTimerId);
+      tickTimerId = null;
+    }
+  }
+
+  function canRunRequest(myGen, isClickUp) {
+    if (!started || myGen !== gen || !visible || signedOut) return false;
+    if (now() < slowDownUntil) return false;
+    if (isClickUp && keyRefused) return false;
+    return true;
+  }
+
+  function drainQueue() {
+    while (waitQueue.length > 0) {
+      const head = waitQueue[0];
+      if (!canRunRequest(head.myGen, head.isClickUp)) {
+        waitQueue.shift();
+        head.reject(new CancelledError());
+        continue;
+      }
+      if (inFlight >= MAX_IN_FLIGHT) break;
+      waitQueue.shift();
+      inFlight += 1;
+      head.resolve();
+    }
+  }
+
+  async function runRequest(myGen, isClickUp, fn) {
+    if (!canRunRequest(myGen, isClickUp)) throw new CancelledError();
+    await new Promise((resolve, reject) => {
+      waitQueue.push({ myGen, isClickUp, resolve, reject });
+      drainQueue();
+    });
+    try {
+      return await fn();
+    } catch (err) {
+      const code = err?.code;
+      if (code === 'signed_out') {
+        signedOut = true;
+        clearTick();
+      } else if (code === 'key_refused' && isClickUp) {
+        keyRefused = true;
+      } else if (code === 'slow_down') {
+        const secs = Number(err?.retryAfter);
+        const waitMs = (Number.isFinite(secs) && secs > 0 ? secs : 60) * 1000;
+        slowDownUntil = Math.max(slowDownUntil, now() + waitMs);
+        clearTick();
+      }
+      throw err;
+    } finally {
+      inFlight = Math.max(0, inFlight - 1);
+      drainQueue();
+    }
+  }
+
+  async function safeSave(name, data, at) {
+    if (!device || typeof device.saveSource !== 'function') return;
+    try {
+      await device.saveSource(name, data, at);
+    } catch {
+      // Storage errors must never break live reads.
+    }
+  }
+
+  function monitoredUsers() {
+    const people = storeData?.settings?.people || {};
+    const shown = Object.entries(people)
+      .filter(([, cfg]) => Boolean(cfg && cfg.show))
+      .map(([id]) => String(id));
+    if (Array.isArray(membersData) && membersData.length > 0) {
+      const known = new Set(membersData.map((m) => m.id));
+      return shown.filter((id) => known.has(id));
+    }
+    return shown;
+  }
+
+  function listsOfKind(kind) {
+    const lists = storeData?.config?.lists;
+    if (!Array.isArray(lists)) return [];
+    return lists.filter((l) => l && l.kind === kind);
+  }
+
+  function loggedLeaveSet() {
+    const ids = storeData?.loggedLeaveIds;
+    return new Set(Array.isArray(ids) ? ids.map(String) : []);
+  }
+
+  function refreshLoggedHereFlags() {
+    const logged = loggedLeaveSet();
+    for (const kind of ['leave', 'home']) {
+      if (Array.isArray(leavesByKind[kind])) {
+        leavesByKind[kind] = leavesByKind[kind].map((lv) => ({
+          ...lv,
+          loggedHere: logged.has(lv.id),
+        }));
+      }
+    }
+  }
+
+  function rolloverDayIfNeeded(t) {
+    const currentDay = cairoDay(t);
+    if (todayEntries === null || todayEntriesDay === null || todayEntriesDay === currentDay) {
+      return;
+    }
+    if (olderEntries !== null) {
+      olderEntries = mergeEntries(olderEntries, todayEntries);
+    }
+    todayEntries = [];
+    todayEntriesDay = currentDay;
+    if (storeBootstrapped) {
+      nextDue.older = t;
+      nextDue.today = Math.min(nextDue.today ?? t, t);
+    }
+    emit();
+  }
+
+  async function fetchListStatuses(myGen, listKey) {
+    const rawList = await runRequest(myGen, true, () => api.read('list', { key: listKey }));
+    if (!rawList || typeof rawList !== 'object' || !Array.isArray(rawList.statuses)) {
+      throw new ApiError('clickup_down');
+    }
+    const listAt = now();
+    const statuses = rawList.statuses.map((s) => ({
+      status: typeof s?.status === 'string' ? s.status : '',
+      color: typeof s?.color === 'string' ? s.color : '',
+      type: typeof s?.type === 'string' ? s.type : '',
+    }));
+    return { statuses, at: listAt };
+  }
+
+  async function fetchPaged(myGen, fetchPage) {
+    const collected = [];
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const res = await runRequest(myGen, true, () => fetchPage(page));
+      if (!res || typeof res !== 'object' || !Array.isArray(res.tasks)) {
+        throw new ApiError('clickup_down');
+      }
+      const items = res.tasks;
+      if (items.length === 0) break;
+      collected.push(...items);
+      if (res.last_page === true) break;
+    }
+    return collected;
+  }
+
+  async function fetchSinceForIds(myGen, ids) {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (unique.length === 0) return;
+    let changed = false;
+    for (let i = 0; i < unique.length; i += SINCE_BATCH_SIZE) {
+      const batch = unique.slice(i, i + SINCE_BATCH_SIZE);
+      const res = await runRequest(myGen, true, () =>
+        api.read('since', { ids: batch.join(',') }),
+      );
+      if (!started || myGen !== gen) return;
+      if (res && typeof res === 'object') {
+        for (const [taskId, info] of Object.entries(res)) {
+          const ms = toMs(info?.current_status?.total_time?.since);
+          if (ms != null) {
+            sinceData[String(taskId)] = ms;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) {
+      await safeSave('since', sinceData, now());
+      emit();
+    }
+  }
+
+  function enableDependentSources(t) {
+    if (storeBootstrapped) return;
+    storeBootstrapped = true;
+    for (const job of ['timers', 'today', 'older', 'books', 'services', 'projects', 'leave', 'home']) {
+      if (nextDue[job] == null) nextDue[job] = t;
+    }
+    lastChangesAt = t;
+    nextDue.changes = t + INTERVALS.changes;
+  }
+
+  async function runStore(myGen) {
+    const raw = await runRequest(myGen, false, () => api.store());
+    if (!started || myGen !== gen) return;
+    const at = now();
+    storeData = normalizeStorePayload(raw);
+    refreshLoggedHereFlags();
+    status.store = { at, state: 'ok', code: null };
+    failures.store = 0;
+    nextDue.store = at + INTERVALS.store;
+    enableDependentSources(at);
+    await safeSave('store', storeData, at);
+    emit();
+  }
+
+  async function runMembers(myGen) {
+    const raw = await runRequest(myGen, true, () => api.read('members'));
+    if (!started || myGen !== gen) return;
+    const parsed = extractMembers(raw, storeData?.config?.team);
+    const at = now();
+    membersData = parsed;
+    status.members = { at, state: 'ok', code: null };
+    failures.members = 0;
+    nextDue.members = at + INTERVALS.members;
+    await safeSave('members', membersData, at);
+    emit();
+  }
+
+  async function runTimers(myGen) {
+    const users = monitoredUsers();
+    const nextRunning = {};
+    if (users.length > 0) {
+      const results = await Promise.all(
+        users.map(async (user) => {
+          const raw = await runRequest(myGen, true, () => api.read('timer', { user }));
+          if (!raw || typeof raw !== 'object' || !Object.prototype.hasOwnProperty.call(raw, 'data')) {
+            throw new ApiError('clickup_down');
+          }
+          let entry = null;
+          if (raw.data !== null) {
+            if (typeof raw.data !== 'object') throw new ApiError('clickup_down');
+            entry = raw.data.id != null ? toEntry(raw.data) : null;
+            if (entry) entry.end = null;
+          }
+          return [user, entry];
+        }),
+      );
+      if (!started || myGen !== gen) return;
+      for (const [user, entry] of results) nextRunning[user] = entry;
+    }
+    const at = now();
+    runningData = nextRunning;
+    status.timers = { at, state: 'ok', code: null };
+    failures.timers = 0;
+    nextDue.timers = at + INTERVALS.timers;
+    await safeSave('timers', runningData, at);
+    emit();
+  }
+
+  async function runToday(myGen) {
+    const users = monitoredUsers();
+    const todayDay = cairoDay(now());
+    let entries = [];
+    if (users.length > 0) {
+      const raw = await runRequest(myGen, true, () =>
+        api.read('entries', { from: todayDay, to: todayDay, users: users.join(',') }),
+      );
+      if (!started || myGen !== gen) return;
+      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.data)) {
+        throw new ApiError('clickup_down');
+      }
+      entries = raw.data
+        .filter((item) => item && !(toMs(item.duration) != null && toMs(item.duration) < 0))
+        .map((item) => toEntry(item))
+        .filter((e) => e && e.end != null);
+    }
+    const at = now();
+    const endDay = cairoDay(at);
+    rolloverDayIfNeeded(at);
+    if (todayDay !== endDay) {
+      if (olderEntries !== null) olderEntries = mergeEntries(olderEntries, entries);
+      todayEntries = [];
+      todayEntriesDay = endDay;
+      nextDue.older = at;
+      nextDue.today = at;
+    } else {
+      todayEntries = entries;
+      todayEntriesDay = endDay;
+      nextDue.today = at + INTERVALS.today;
+    }
+    status.today = { at, state: 'ok', code: null };
+    failures.today = 0;
+    await safeSave('today', todayEntries, at);
+    emit();
+  }
+
+  async function runOlder(myGen) {
+    const users = monitoredUsers();
+    let entries = [];
+    if (users.length > 0) {
+      const todayDay = cairoDay(now());
+      const from = addDays(weekStart(todayDay), -7);
+      const to = addDays(todayDay, -1);
+      const raw = await runRequest(myGen, true, () =>
+        api.read('entries', { from, to, users: users.join(',') }),
+      );
+      if (!started || myGen !== gen) return;
+      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.data)) {
+        throw new ApiError('clickup_down');
+      }
+      entries = raw.data
+        .filter((item) => item && !(toMs(item.duration) != null && toMs(item.duration) < 0))
+        .map((item) => toEntry(item))
+        .filter((e) => e && e.end != null);
+    }
+    const at = now();
+    olderEntries = entries;
+    status.older = { at, state: 'ok', code: null };
+    failures.older = 0;
+    nextDue.older = at + INTERVALS.older;
+    await safeSave('older', olderEntries, at);
+    emit();
+  }
+
+  async function runBooks(myGen) {
+    const lists = listsOfKind('books');
+    const fields = storeData?.config?.fields || {};
+    const nextBooks = {};
+    const nextLists = {};
+
+    for (const list of lists) {
+      const listMeta = await fetchListStatuses(myGen, list.key);
+      if (!started || myGen !== gen) return;
+      nextLists[list.key] = listMeta;
+
+      const openNames = openStatuses(listMeta.statuses, list.waiting);
+      let rawTasks = [];
+      if (listMeta.statuses.length === 0 || openNames.length > 0) {
+        rawTasks = await fetchPaged(myGen, (page) =>
+          openNames.length > 0
+            ? api.read('tasks', { key: list.key, page, status: openNames })
+            : api.read('tasks', { key: list.key, page }),
+        );
+      }
+      if (!started || myGen !== gen) return;
+
+      nextBooks[list.key] = rawTasks
+        .map((raw) => toTask(raw, list.key, fields, 'books'))
+        .filter((t) => shouldKeepBookTask(t, list, listMeta.statuses));
+    }
+
+    const prevById = new Map();
+    for (const arr of Object.values(tasksByKind.books)) {
+      for (const t of arr) prevById.set(t.id, t);
+    }
+
+    const liveBookIds = new Set();
+    const needSince = [];
+    for (const arr of Object.values(nextBooks)) {
+      for (const t of arr) {
+        liveBookIds.add(t.id);
+        const prev = prevById.get(t.id);
+        if (sinceData[t.id] == null || (prev && prev.status !== t.status)) {
+          needSince.push(t.id);
+        }
+      }
+    }
+    for (const id of Object.keys(sinceData)) {
+      if (!liveBookIds.has(id)) delete sinceData[id];
+    }
+
+    const at = now();
+    tasksByKind.books = nextBooks;
+    listsData = { ...listsData, ...nextLists };
+    fullReadOk.books = true;
+    status.books = { at, state: 'ok', code: null };
+    failures.books = 0;
+    nextDue.books = at + INTERVALS.books;
+    await safeSave('books', tasksByKind.books, at);
+    await safeSave('lists', listsData, at);
+    emit();
+
+    if (needSince.length > 0) {
+      try {
+        await fetchSinceForIds(myGen, needSince);
+      } catch (err) {
+        if (!(err instanceof CancelledError)) {
+          emit();
+        }
+      }
+    }
+  }
+
+  async function runTaskKind(myGen, kind) {
+    const lists = listsOfKind(kind);
+    const fields = storeData?.config?.fields || {};
+    const nextMap = {};
+    const nextLists = {};
+
+    for (const list of lists) {
+      const listMeta = await fetchListStatuses(myGen, list.key);
+      if (!started || myGen !== gen) return;
+      nextLists[list.key] = listMeta;
+
+      const rawTasks = await fetchPaged(myGen, (page) =>
+        api.read('tasks', { key: list.key, page }),
+      );
+      if (!started || myGen !== gen) return;
+      nextMap[list.key] = rawTasks
+        .map((raw) => toTask(raw, list.key, fields, kind))
+        .filter((t) => t.statusType.toLowerCase() !== 'closed');
+    }
+
+    const at = now();
+    tasksByKind[kind] = nextMap;
+    listsData = { ...listsData, ...nextLists };
+    fullReadOk[kind] = true;
+    status[kind] = { at, state: 'ok', code: null };
+    failures[kind] = 0;
+    nextDue[kind] = at + INTERVALS[kind];
+    await safeSave(kind, tasksByKind[kind], at);
+    await safeSave('lists', listsData, at);
+    emit();
+  }
+
+  async function runLeaveKind(myGen, kind) {
+    const lists = listsOfKind(kind);
+    const fields = storeData?.config?.fields || {};
+    const logged = loggedLeaveSet();
+    const collected = [];
+    const updatedMap = new Map();
+
+    for (const list of lists) {
+      const rawTasks = await fetchPaged(myGen, (page) =>
+        api.read('tasks', { key: list.key, page }),
+      );
+      if (!started || myGen !== gen) return;
+      for (const raw of dedupeByLatestUpdate(rawTasks)) {
+        const id = raw?.id != null ? String(raw.id) : '';
+        const upd = toMs(raw?.date_updated);
+        if (id && upd != null) updatedMap.set(id, upd);
+        collected.push(
+          ...toLeave(raw, {
+            fields,
+            home: kind === 'home',
+            loggedHere: logged.has(id),
+          }),
+        );
+      }
+    }
+
+    const at = now();
+    leavesByKind[kind] = collected;
+    for (const [id, upd] of updatedMap) leaveUpdatedAt.set(id, upd);
+    fullReadOk[kind] = true;
+    status[kind] = { at, state: 'ok', code: null };
+    failures[kind] = 0;
+    nextDue[kind] = at + INTERVALS[kind];
+    await safeSave(kind, leavesByKind[kind], at);
+    emit();
+  }
+
+  function findExistingUpdatedAt(id) {
+    let best = null;
+    for (const kind of TASK_KINDS) {
+      for (const arr of Object.values(tasksByKind[kind])) {
+        const found = arr.find((t) => t.id === id);
+        if (found && found.updatedAt != null && (best == null || found.updatedAt > best)) {
+          best = found.updatedAt;
+        }
+      }
+    }
+    const lvUpd = leaveUpdatedAt.get(id);
+    if (lvUpd != null && (best == null || lvUpd > best)) best = lvUpd;
+    return best;
+  }
+
+  function removeTaskFromOtherLists(id, targetKind, targetKey, touched) {
+    for (const kind of TASK_KINDS) {
+      for (const [listKey, arr] of Object.entries(tasksByKind[kind])) {
+        if (kind === targetKind && listKey === targetKey) continue;
+        const idx = arr.findIndex((t) => t.id === id);
+        if (idx >= 0) {
+          const next = [...arr];
+          next.splice(idx, 1);
+          tasksByKind[kind][listKey] = next;
+          touched.add(kind);
+          if (kind === 'books') delete sinceData[id];
+        }
+      }
+    }
+    for (const kind of ['leave', 'home']) {
+      if (kind === targetKind) continue;
+      if (Array.isArray(leavesByKind[kind]) && leavesByKind[kind].some((lv) => lv.id === id)) {
+        leavesByKind[kind] = leavesByKind[kind].filter((lv) => lv.id !== id);
+        touched.add(kind);
+      }
+    }
+  }
+
+  async function runChanges(myGen) {
+    const lookStartedAt = now();
+    const base = lastChangesAt != null ? lastChangesAt : lookStartedAt;
+    const since = Math.max(lookStartedAt - CHANGES_MAX_WINDOW_MS, base - CHANGES_LOOKBACK_MS);
+
+    const rawTasks = await fetchPaged(myGen, (page) =>
+      api.read('changes', { since, page }),
+    );
+    if (!started || myGen !== gen) return;
+
+    const lists = Array.isArray(storeData?.config?.lists) ? storeData.config.lists : [];
+    const listById = new Map(lists.map((l) => [String(l.id), l]));
+    const fields = storeData?.config?.fields || {};
+    const logged = loggedLeaveSet();
+    const touched = new Set();
+    const needSince = [];
+
+    for (const raw of dedupeByLatestUpdate(rawTasks)) {
+      const id = raw?.id != null ? String(raw.id) : '';
+      if (!id) continue;
+      const rawUpd = toMs(raw?.date_updated);
+      const existingUpd = findExistingUpdatedAt(id);
+      if (existingUpd != null && rawUpd != null && rawUpd < existingUpd) {
+        continue;
+      }
+
+      const listId = raw?.list?.id != null ? String(raw.list.id) : null;
+      const list = listId ? listById.get(listId) : null;
+
+      removeTaskFromOtherLists(id, list?.kind ?? null, list?.key ?? null, touched);
+
+      if (!list || list.kind === 'counts') continue;
+
+      if (list.kind === 'books' || list.kind === 'services' || list.kind === 'projects') {
+        const bucket = tasksByKind[list.kind];
+        if (!Array.isArray(bucket[list.key])) continue;
+        const task = toTask(raw, list.key, fields, list.kind);
+        const current = [...bucket[list.key]];
+        const idx = current.findIndex((t) => t.id === task.id);
+        const existing = idx >= 0 ? current[idx] : null;
+
+        const keep =
+          list.kind === 'books'
+            ? shouldKeepBookTask(task, list, listsData[list.key]?.statuses)
+            : task.statusType.toLowerCase() !== 'closed';
+
+        if (!keep) {
+          if (idx >= 0) {
+            current.splice(idx, 1);
+            bucket[list.key] = current;
+            touched.add(list.kind);
+          }
+          if (list.kind === 'books') delete sinceData[task.id];
+        } else {
+          if (idx >= 0) current[idx] = task;
+          else current.push(task);
+          bucket[list.key] = current;
+          touched.add(list.kind);
+
+          if (
+            list.kind === 'books' &&
+            (!existing || existing.status !== task.status || sinceData[task.id] == null)
+          ) {
+            needSince.push(task.id);
+          }
+        }
+      } else if (list.kind === 'leave' || list.kind === 'home') {
+        if (leavesByKind[list.kind] === null) continue;
+        if (rawUpd != null) leaveUpdatedAt.set(id, rawUpd);
+        const nextItems = toLeave(raw, {
+          fields,
+          home: list.kind === 'home',
+          loggedHere: logged.has(id),
+        });
+        const filtered = leavesByKind[list.kind].filter((lv) => lv.id !== id);
+        leavesByKind[list.kind] = [...filtered, ...nextItems];
+        touched.add(list.kind);
+      }
+    }
+
+    const at = now();
+    lastChangesAt = lookStartedAt;
+    failures.changes = 0;
+    nextDue.changes = at + INTERVALS.changes;
+
+    for (const kind of LIST_KINDS) {
+      if (fullReadOk[kind]) {
+        status[kind] = { at: lookStartedAt, state: 'ok', code: null };
+      }
+    }
+
+    for (const kind of touched) {
+      if (kind === 'books' || kind === 'services' || kind === 'projects') {
+        await safeSave(kind, tasksByKind[kind], lookStartedAt);
+      } else if (kind === 'leave' || kind === 'home') {
+        await safeSave(kind, leavesByKind[kind], lookStartedAt);
+      }
+    }
+
+    emit();
+
+    if (needSince.length > 0) {
+      try {
+        await fetchSinceForIds(myGen, needSince);
+      } catch (err) {
+        if (!(err instanceof CancelledError)) {
+          emit();
+        }
+      }
+    }
+  }
+
+  function handleJobError(job, err) {
+    if (err instanceof CancelledError) return;
+    const code = typeof err?.code === 'string' ? err.code : 'clickup_down';
+    const currentNow = now();
+
+    if (Object.prototype.hasOwnProperty.call(fullReadOk, job)) {
+      fullReadOk[job] = false;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(status, job)) {
+      status[job] = { at: status[job].at, state: 'failed', code };
+    } else if (job === 'changes') {
+      for (const kind of LIST_KINDS) {
+        if (status[kind].at !== null && (fullReadOk[kind] || status[kind].state !== 'failed')) {
+          status[kind] = { at: status[kind].at, state: 'failed', code };
+        }
+      }
+    }
+
+    if (job === 'store' && storeData != null && code !== 'signed_out' && code !== 'slow_down') {
+      enableDependentSources(currentNow);
+    }
+
+    if (code === 'signed_out') {
+      signedOut = true;
+      clearTick();
+      emit();
+      return;
+    }
+
+    if (code === 'slow_down') {
+      const secs = Number(err?.retryAfter);
+      const waitMs = (Number.isFinite(secs) && secs > 0 ? secs : 60) * 1000;
+      slowDownUntil = Math.max(slowDownUntil, currentNow + waitMs);
+      nextDue[job] = slowDownUntil;
+      emit();
+      return;
+    }
+
+    if (code === 'key_refused' && job !== 'store') {
+      keyRefused = true;
+      emit();
+      return;
+    }
+
+    if (code === 'clickup_down' || code === 'offline') {
+      const count = (failures[job] || 0) + 1;
+      failures[job] = count;
+      const base = Math.min(INTERVALS[job], 60_000);
+      const waitMs = Math.min(MAX_BACKOFF_MS, base * 2 ** (count - 1));
+      nextDue[job] = currentNow + waitMs;
+    } else {
+      nextDue[job] = currentNow + INTERVALS[job];
+    }
+
+    emit();
+  }
+
+  function launchJob(job, myGen) {
+    if (active.has(job)) return;
+    active.set(job, myGen);
+    const runner = async () => {
+      try {
+        if (job === 'store') await runStore(myGen);
+        else if (job === 'members') await runMembers(myGen);
+        else if (job === 'timers') await runTimers(myGen);
+        else if (job === 'today') await runToday(myGen);
+        else if (job === 'older') await runOlder(myGen);
+        else if (job === 'books') await runBooks(myGen);
+        else if (job === 'services' || job === 'projects') await runTaskKind(myGen, job);
+        else if (job === 'leave' || job === 'home') await runLeaveKind(myGen, job);
+        else if (job === 'changes') await runChanges(myGen);
+      } catch (err) {
+        if (started && myGen === gen) handleJobError(job, err);
+      } finally {
+        if (active.get(job) === myGen) active.delete(job);
+        if (started && myGen === gen) schedule();
+      }
+    };
+    runner();
+  }
+
+  function eligibleJobs() {
+    if (keyRefused) return ['store'];
+    if (!storeBootstrapped) return ['store', 'members'];
+    return [
+      'store',
+      'timers',
+      'today',
+      'changes',
+      'older',
+      'books',
+      'services',
+      'projects',
+      'leave',
+      'home',
+      'members',
+    ];
+  }
+
+  function schedule() {
+    clearTick();
+    if (!started || !visible || signedOut) return;
+
+    const myGen = gen;
+    const t = now();
+    rolloverDayIfNeeded(t);
+
+    if (t < slowDownUntil) {
+      tickTimerId = setTimer(() => {
+        tickTimerId = null;
+        if (started && myGen === gen) schedule();
+      }, slowDownUntil - t);
+      return;
+    }
+
+    let earliest = Infinity;
+    for (const job of eligibleJobs()) {
+      if (active.has(job)) continue;
+      const due = nextDue[job];
+      if (due == null) continue;
+      if (due <= t) {
+        launchJob(job, myGen);
+      } else if (due < earliest) {
+        earliest = due;
+      }
+    }
+
+    if (earliest < Infinity && tickTimerId == null && started && visible && !signedOut) {
+      tickTimerId = setTimer(() => {
+        tickTimerId = null;
+        if (started && myGen === gen) schedule();
+      }, Math.max(0, earliest - now()));
+    }
+  }
+
+  async function hydrateFromDevice(myGen) {
+    if (hydrated) return;
+    if (!device || typeof device.loadAll !== 'function') {
+      hydrated = true;
+      return;
+    }
+    let cached = null;
+    try {
+      cached = await device.loadAll();
+    } catch {
+      if (started && myGen === gen) hydrated = true;
+      return;
+    }
+    if (!started || myGen !== gen) return;
+    hydrated = true;
+    if (!cached || typeof cached !== 'object') return;
+
+    let restoredAny = false;
+    if (cached.store?.data) {
+      storeData = normalizeStorePayload(cached.store.data);
+      status.store = { at: cached.store.at ?? null, state: 'loading', code: null };
+      restoredAny = true;
+    }
+    if (Array.isArray(cached.members?.data)) {
+      membersData = cached.members.data;
+      status.members = { at: cached.members.at ?? null, state: 'loading', code: null };
+      restoredAny = true;
+    }
+    if (cached.timers?.data && typeof cached.timers.data === 'object') {
+      runningData = cached.timers.data;
+      status.timers = { at: cached.timers.at ?? null, state: 'loading', code: null };
+      restoredAny = true;
+    }
+    if (Array.isArray(cached.older?.data)) {
+      olderEntries = cached.older.data;
+      status.older = { at: cached.older.at ?? null, state: 'loading', code: null };
+      restoredAny = true;
+    }
+    if (Array.isArray(cached.today?.data)) {
+      const currentDay = cairoDay(now());
+      const cachedDay = cached.today.at != null ? cairoDay(cached.today.at) : null;
+      if (cachedDay != null && cachedDay !== currentDay) {
+        if (olderEntries !== null) {
+          olderEntries = mergeEntries(olderEntries, cached.today.data);
+        }
+        todayEntries = [];
+        todayEntriesDay = currentDay;
+      } else {
+        todayEntries = cached.today.data;
+        todayEntriesDay = cachedDay ?? currentDay;
+      }
+      status.today = { at: cached.today.at ?? null, state: 'loading', code: null };
+      restoredAny = true;
+    }
+    for (const kind of TASK_KINDS) {
+      if (cached[kind]?.data && typeof cached[kind].data === 'object') {
+        tasksByKind[kind] = cached[kind].data;
+        status[kind] = { at: cached[kind].at ?? null, state: 'loading', code: null };
+        restoredAny = true;
+      }
+    }
+    for (const kind of ['leave', 'home']) {
+      if (Array.isArray(cached[kind]?.data)) {
+        leavesByKind[kind] = cached[kind].data;
+        status[kind] = { at: cached[kind].at ?? null, state: 'loading', code: null };
+        restoredAny = true;
+      }
+    }
+    if (cached.since?.data && typeof cached.since.data === 'object') {
+      sinceData = cached.since.data;
+    }
+    if (cached.lists?.data && typeof cached.lists.data === 'object') {
+      listsData = cached.lists.data;
+    }
+
+    if (restoredAny) emit();
+  }
+
+  function start() {
+    if (started) return;
+    started = true;
+    gen += 1;
+    const myGen = gen;
+    visible = Boolean(isVisible());
+
+    const t = now();
+    if (nextDue.store == null) nextDue.store = t;
+    if (nextDue.members == null) nextDue.members = t;
+
+    (async () => {
+      await hydrateFromDevice(myGen);
+      if (!started || myGen !== gen) return;
+      schedule();
+    })();
+  }
+
+  function stop() {
+    if (!started) return;
+    started = false;
+    gen += 1;
+    clearTick();
+    active.clear();
+    drainQueue();
+  }
+
+  function visibility(nextVisible) {
+    const v = Boolean(nextVisible);
+    if (v === visible) return;
+    visible = v;
+    if (!visible) {
+      clearTick();
+      drainQueue();
+      return;
+    }
+    if (!started || signedOut) return;
+    const t = now();
+    if (nextDue.store != null) nextDue.store = Math.min(nextDue.store, t);
+    if (storeBootstrapped) {
+      for (const fast of ['timers', 'today', 'changes']) {
+        if (nextDue[fast] != null) nextDue[fast] = Math.min(nextDue[fast], t);
+      }
+    }
+    schedule();
+  }
+
+  function retry() {
+    signedOut = false;
+    keyRefused = false;
+    slowDownUntil = 0;
+    const t = now();
+    for (const key of Object.keys(failures)) failures[key] = 0;
+
+    if (nextDue.store != null) nextDue.store = t;
+    if (nextDue.members != null && status.members.state === 'failed') nextDue.members = t;
+    for (const name of SOURCE_NAMES) {
+      if (status[name].state === 'failed') {
+        status[name] = { at: status[name].at, state: 'loading', code: null };
+        if (!Object.prototype.hasOwnProperty.call(fullReadOk, name) || !fullReadOk[name]) {
+          nextDue[name] = t;
+        }
+      }
+    }
+    if (storeBootstrapped) {
+      for (const fast of ['timers', 'today', 'changes']) {
+        nextDue[fast] = t;
+      }
+    }
+    emit();
+    if (started && visible) schedule();
+  }
+
+  function snapshot() {
+    return currentSnapshot;
+  }
+
+  return { start, stop, visibility, retry, snapshot };
+}
