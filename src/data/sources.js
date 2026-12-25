@@ -39,6 +39,7 @@ const MAX_BACKOFF_MS = 300_000;
 const CHANGES_LOOKBACK_MS = 5 * 60_000;
 const CHANGES_MAX_WINDOW_MS = 2 * 3_600_000;
 const SINCE_BATCH_SIZE = 100;
+const SINCE_EMPTY_RETRY_MS = 10 * 60_000;
 const MAX_PAGES = 1000;
 
 class CancelledError extends Error {
@@ -163,6 +164,7 @@ export function createSources({
   let leavesByKind = { leave: null, home: null };
   let leaveUpdatedAt = new Map();
   let sinceData = {};
+  let sinceEmptyAt = new Map();
   let listsData = {};
 
   const status = {};
@@ -337,13 +339,19 @@ export function createSources({
     if (olderEntries !== null) {
       olderEntries = mergeEntries(olderEntries, todayEntries);
     }
-    todayEntries = [];
-    todayEntriesDay = currentDay;
+    todayEntries = null;
+    todayEntriesDay = null;
     if (storeBootstrapped) {
       nextDue.older = t;
       nextDue.today = Math.min(nextDue.today ?? t, t);
     }
     emit();
+  }
+
+  function needsSinceFetch(id, at) {
+    if (sinceData[id] != null) return false;
+    const emptyAt = sinceEmptyAt.get(id);
+    return emptyAt == null || at - emptyAt >= SINCE_EMPTY_RETRY_MS;
   }
 
   async function fetchListStatuses(myGen, listKey) {
@@ -379,25 +387,33 @@ export function createSources({
     const unique = [...new Set(ids.filter(Boolean))];
     if (unique.length === 0) return;
     let changed = false;
-    for (let i = 0; i < unique.length; i += SINCE_BATCH_SIZE) {
-      const batch = unique.slice(i, i + SINCE_BATCH_SIZE);
-      const res = await runRequest(myGen, true, () =>
-        api.read('since', { ids: batch.join(',') }),
-      );
-      if (!started || myGen !== gen) return;
-      if (res && typeof res === 'object') {
-        for (const [taskId, info] of Object.entries(res)) {
+    try {
+      for (let i = 0; i < unique.length; i += SINCE_BATCH_SIZE) {
+        const batch = unique.slice(i, i + SINCE_BATCH_SIZE);
+        const res = await runRequest(myGen, true, () =>
+          api.read('since', { ids: batch.join(',') }),
+        );
+        if (!started || myGen !== gen) return;
+        if (!res || typeof res !== 'object' || Array.isArray(res)) {
+          throw new ApiError('clickup_down');
+        }
+        const checkedAt = now();
+        for (const taskId of batch) {
+          const info = res[taskId];
           const ms = toMs(info?.current_status?.total_time?.since);
           if (ms != null) {
             sinceData[String(taskId)] = ms;
+            sinceEmptyAt.delete(String(taskId));
             changed = true;
+          } else {
+            sinceEmptyAt.set(String(taskId), checkedAt);
           }
         }
       }
-    }
-    if (changed) {
-      await safeSave('since', sinceData, now());
-      emit();
+    } finally {
+      if (changed) {
+        await safeSave('since', sinceData, now());
+      }
     }
   }
 
@@ -491,15 +507,17 @@ export function createSources({
     rolloverDayIfNeeded(at);
     if (todayDay !== endDay) {
       if (olderEntries !== null) olderEntries = mergeEntries(olderEntries, entries);
-      todayEntries = [];
-      todayEntriesDay = endDay;
+      todayEntries = null;
+      todayEntriesDay = null;
       nextDue.older = at;
       nextDue.today = at;
-    } else {
-      todayEntries = entries;
-      todayEntriesDay = endDay;
-      nextDue.today = at + INTERVALS.today;
+      status.today = { at: status.today.at, state: 'loading', code: null };
+      emit();
+      return;
     }
+    todayEntries = entries;
+    todayEntriesDay = endDay;
+    nextDue.today = at + INTERVALS.today;
     status.today = { at, state: 'ok', code: null };
     failures.today = 0;
     await safeSave('today', todayEntries, at);
@@ -566,13 +584,18 @@ export function createSources({
       for (const t of arr) prevById.set(t.id, t);
     }
 
+    const at = now();
     const liveBookIds = new Set();
     const needSince = [];
     for (const arr of Object.values(nextBooks)) {
       for (const t of arr) {
         liveBookIds.add(t.id);
         const prev = prevById.get(t.id);
-        if (sinceData[t.id] == null || (prev && prev.status !== t.status)) {
+        if (prev && prev.status !== t.status) {
+          delete sinceData[t.id];
+          sinceEmptyAt.delete(t.id);
+          needSince.push(t.id);
+        } else if (needsSinceFetch(t.id, at)) {
           needSince.push(t.id);
         }
       }
@@ -580,27 +603,33 @@ export function createSources({
     for (const id of Object.keys(sinceData)) {
       if (!liveBookIds.has(id)) delete sinceData[id];
     }
+    for (const id of [...sinceEmptyAt.keys()]) {
+      if (!liveBookIds.has(id)) sinceEmptyAt.delete(id);
+    }
 
-    const at = now();
     tasksByKind.books = nextBooks;
     listsData = { ...listsData, ...nextLists };
     fullReadOk.books = true;
-    status.books = { at, state: 'ok', code: null };
-    failures.books = 0;
     nextDue.books = at + INTERVALS.books;
     await safeSave('books', tasksByKind.books, at);
     await safeSave('lists', listsData, at);
-    emit();
 
     if (needSince.length > 0) {
       try {
         await fetchSinceForIds(myGen, needSince);
+        if (!started || myGen !== gen) return;
       } catch (err) {
-        if (!(err instanceof CancelledError)) {
-          emit();
-        }
+        if (err instanceof CancelledError || !started || myGen !== gen) return;
+        const code = typeof err?.code === 'string' ? err.code : 'clickup_down';
+        status.books = { at, state: 'failed', code };
+        emit();
+        return;
       }
     }
+
+    status.books = { at, state: 'ok', code: null };
+    failures.books = 0;
+    emit();
   }
 
   async function runTaskKind(myGen, kind) {
@@ -697,7 +726,10 @@ export function createSources({
           next.splice(idx, 1);
           tasksByKind[kind][listKey] = next;
           touched.add(kind);
-          if (kind === 'books') delete sinceData[id];
+          if (kind === 'books') {
+            delete sinceData[id];
+            sinceEmptyAt.delete(id);
+          }
         }
       }
     }
@@ -762,18 +794,24 @@ export function createSources({
             bucket[list.key] = current;
             touched.add(list.kind);
           }
-          if (list.kind === 'books') delete sinceData[task.id];
+          if (list.kind === 'books') {
+            delete sinceData[task.id];
+            sinceEmptyAt.delete(task.id);
+          }
         } else {
           if (idx >= 0) current[idx] = task;
           else current.push(task);
           bucket[list.key] = current;
           touched.add(list.kind);
 
-          if (
-            list.kind === 'books' &&
-            (!existing || existing.status !== task.status || sinceData[task.id] == null)
-          ) {
-            needSince.push(task.id);
+          if (list.kind === 'books') {
+            if (existing && existing.status !== task.status) {
+              delete sinceData[task.id];
+              sinceEmptyAt.delete(task.id);
+              needSince.push(task.id);
+            } else if (!existing || needsSinceFetch(task.id, lookStartedAt)) {
+              needSince.push(task.id);
+            }
           }
         }
       } else if (list.kind === 'leave' || list.kind === 'home') {
@@ -790,13 +828,20 @@ export function createSources({
       }
     }
 
+    // Include all open books currently missing a `since` (subject to the 10-min empty cooldown).
+    for (const arr of Object.values(tasksByKind.books)) {
+      for (const t of arr) {
+        if (needsSinceFetch(t.id, lookStartedAt)) needSince.push(t.id);
+      }
+    }
+
     const at = now();
     lastChangesAt = lookStartedAt;
     failures.changes = 0;
     nextDue.changes = at + INTERVALS.changes;
 
     for (const kind of LIST_KINDS) {
-      if (fullReadOk[kind]) {
+      if (kind !== 'books' && fullReadOk[kind]) {
         status[kind] = { at: lookStartedAt, state: 'ok', code: null };
       }
     }
@@ -809,17 +854,23 @@ export function createSources({
       }
     }
 
-    emit();
-
     if (needSince.length > 0) {
       try {
         await fetchSinceForIds(myGen, needSince);
-      } catch (err) {
-        if (!(err instanceof CancelledError)) {
-          emit();
+        if (!started || myGen !== gen) return;
+        if (fullReadOk.books) {
+          status.books = { at: lookStartedAt, state: 'ok', code: null };
         }
+      } catch (err) {
+        if (err instanceof CancelledError || !started || myGen !== gen) return;
+        const code = typeof err?.code === 'string' ? err.code : 'clickup_down';
+        status.books = { at: status.books.at, state: 'failed', code };
       }
+    } else if (fullReadOk.books) {
+      status.books = { at: lookStartedAt, state: 'ok', code: null };
     }
+
+    emit();
   }
 
   function handleJobError(job, err) {
@@ -986,10 +1037,14 @@ export function createSources({
       status.members = { at: cached.members.at ?? null, state: 'loading', code: null };
       restoredAny = true;
     }
+    const currentDay = cairoDay(now());
     if (cached.timers?.data && typeof cached.timers.data === 'object') {
-      runningData = cached.timers.data;
-      status.timers = { at: cached.timers.at ?? null, state: 'loading', code: null };
-      restoredAny = true;
+      const cachedDay = cached.timers.at != null ? cairoDay(cached.timers.at) : null;
+      if (cachedDay == null || cachedDay === currentDay) {
+        runningData = cached.timers.data;
+        status.timers = { at: cached.timers.at ?? null, state: 'loading', code: null };
+        restoredAny = true;
+      }
     }
     if (Array.isArray(cached.older?.data)) {
       olderEntries = cached.older.data;
@@ -997,20 +1052,20 @@ export function createSources({
       restoredAny = true;
     }
     if (Array.isArray(cached.today?.data)) {
-      const currentDay = cairoDay(now());
       const cachedDay = cached.today.at != null ? cairoDay(cached.today.at) : null;
       if (cachedDay != null && cachedDay !== currentDay) {
         if (olderEntries !== null) {
           olderEntries = mergeEntries(olderEntries, cached.today.data);
+          restoredAny = true;
         }
-        todayEntries = [];
-        todayEntriesDay = currentDay;
+        todayEntries = null;
+        todayEntriesDay = null;
       } else {
         todayEntries = cached.today.data;
         todayEntriesDay = cachedDay ?? currentDay;
+        status.today = { at: cached.today.at ?? null, state: 'loading', code: null };
+        restoredAny = true;
       }
-      status.today = { at: cached.today.at ?? null, state: 'loading', code: null };
-      restoredAny = true;
     }
     for (const kind of TASK_KINDS) {
       if (cached[kind]?.data && typeof cached[kind].data === 'object') {
