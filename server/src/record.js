@@ -1,0 +1,208 @@
+/** What the Worker records on its own: changes of Current Action, and counts of long lists. One small job per run. */
+
+import { cairoDay, cairoMinutes } from '../../src/rules/time.js';
+import { clickup, ClickUpError } from './clickup.js';
+import { listsOfKind, NotSetUp, readConfig } from './config.js';
+import { readJobsAndCounts, readRecorded, saveActions, saveCount, saveFailure } from './store.js';
+
+const RUN_MS = 10 * 60 * 1000;
+const EXACT_MS = 3 * 60 * 60 * 1000;
+const FALSE_GAP_MS = 3 * 60 * 60 * 1000;
+const STALE_MS = 2 * 60 * 60 * 1000;
+const COUNT_FROM = 60; // 01:00 in Cairo
+const COUNT_TO = 300; // 05:00
+const PAGE_SIZE = 100;
+const FINISHED = ['final', 'delivered'];
+
+const actionsJob = (list) => `actions:${list.key}`;
+const countJob = (list, status) => `count:${list.key}:${status}`;
+const jobName = ({ job, list, status }) => (job === 'count' ? countJob(list, status) : actionsJob(list));
+
+function codeOf(error) {
+  if (error instanceof ClickUpError) return error.code;
+  return error instanceof NotSetUp ? 'not_set_up' : 'internal';
+}
+
+// Choosing the job
+
+const oldestFirst = (choices) => choices
+  .sort((a, b) => (a.age < b.age ? -1 : Number(a.age > b.age)))
+  .map(({ choice }) => choice);
+
+function countChoices(now, { config, counts }) {
+  const minutes = cairoMinutes(now);
+  if (minutes < COUNT_FROM || minutes >= COUNT_TO) return [];
+  const today = cairoDay(now);
+  const dayOf = (list, status) => counts.find((row) => row.list_key === list.key && row.status === status)?.day ?? '';
+  return oldestFirst(config.lists
+    .flatMap((list) => list.waiting.map((status) => ({ choice: { job: 'count', list, status }, age: dayOf(list, status) })))
+    .filter(({ age }) => age !== today));
+}
+
+/**
+ * `state` is {config, jobs, counts}. Null when there is nothing to do.
+ * A job whose last try failed waits until another job went well, so it never holds up the others. The table keeps no
+ * time of a failed try, but a last_ok from the run just before says that that run did not fail.
+ */
+export function pickJob(now, state) {
+  const rowOf = (choice) => state.jobs.find((row) => row.name === jobName(choice));
+  const hasFailed = (choice) => Boolean(rowOf(choice)?.last_error);
+  const counts = countChoices(now, state);
+  const actions = oldestFirst(listsOfKind(state.config, 'services')
+    .map((list) => ({ choice: { job: 'actions', list }, age: rowOf({ job: 'actions', list })?.last_ok ?? -Infinity })));
+
+  const failed = [...counts, ...actions].filter(hasFailed);
+  const goodCounts = counts.filter((choice) => !hasFailed(choice));
+  const goodActions = actions.filter((choice) => !hasFailed(choice));
+  // Counting takes hours, and an action read too rarely loses its exact time. Failed lists have their own turns below.
+  const isStale = goodActions.length > 0 && now - (rowOf(goodActions[0])?.last_ok ?? -Infinity) > STALE_MS;
+  const good = goodCounts.length && !isStale ? goodCounts : goodActions;
+
+  const lastRunWasGood = state.jobs.some((row) => row.last_ok !== null && now - row.last_ok < 1.5 * RUN_MS);
+  if (failed.length && (lastRunWasGood || !good.length)) {
+    // They take turns by the clock: every run, or every second run while good jobs run in between.
+    failed.sort((a, b) => (jobName(a) < jobName(b) ? -1 : 1));
+    return failed[Math.floor(now / (good.length ? 2 * RUN_MS : RUN_MS)) % failed.length];
+  }
+  return good[0] ?? null;
+}
+
+// Reading ClickUp. `run.requests` counts the requests for the log.
+
+function askPage(env, run, list, page, query) {
+  run.requests += 1;
+  return clickup(env, 'GET', `/list/${list.id}/task`, { query: { ...query, subtasks: 'false', page } });
+}
+
+async function readPage(res) {
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    // The parser's message quotes the answer, so it is dropped.
+  }
+  if (!Array.isArray(body?.tasks)) throw new ClickUpError('clickup_down', res.status);
+  return body;
+}
+
+/** Reads only up to the first character of the first task: a whole page takes too much processor time. */
+async function hasTasks(res) {
+  const reader = res.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let first;
+  try {
+    while (reader && !first) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+      first = /"tasks"\s*:\s*\[\s*(\S)/.exec(text)?.[1];
+    }
+  } catch {
+    // The connection broke: `first` is still unknown.
+  }
+  await reader?.cancel().catch(() => {});
+  if (first !== '{' && first !== ']') throw new ClickUpError('clickup_down', res.status);
+  return first === '{';
+}
+
+/** Runs one job. A failure leaves its code in `jobs` and is thrown on. */
+async function recorded(env, job, work) {
+  try {
+    await work();
+  } catch (error) {
+    await saveFailure(env.DB, job, codeOf(error)).catch(() => {}); // the first error says more
+    throw error;
+  }
+}
+
+/** The value is an option's ID, or its position. */
+function actionOf(task, fieldId) {
+  const field = task.custom_fields?.find(({ id }) => id === fieldId);
+  const value = field?.value ?? null;
+  if (value === null) return '';
+  const options = field.type_config?.options ?? [];
+  const option = options.find(({ id, orderindex }) => id === value || orderindex === value) ?? options[value];
+  return option?.name ?? '';
+}
+
+async function readOpenActions(env, run, list, fieldId) {
+  const open = new Map();
+  for (let page = 0; ; page += 1) {
+    const { tasks, last_page: last } = await readPage(await askPage(env, run, list, page, { include_closed: 'false' }));
+    for (const task of tasks) {
+      if (!FINISHED.includes(task.status.status.trim().toLowerCase())) open.set(task.id, actionOf(task, fieldId));
+    }
+    if (last === true || !tasks.length) return open;
+  }
+}
+
+/** Notes every Current Action of one services list that changed since the last read. */
+export async function recordActions(env, now, list, run = { requests: 0 }) {
+  const job = actionsJob(list);
+  await recorded(env, job, async () => {
+    const open = await readOpenActions(env, run, list, readConfig(env).fields.action);
+    const { lastOk, latest } = await readRecorded(env.DB, job, list.key);
+    const before = new Map(latest.map((row) => [row.task_id, row]));
+    const changes = [];
+    const falseGaps = [];
+    for (const [id, action] of open) {
+      const row = before.get(id);
+      // A service can slip between two pages while they are read: then it was never gone.
+      const wasMissed = row?.action === null && row.previous === action && now - row.first_seen < FALSE_GAP_MS;
+      if (wasMissed) falseGaps.push({ task_id: id, first_seen: row.first_seen });
+      else if (row?.action !== action) changes.push({ task_id: id, action });
+    }
+    for (const [id, { action }] of before) {
+      if (action !== null && !open.has(id)) changes.push({ task_id: id, action: null });
+    }
+    const exact = lastOk !== null && now - lastOk < EXACT_MS ? 1 : 0;
+    await saveActions(env.DB, { job, listKey: list.key, now, exact, changes, falseGaps });
+  });
+}
+
+/** ClickUp gives no count per status: find the last page by halving, then count its tasks. */
+async function countTasks(env, run, list, status) {
+  const query = { include_closed: 'true', 'statuses[]': [status] };
+  const isFull = async (page) => hasTasks(await askPage(env, run, list, page, query));
+  if (!(await isFull(0))) return 0;
+  let full = 0;
+  let empty = 1;
+  while (await isFull(empty)) {
+    full = empty;
+    empty *= 2;
+  }
+  while (empty - full > 1) {
+    const middle = Math.floor((full + empty) / 2);
+    if (await isFull(middle)) full = middle;
+    else empty = middle;
+  }
+  const { tasks } = await readPage(await askPage(env, run, list, full, query));
+  return full * PAGE_SIZE + tasks.length;
+}
+
+export async function countStatus(env, now, list, status, run = { requests: 0 }) {
+  const job = countJob(list, status);
+  await recorded(env, job, async () => {
+    const count = await countTasks(env, run, list, status);
+    await saveCount(env.DB, { job, listKey: list.key, status, count, day: cairoDay(now), now });
+  });
+}
+
+/** Never throws: the answer is what the log line says. */
+export async function runScheduled(env, now) {
+  const run = { requests: 0 };
+  let job = null;
+  try {
+    const config = readConfig(env);
+    const chosen = pickJob(now, { config, ...(await readJobsAndCounts(env.DB)) });
+    if (chosen) {
+      job = jobName(chosen);
+      if (chosen.job === 'count') await countStatus(env, now, chosen.list, chosen.status, run);
+      else await recordActions(env, now, chosen.list, run);
+    }
+    return { job, ok: true, code: null, requests: run.requests };
+  } catch (error) {
+    return { job, ok: false, code: codeOf(error), requests: run.requests };
+  }
+}

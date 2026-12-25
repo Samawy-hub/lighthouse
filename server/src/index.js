@@ -3,6 +3,7 @@
 import { accessIsSetUp, verifyAccess } from './access.js';
 import { NotSetUp } from './config.js';
 import { fail, guardWrite, json } from './guard.js';
+import { runScheduled } from './record.js';
 
 /** The page sends the person here to sign in again: Access asks for the code, then this leads back to the page. */
 function backToPage() {
@@ -26,12 +27,24 @@ async function handle(request, env) {
   return route ? route() : fail('not_found');
 }
 
+/** `file:line` of the first stack frame. The message comes before the frames and is skipped: it may hold data. */
+function placeOf({ stack = '', message = '' }) {
+  const frames = stack.slice(stack.indexOf(message) + message.length);
+  return /^\s+at .*?([^/\\\s()]+:\d+):\d+\)?$/m.exec(frames)?.[1] ?? null;
+}
+
 export default {
   async fetch(request, env) {
     try {
       return await handle(request, env);
     } catch (error) {
-      return fail(error instanceof NotSetUp ? 'not_set_up' : 'clickup_down');
+      if (error instanceof NotSetUp) return fail('not_set_up');
+      console.log(JSON.stringify({ where: 'fetch', error: error.name, at: placeOf(error) }));
+      return fail('clickup_down');
     }
+  },
+
+  async scheduled(event, env) {
+    console.log(JSON.stringify({ where: 'scheduled', ...(await runScheduled(env, event.scheduledTime)) }));
   },
 };
