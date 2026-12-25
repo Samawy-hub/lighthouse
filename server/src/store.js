@@ -95,3 +95,64 @@ export async function readStore(db, { today, writesFrom }) {
     loggedLeaveIds: logged.map((write) => write.task_id),
   };
 }
+
+/** The saved settings, or null before they were first saved. */
+export async function readSettings(db) {
+  const body = await db.prepare('SELECT body FROM settings WHERE id = 1').first('body');
+  return body === null ? null : JSON.parse(body);
+}
+
+/** Saves a write as pending. Null when its ID is new, else the row that has it: {kind, user, taskId, state, code, at}. */
+export async function claimWrite(db, { id, kind, user, taskId, rule, trial, day, now }) {
+  const { results } = await db.prepare(`INSERT INTO writes (id, kind, user_id, task_id, rule, trial, state, day, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT (id) DO NOTHING RETURNING id`)
+    .bind(id, kind, user, taskId, rule, trial ? 1 : 0, day, now).all();
+  if (results.length) return null;
+  return db.prepare(`SELECT kind, user_id AS user, task_id AS taskId, state, error AS code, created_at AS at
+    FROM writes WHERE id = ?`).bind(id).first();
+}
+
+/** `skipDay` also skips every rule for the person that day. `unlock` is the ID of a leave log whose days are free again. */
+export async function finishWrite(db, { id, state, code, user, taskId, skipDay, unlock, now }) {
+  const statements = [
+    db.prepare('UPDATE writes SET state = ?, error = ?, user_id = ?, task_id = ?, done_at = ? WHERE id = ?')
+      .bind(state, code, user, taskId, now, id),
+  ];
+  if (skipDay) statements.push(db.prepare("INSERT OR IGNORE INTO skips (user_id, day, rule) VALUES (?, ?, '')").bind(user, skipDay));
+  if (unlock) statements.push(db.prepare('DELETE FROM leave_locks WHERE write_id = ?').bind(unlock));
+  await db.batch(statements);
+}
+
+/** The ID of the write that logged this leave request, or null. */
+export async function findLeaveLog(db, taskId) {
+  return db.prepare("SELECT id FROM writes WHERE kind = 'leave_log' AND state = 'sent' AND task_id = ?").bind(taskId).first('id');
+}
+
+/** True while an answer claimed before `id`, and after `since`, still runs for the same request. Rows get rowids in order. */
+export async function isBeingAnswered(db, { id, taskId, since }) {
+  const row = await db.prepare(`SELECT id FROM writes WHERE kind = 'leave_answer' AND state = 'pending' AND task_id = ?
+    AND created_at > ? AND rowid < (SELECT rowid FROM writes WHERE id = ?)`).bind(taskId, since, id).first();
+  return row !== null;
+}
+
+/** Holds all the days for one leave log, or none. Gives the days another log holds. Locks from `since` or before are over. */
+export async function lockDays(db, { id, user, days, now, since }) {
+  const list = JSON.stringify(days);
+  try {
+    await db.batch([
+      db.prepare('DELETE FROM leave_locks WHERE created_at <= ?').bind(since),
+      db.prepare('INSERT INTO leave_locks (user_id, day, write_id, created_at) SELECT ?, value, ?, ? FROM json_each(?)')
+        .bind(user, id, now, list),
+    ]);
+    return [];
+  } catch (error) {
+    const { results } = await db.prepare(`SELECT day FROM leave_locks WHERE user_id = ? AND created_at > ?
+      AND day IN (SELECT value FROM json_each(?)) ORDER BY day`).bind(user, since, list).all();
+    if (!results.length) throw error; // no conflict: the store itself failed
+    return results.map(({ day }) => day);
+  }
+}
+
+export async function dismissDay(db, user, day) {
+  await db.prepare('INSERT OR IGNORE INTO dismissed_days (user_id, day) VALUES (?, ?)').bind(user, day).run();
+}

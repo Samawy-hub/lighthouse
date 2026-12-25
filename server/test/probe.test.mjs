@@ -350,28 +350,41 @@ test('action: a task outside the services lists is refused', async () => {
 
 // overlap
 
-test('overlap: asks by assignee and both dates, closed included, and compares with the full list', async () => {
+test('overlap: asks as the server does, by the first day only, and compares with the full list', async () => {
   const leave = (id, start, end, type = 'closed') => ({
     id, status: { type }, assignees: [{ id: 2 }],
-    custom_fields: [{ id: 'field-leaveStart', value: String(start) }, { id: 'field-leaveEnd', value: String(end) }],
+    custom_fields: [{ id: 'field-leaveStart', value: String(start) }, { id: 'field-leaveEnd', value: end && String(end) }],
   });
-  const all = [leave('a', START, END), leave('b', END, END + DAY), leave('c', START + 40 * DAY, END + 40 * DAY, 'open')];
-  const server = (found) => ({ url }) => ({ tasks: url.searchParams.has('custom_fields') ? found : all, last_page: true });
-  await run('overlap', [], server(all.slice(0, 2)));
+  const late = leave('late', START + 40 * DAY, END + 40 * DAY);
+  const old = leave('old', START - 400 * DAY, END - 400 * DAY, 'open');
+  // Over before the days in question, or without a last day: the search returns them, and the server checks the days.
+  const inside = [leave('a', START, END), leave('b', END, END + DAY, 'open'), leave('c', START), leave('d', START - 90 * DAY, END - 90 * DAY, 'open')];
+  const all = [late, ...inside, old];
+  // Applies the range without its two ends, unless told what to find.
+  const search = (query) => {
+    const [{ value: [low, high] }] = JSON.parse(query.get('custom_fields'));
+    return all.filter((task) => Number(task.custom_fields[0].value) > low && Number(task.custom_fields[0].value) < high);
+  };
+  const server = (found) => ({ url }) => ({
+    tasks: url.searchParams.has('custom_fields') ? found ?? search(url.searchParams) : all, last_page: true,
+  });
+  await run('overlap', [], server());
   const { searchParams } = sent.find(({ url }) => url.searchParams.has('custom_fields')).url;
   assert.deepEqual(searchParams.getAll('assignees[]'), ['2']);
   assert.equal(searchParams.get('include_closed'), 'true');
   assert.deepEqual(JSON.parse(searchParams.get('custom_fields')), [
-    { field_id: 'field-leaveStart', operator: '<=', value: END + DAY },
-    { field_id: 'field-leaveEnd', operator: '>=', value: START - DAY },
+    { field_id: 'field-leaveStart', operator: 'RANGE', value: [Date.parse('2034-01-07T22:00Z') - 1, Date.parse('2035-01-11T22:00Z')] },
   ]);
   assert.match(said.at(-1), /نعم$/);
-  await run('overlap', [], server(all.slice(0, 1)));
-  assert.match(said.at(-1), /لا$/, 'one is missing');
-  await run('overlap', [], server(all));
-  assert.match(said.at(-1), /لا$/, 'one is outside the dates');
+  for (const [i, one] of inside.entries()) {
+    await run('overlap', [], server(inside.filter((task) => task !== one)));
+    assert.match(said.at(-1), /لا$/, `${i} is missing`);
+  }
+  for (const one of [late, old]) {
+    await run('overlap', [], server([...inside, one]));
+    assert.match(said.at(-1), /لا$/, `${one.id} is outside the dates`);
+  }
 });
-
 // rules
 
 test('rules: five reads for each person', async () => {
