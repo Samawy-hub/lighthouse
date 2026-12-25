@@ -101,14 +101,10 @@ function dedupeByLatestUpdate(rawTasks) {
 }
 
 function extractMembers(raw, teamId) {
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.teams)) {
-    throw new ApiError('clickup_down');
-  }
-  const team =
-    teamId != null
-      ? raw.teams.find((t) => t && String(t.id) === String(teamId))
-      : raw.teams[0];
-  if (!team || !Array.isArray(team.members)) {
+  const team = raw?.team;
+  // On the first opening the members may arrive before the store, which names the configured team.
+  const isOurs = teamId == null || String(team?.id) === String(teamId);
+  if (!isOurs || !Array.isArray(team?.members)) {
     throw new ApiError('clickup_down');
   }
   const seen = new Set();
