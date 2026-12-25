@@ -598,3 +598,9 @@ textarea,.dw .msg textarea{font-size:16px}
 .fd ul{columns:1}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Build-only additions not in the prototype */
+html.modal-open{overflow:hidden}
+.ph-in{display:inline-grid;place-items:center;font-weight:700;font-size:calc(var(--z,30px) * .38);color:var(--ink);background:var(--tr);user-select:none;line-height:1}
+.bt[aria-disabled="true"]{background:var(--in);color:var(--mut);border-color:var(--ln);cursor:not-allowed}
+.bt[aria-disabled="true"]:hover{border-color:var(--ln)}

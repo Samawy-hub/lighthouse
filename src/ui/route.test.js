@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { screenForPath, pathForScreen } from './route.js';
+import { screenForPath, pathForScreen, panelFromSearch } from './route.js';
 
 describe('route helpers', () => {
   it('maps known paths to their screen names', () => {
@@ -22,5 +22,13 @@ describe('route helpers', () => {
     expect(pathForScreen('week')).toBe('/week');
     expect(pathForScreen('leaves')).toBe('/leaves');
     expect(pathForScreen('settings')).toBe('/settings');
+  });
+
+  it('reads open panel state from URL search params', () => {
+    expect(panelFromSearch('')).toBeNull();
+    expect(panelFromSearch('?person=104')).toEqual({ kind: 'person', id: '104' });
+    expect(panelFromSearch('?list=stuck')).toEqual({ kind: 'list', name: 'stuck' });
+    expect(panelFromSearch('?list=not-started')).toEqual({ kind: 'list', name: 'not-started' });
+    expect(panelFromSearch('?person=101&list=stuck')).toEqual({ kind: 'person', id: '101' });
   });
 });
