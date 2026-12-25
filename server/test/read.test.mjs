@@ -347,7 +347,7 @@ test('/api/store on an empty store gives the defaults and shows the configured p
     settings: { ...DEFAULT_SETTINGS, people: { 1: person, 2: person } },
     version: 0,
     config: CONFIG,
-    actions: [], counts: [], jobs: [], dismissed: [], skips: [], trials: [], writes: [], loggedLeaveIds: [],
+    actions: [], counts: [], jobs: [], dismissed: [], skips: [], trials: [], checks: [], writes: [], loggedLeaveIds: [],
   });
   assert.deepEqual(asked, [], 'ClickUp is not asked');
 });

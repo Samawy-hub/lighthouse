@@ -1,10 +1,14 @@
-/** What the Worker records on its own: changes of Current Action, and counts of long lists. One small job per run. */
+/** The run every 10 minutes: a standing rule when one is due, else one small job: changes of Current Action, or a long list to count. */
 
 import { optionName } from '../../src/rules/option.js';
+import { RULES } from '../../src/rules/standing.js';
 import { cairoDay, cairoMinutes } from '../../src/rules/time.js';
 import { clickup, ClickUpError } from './clickup.js';
 import { listsOfKind, NotSetUp, readConfig } from './config.js';
-import { readJobsAndCounts, readRecorded, saveActions, saveCount, saveFailure } from './store.js';
+import { settingsFor } from './read.js';
+import { isServerDue, ruleJob, runRule } from './rules.js';
+import { readRecorded, readRunState, saveActions, saveCount, saveFailure } from './store.js';
+import { countRequest } from './writes.js';
 
 const RUN_MS = 10 * 60 * 1000;
 const EXACT_MS = 3 * 60 * 60 * 1000;
@@ -13,13 +17,15 @@ const STALE_MS = 2 * 60 * 60 * 1000;
 const COUNT_FROM = 60; // 01:00 in Cairo
 const COUNT_TO = 300; // 05:00
 const PAGE_SIZE = 100;
-const MAX_REQUESTS = 45; // Cloudflare's free plan stops a run at 50, and then the failure could not be saved
 const MAX_SEARCH = 4096; // characters. "tasks" is the first key in ClickUp's answer
 const FINISHED = ['final', 'delivered'];
 
 const actionsJob = (list) => `actions:${list.key}`;
 const countJob = (list, status) => `count:${list.key}:${status}`;
-const jobName = ({ job, list, status }) => (job === 'count' ? countJob(list, status) : actionsJob(list));
+function jobName({ job, list, status, rule }) {
+  if (job === 'rule') return ruleJob(rule);
+  return job === 'count' ? countJob(list, status) : actionsJob(list);
+}
 
 function codeOf(error) {
   if (error instanceof ClickUpError) return error.code;
@@ -43,11 +49,29 @@ function countChoices(now, { config, counts }) {
 }
 
 /**
- * `state` is {config, jobs, counts}. Null when there is nothing to do.
+ * The first rule that is due and not yet finished today. One whose last try failed lets the others go first, and when all
+ * have failed they take turns by the clock.
+ */
+function dueRule(now, { jobs, settings, trials }) {
+  const today = cairoDay(now);
+  const rowOf = (rule) => jobs.find(({ name }) => name === ruleJob(rule));
+  const isFinished = (rule) => {
+    const at = rowOf(rule)?.last_ok ?? null;
+    return at !== null && cairoDay(at) === today;
+  };
+  const due = RULES.filter((rule) => isServerDue(rule, now, settings, trials) && !isFinished(rule));
+  return due.find((rule) => !rowOf(rule)?.last_error) ?? due[Math.floor(now / RUN_MS) % due.length];
+}
+
+/**
+ * `state` is {config, jobs, counts, settings, trials}, without rules when the last two are left out. Null when there is
+ * nothing to do. A rule has only 45 minutes, so it comes first.
  * A job whose last try failed waits until another job went well, so it never holds up the others. The table keeps no
  * time of a failed try, but a last_ok from the run just before says that that run did not fail.
  */
 export function pickJob(now, state) {
+  const rule = state.settings && dueRule(now, state);
+  if (rule) return { job: 'rule', rule };
   const rowOf = (choice) => state.jobs.find((row) => row.name === jobName(choice));
   const hasFailed = (choice) => Boolean(rowOf(choice)?.last_error);
   const counts = countChoices(now, state);
@@ -73,8 +97,7 @@ export function pickJob(now, state) {
 // Reading ClickUp. `run.requests` counts the requests for the log.
 
 function askPage(env, run, list, page, query) {
-  if (run.requests >= MAX_REQUESTS) throw new ClickUpError('clickup_down');
-  run.requests += 1;
+  countRequest(run);
   return clickup(env, 'GET', `/list/${list.id}/task`, { query: { ...query, subtasks: 'false', page } });
 }
 
@@ -194,10 +217,12 @@ export async function runScheduled(env, now) {
   let job = null;
   try {
     const config = readConfig(env);
-    const chosen = pickJob(now, { config, ...(await readJobsAndCounts(env.DB)) });
+    const { saved, ...state } = await readRunState(env.DB);
+    const chosen = pickJob(now, { config, settings: settingsFor(config, saved), ...state });
     if (chosen) {
       job = jobName(chosen);
-      if (chosen.job === 'count') await countStatus(env, now, chosen.list, chosen.status, run);
+      if (chosen.job === 'rule') await recorded(env, job, () => runRule(env, now, chosen.rule, run));
+      else if (chosen.job === 'count') await countStatus(env, now, chosen.list, chosen.status, run);
       else await recordActions(env, now, chosen.list, run);
     }
     return { job, ok: true, code: null, requests: run.requests };

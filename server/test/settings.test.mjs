@@ -37,7 +37,7 @@ before(async () => {
   const rsa = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
   const pair = await crypto.subtle.generateKey(rsa, true, ['sign', 'verify']);
   jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
-  const claims = { iss: ISS, aud: ['aud-of-the-app'], email: 'lead@example.com', exp: NOW / 1000 + 3600 };
+  const claims = { iss: ISS, aud: ['aud-of-the-app'], email: 'lead@example.com', exp: NOW / 1000 + 24 * 3600 };
   const signed = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64(claims)}`;
   const signature = await crypto.subtle.sign(rsa.name, pair.privateKey, new TextEncoder().encode(signed));
   token = `${signed}.${Buffer.from(signature).toString('base64url')}`;
@@ -248,4 +248,186 @@ test('what is not a setting is dropped', async () => {
   await saveRow();
   assert.equal((await put({ version: 1, settings: { ...settings(), extra: 'x' } })).status, 200);
   assert.equal('extra' in (await saved()).settings, false);
+});
+
+// Trial days of the rules. NOW is Sunday, 12:00 in Cairo.
+
+const trials = async () => Object.fromEntries((await env.DB.prepare('SELECT rule, day FROM rule_trials').all()).results
+  .map(({ rule, day }) => [rule, day]));
+const at = (minutes, more) => ({ on: true, at: minutes, ...more });
+const ruled = (rules) => settings({ rules: { on: true, ...rules } });
+
+test('a rule switched on gets its trial day: today while its time is ahead, else the next working day', async () => {
+  await saveRow();
+  mock.timers.setTime(Date.parse('2026-12-20T09:00Z')); // 11:00
+  assert.equal((await put({ version: 1, settings: ruled({ seen: at(630), reminder: at(720) }) })).status, 200);
+  assert.deepEqual(await trials(), { seen: '2026-12-21', reminder: '2026-12-20' });
+});
+
+test('on means the main switch and its own: the main switch starts a trial for every rule that is on', async () => {
+  await saveRow();
+  await put({ version: 1, settings: settings({ rules: { on: false, seen: at(630) } }) });
+  await put({ version: 2, settings: settings({ rules: { on: true, seen: { on: false } } }) });
+  assert.deepEqual(await trials(), {});
+  await put({ version: 3, settings: ruled({ seen: at(630), stuck: at(780) }) });
+  assert.deepEqual(await trials(), { seen: '2026-12-21', stuck: '2026-12-20' });
+});
+
+/** Saves these settings over the last ones, `minutes` after 12:00 on the Sunday. */
+async function putNext(body, minutes = 0) {
+  mock.timers.setTime(NOW + minutes * 60_000);
+  assert.equal((await put({ version: (await saved()).version, settings: body })).status, 200);
+}
+
+const setTrial = (rule, day) => env.DB.prepare('INSERT OR REPLACE INTO rule_trials (rule, day) VALUES (?, ?)').bind(rule, day).run();
+
+/** Notes that the rule has run today, and gives a look at whether that is still noted. */
+async function markRun(rule) {
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO rule_checks (rule, day, user_id) VALUES (?, '2026-12-20', ?)").bind(rule, NOUR),
+    env.DB.prepare('INSERT INTO jobs (name, last_ok) VALUES (?, ?)').bind(`rule:${rule}`, NOW),
+  ]);
+  const count = (table) => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first('n');
+  return async () => [await count('rule_checks'), await count('jobs')];
+}
+
+test('off and on again is a new trial; preparing it, another text or person is not', async () => {
+  await saveRow();
+  await putNext(ruled({ seen: at(840) }));
+  assert.deepEqual(await trials(), { seen: '2026-12-20' });
+  const marks = await markRun('seen');
+  // At 14:30, when a trial worked out again would be tomorrow.
+  await putNext(ruled({ seen: at(840, { mode: 'prepared' }) }), 150);
+  await putNext({ ...ruled({ seen: at(840, { mode: 'prepared' }) }), texts: { check: { f: 'x' } }, people: { ...PEOPLE, [NOUR]: { show: false } } }, 150);
+  assert.deepEqual([await trials(), await marks()], [{ seen: '2026-12-20' }, [1, 1]]);
+  await putNext(ruled({ seen: { on: false } }), 150);
+  assert.deepEqual(await trials(), { seen: '2026-12-20' });
+  await putNext(ruled({ seen: at(840) }), 150);
+  assert.deepEqual([await trials(), await marks()], [{ seen: '2026-12-21' }, [0, 0]]);
+});
+
+test('a prepared rule that is to send by itself starts its trial again; the other way round it does not', async () => {
+  const both = (mode) => ruled({ seen: at(630, { mode }), stuck: at(780, { mode }) });
+  await saveRow(1, both('prepared'));
+  await setTrial('seen', '2026-12-17');
+  await setTrial('stuck', '2026-12-20');
+  const marks = await markRun('seen');
+  await putNext(both('auto'));
+  assert.deepEqual([await trials(), await marks()], [{ seen: '2026-12-21', stuck: '2026-12-20' }, [0, 0]]);
+  await setTrial('seen', '2026-12-17');
+  await putNext(both('prepared'), 120);
+  assert.deepEqual(await trials(), { seen: '2026-12-17', stuck: '2026-12-20' });
+  await putNext(both('auto'), 120); // 14:00: the time of both is over
+  assert.deepEqual(await trials(), { seen: '2026-12-21', stuck: '2026-12-21' });
+});
+
+test('the main switch off and on again is a new trial for a rule that stayed on', async () => {
+  await saveRow(1, ruled({ seen: at(630) }));
+  await setTrial('seen', '2026-12-17');
+  await putNext(settings({ rules: { on: false, seen: at(630) } }));
+  assert.deepEqual(await trials(), { seen: '2026-12-17' });
+  await putNext(ruled({ seen: at(630) }));
+  assert.deepEqual(await trials(), { seen: '2026-12-21' });
+});
+
+test('a time moved before the trial was seen works the trial day out again, and begins the day anew', async () => {
+  await saveRow();
+  await putNext(ruled({ seen: at(840), stuck: at(840) }));
+  const marks = await markRun('seen');
+  await putNext(ruled({ seen: at(630), stuck: at(840) }), 60); // at 13:00, from 14:00 to 10:30
+  assert.deepEqual([await trials(), await marks()], [{ seen: '2026-12-21', stuck: '2026-12-20' }, [0, 0]]);
+  await putNext(ruled({ seen: at(870), stuck: at(840) }), 60);
+  assert.deepEqual(await trials(), { seen: '2026-12-20', stuck: '2026-12-20' });
+});
+
+test('another weekday, a holiday or other work days before the trial work its day out again', async () => {
+  await saveRow();
+  const behind = (weekday, more) => settings({ rules: { on: true, behind: at(660, { weekday }) }, ...more });
+  await putNext(behind(3));
+  assert.deepEqual(await trials(), { behind: '2026-12-23' });
+  await putNext(behind(2));
+  assert.deepEqual(await trials(), { behind: '2026-12-22' });
+  await putNext(behind(2, { holidays: [{ day: '2026-12-22', name: 'Invented' }] }));
+  assert.deepEqual(await trials(), { behind: '2026-12-29' });
+  await putNext(behind(2));
+  assert.deepEqual(await trials(), { behind: '2026-12-22' });
+  await putNext(behind(2, { hours: { workDays: [0, 1, 3, 4] } }));
+  assert.deepEqual(await trials(), { behind: null }); // it can never run
+  await putNext(behind(2));
+  assert.deepEqual(await trials(), { behind: '2026-12-22' });
+});
+
+test('a holiday added on the trial day itself moves the trial', async () => {
+  await saveRow();
+  await putNext(ruled({ seen: at(840) }));
+  await putNext({ ...ruled({ seen: at(840) }), holidays: [{ day: '2026-12-20', name: 'Invented' }] }, 30);
+  assert.deepEqual(await trials(), { seen: '2026-12-21' });
+});
+
+test('a rule that has had its trial keeps it, whatever changes', async () => {
+  await saveRow(1, ruled({ seen: at(630), behind: at(660) }));
+  await setTrial('seen', '2026-12-17');
+  await setTrial('behind', '2026-12-16');
+  const marks = await markRun('seen');
+  const next = ruled({ seen: at(840), behind: at(700, { weekday: 1 }) });
+  await putNext({ ...next, holidays: [{ day: '2026-12-21', name: 'Invented' }], hours: { ...next.hours, workDays: [0, 1, 2] } });
+  assert.deepEqual([await trials(), await marks()], [{ seen: '2026-12-17', behind: '2026-12-16' }, [1, 1]]);
+});
+
+test('a rule that is on without a trial day gets one with the next save', async () => {
+  await saveRow(1, ruled({ seen: at(630) }));
+  await putNext(ruled({ seen: at(630) }));
+  assert.deepEqual(await trials(), { seen: '2026-12-21' });
+});
+
+test('a rule finished today and switched on again for later today starts its day anew', async () => {
+  await saveRow();
+  const check = env.DB.prepare('INSERT INTO rule_checks (rule, day, user_id) VALUES (?, ?, ?)');
+  const job = env.DB.prepare('INSERT INTO jobs (name, last_ok) VALUES (?, ?)');
+  await env.DB.batch([
+    check.bind('seen', '2026-12-20', NOUR), check.bind('seen', '2026-12-17', NOUR), check.bind('stuck', '2026-12-20', NOUR),
+    job.bind('rule:seen', NOW), job.bind('rule:reminder', NOW),
+  ]);
+  await put({ version: 1, settings: ruled({ seen: at(840) }) });
+  assert.deepEqual(await trials(), { seen: '2026-12-20' });
+  const { results: checks } = await env.DB.prepare('SELECT rule, day FROM rule_checks ORDER BY rule').all();
+  assert.deepEqual(checks, [{ rule: 'seen', day: '2026-12-17' }, { rule: 'stuck', day: '2026-12-20' }]);
+  assert.deepEqual((await env.DB.prepare('SELECT name FROM jobs').all()).results, [{ name: 'rule:reminder' }]);
+});
+
+test('a save that loses changes no trial', async () => {
+  await saveRow(4);
+  assert.equal((await put({ version: 3, settings: ruled({ seen: at(630) }) })).status, 409);
+  assert.deepEqual(await trials(), {});
+  const both = [ruled({ seen: at(630) }), ruled({ stuck: at(630) })];
+  const answers = await Promise.all(both.map((body) => put({ version: 4, settings: body })));
+  assert.deepEqual(answers.map(({ status }) => status).sort(), [200, 409]);
+  const winner = answers[0].status === 200 ? 'seen' : 'stuck';
+  assert.deepEqual(await trials(), { [winner]: '2026-12-21' });
+});
+
+test('a save that loses after its version was checked changes no trial, no check and no job', async () => {
+  await saveRow();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO rule_trials (rule, day) VALUES ('seen', '2026-12-10')"),
+    env.DB.prepare("INSERT INTO rule_checks (rule, day, user_id) VALUES ('seen', '2026-12-20', ?)").bind(NOUR),
+    env.DB.prepare("INSERT INTO jobs (name, last_ok) VALUES ('rule:seen', 1)"),
+  ]);
+  const workspace = teams;
+  teams = async () => {
+    await env.DB.prepare('UPDATE settings SET version = 2').run(); // the other device saves meanwhile
+    return workspace();
+  };
+  const next = settings({ people: { ...PEOPLE, [NEW]: {} }, rules: { on: true, seen: at(630) } });
+  assert.equal((await put({ version: 1, settings: next })).status, 409);
+  assert.deepEqual(await trials(), { seen: '2026-12-10' });
+  for (const table of ['rule_checks', 'jobs']) assert.equal(await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first('n'), 1);
+});
+
+test('the trial day and the settings are saved together or not at all', async () => {
+  await saveRow();
+  await env.DB.prepare("CREATE TRIGGER no_save BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'no'); END").run();
+  mock.method(console, 'log', () => {});
+  assert.equal((await put({ version: 1, settings: ruled({ seen: at(630) }) })).status, 502);
+  assert.deepEqual(await trials(), {});
 });

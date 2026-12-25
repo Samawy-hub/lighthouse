@@ -11,12 +11,16 @@ export async function latestActions(db) {
   return (await db.prepare(LATEST).all()).results;
 }
 
-export async function readJobsAndCounts(db) {
-  const [jobs, counts] = await db.batch([
+/** What a run needs to choose its job. `saved` is null before settings were first saved. */
+export async function readRunState(db) {
+  const [jobs, counts, settings, trials] = await db.batch([
     db.prepare('SELECT name, last_ok, last_error FROM jobs'),
     db.prepare('SELECT list_key, status, count, day FROM counts'),
+    db.prepare('SELECT body FROM settings WHERE id = 1'),
+    db.prepare('SELECT rule, day FROM rule_trials'),
   ]);
-  return { jobs: jobs.results, counts: counts.results };
+  const [row] = settings.results;
+  return { jobs: jobs.results, counts: counts.results, saved: row ? JSON.parse(row.body) : null, trials: trials.results };
 }
 
 /**
@@ -67,10 +71,10 @@ export async function saveFailure(db, job, code) {
 
 /**
  * What the page needs, in one trip. `saved` is null and `version` 0 before settings were first saved.
- * `today` picks the skips; `writesFrom` (ms) is the oldest write listed. The error of a write stays here.
+ * `today` picks the skips and the checks; `writesFrom` (ms) is the oldest write listed. The error of a write stays here.
  */
 export async function readStore(db, { today, writesFrom }) {
-  const [settings, actions, counts, jobs, dismissed, skips, trials, writes, logged] = (await db.batch([
+  const [settings, actions, counts, jobs, dismissed, skips, trials, checks, writes, logged] = (await db.batch([
     db.prepare('SELECT body, version FROM settings WHERE id = 1'),
     db.prepare(LATEST),
     db.prepare('SELECT list_key, status, count, day FROM counts'),
@@ -78,6 +82,7 @@ export async function readStore(db, { today, writesFrom }) {
     db.prepare('SELECT user_id AS user, day FROM dismissed_days'),
     db.prepare('SELECT user_id AS user, day, rule FROM skips WHERE day = ?').bind(today),
     db.prepare('SELECT rule, day FROM rule_trials'),
+    db.prepare('SELECT rule, day, user_id AS user FROM rule_checks WHERE day = ?').bind(today),
     db.prepare(`SELECT id, kind, user_id AS user, task_id AS taskId, rule, trial, state, created_at AS at
       FROM writes WHERE created_at >= ? ORDER BY created_at`).bind(writesFrom),
     db.prepare("SELECT task_id FROM writes WHERE kind = 'leave_log' AND state = 'sent' ORDER BY created_at"),
@@ -91,6 +96,7 @@ export async function readStore(db, { today, writesFrom }) {
     dismissed,
     skips,
     trials,
+    checks,
     writes: writes.map((write) => ({ ...write, trial: write.trial === 1 })),
     loggedLeaveIds: logged.map((write) => write.task_id),
   };
@@ -102,29 +108,67 @@ export async function readSettings(db) {
   return body === null ? null : JSON.parse(body);
 }
 
-/** `saved` is null and `version` 0 before settings were first saved. */
+/** `saved` is null and `version` 0 before settings were first saved. `trials` is [{rule, day}]. */
 export async function readSettingsRow(db) {
-  const row = await db.prepare('SELECT body, version FROM settings WHERE id = 1').first();
-  return { saved: row ? JSON.parse(row.body) : null, version: row?.version ?? 0 };
+  const [settings, trials] = await db.batch([
+    db.prepare('SELECT body, version FROM settings WHERE id = 1'),
+    db.prepare('SELECT rule, day FROM rule_trials'),
+  ]);
+  const [row] = settings.results;
+  return { saved: row ? JSON.parse(row.body) : null, version: row?.version ?? 0, trials: trials.results };
 }
 
-/** The next version, or null when `version` is not the saved one. One statement, so of two saves at once one wins. */
-export async function saveSettings(db, settings, version) {
-  const { results } = await db.prepare(`INSERT INTO settings (id, body, version)
-    SELECT 1, ?, ? + 1 WHERE ? = COALESCE((SELECT version FROM settings WHERE id = 1), 0)
+const IS_VERSION = '? = COALESCE((SELECT version FROM settings WHERE id = 1), 0)';
+
+/**
+ * The next version, or null when `version` is not the saved one. One statement, so of two saves at once one wins.
+ * `started` is [{rule, day}] of the rules whose trial starts: each gets its trial day, and begins `today` anew. These statements
+ * come before the save, while the version can still tell whether it will win.
+ */
+export async function saveSettings(db, settings, version, { started, today }) {
+  const save = db.prepare(`INSERT INTO settings (id, body, version)
+    SELECT 1, ?, ? + 1 WHERE ${IS_VERSION}
     ON CONFLICT (id) DO UPDATE SET body = excluded.body, version = excluded.version RETURNING version`)
-    .bind(JSON.stringify(settings), version, version).all();
+    .bind(JSON.stringify(settings), version, version);
+  const list = JSON.stringify(started);
+  const trials = started.length ? [
+    db.prepare(`INSERT INTO rule_trials (rule, day)
+      SELECT json_extract(value, '$.rule'), json_extract(value, '$.day') FROM json_each(?) WHERE ${IS_VERSION}
+      ON CONFLICT (rule) DO UPDATE SET day = excluded.day`).bind(list, version),
+    db.prepare(`DELETE FROM rule_checks WHERE day = ? AND rule IN (SELECT json_extract(value, '$.rule') FROM json_each(?))
+      AND ${IS_VERSION}`).bind(today, list, version),
+    db.prepare(`DELETE FROM jobs WHERE name IN (SELECT 'rule:' || json_extract(value, '$.rule') FROM json_each(?))
+      AND ${IS_VERSION}`).bind(list, version),
+  ] : [];
+  const { results } = (await db.batch([...trials, save])).at(-1);
   return results[0]?.version ?? null;
 }
 
-/** Saves a write as pending. Null when its ID is new, else the row that has it: {kind, user, taskId, state, code, at}. */
-export async function claimWrite(db, { id, kind, user, taskId, rule, trial, day, now }) {
+/** Whether a message that counts was saved for the person since a time. The reminder is the owner's own, and never counts. */
+const HAS_MESSAGE = `EXISTS (SELECT 1 FROM writes WHERE kind = 'message' AND user_id = ? AND rule IS NOT 'reminder'
+  AND trial = 0 AND state <> 'failed' AND created_at >= ?)`;
+
+/**
+ * Saves a write as pending. Null when its ID is new, else the row that has it: {kind, user, taskId, state, code, at}.
+ * The ID of a rule is the same all day, so its row is taken over, as if new, when it failed: that message did not go.
+ * With `aloneSince` (ms) it is not saved, and gives {isTaken: true}, when a message that counts was saved for this person
+ * since then. One statement, so of two different messages, or two second tries, at once only one is saved.
+ */
+export async function claimWrite(db, { id, kind, user, taskId, rule, trial, day, now, aloneSince = null }) {
   const { results } = await db.prepare(`INSERT INTO writes (id, kind, user_id, task_id, rule, trial, state, day, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT (id) DO NOTHING RETURNING id`)
-    .bind(id, kind, user, taskId, rule, trial ? 1 : 0, day, now).all();
+    SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ? WHERE ? IS NULL OR NOT ${HAS_MESSAGE}
+    ON CONFLICT (id) DO UPDATE SET state = 'pending', error = NULL, day = excluded.day, created_at = excluded.created_at, done_at = NULL
+      WHERE writes.state = 'failed' AND writes.rule = excluded.rule
+    RETURNING id`)
+    .bind(id, kind, user, taskId, rule, trial ? 1 : 0, day, now, aloneSince, user, aloneSince).all();
   if (results.length) return null;
-  return db.prepare(`SELECT kind, user_id AS user, task_id AS taskId, state, error AS code, created_at AS at
-    FROM writes WHERE id = ?`).bind(id).first();
+  // A row that failed and was not taken over: say so only when another message is the reason.
+  const found = await db.prepare(`SELECT kind, user_id AS user, task_id AS taskId, state, error AS code, created_at AS at,
+      state = 'failed' AND rule IS NOT NULL AND ? IS NOT NULL AND ${HAS_MESSAGE} AS isBlocked
+    FROM writes WHERE id = ?`).bind(aloneSince, user, aloneSince, id).first();
+  if (!found || found.isBlocked) return { isTaken: true };
+  const { isBlocked, ...row } = found;
+  return row;
 }
 
 /** `skipDay` also skips every rule for the person that day. `unlock` is the ID of a leave log whose days are free again. */
@@ -170,4 +214,52 @@ export async function lockDays(db, { id, user, days, now, since }) {
 
 export async function dismissDay(db, user, day) {
   await db.prepare('INSERT OR IGNORE INTO dismissed_days (user_id, day) VALUES (?, ?)').bind(user, day).run();
+}
+
+// The standing rules
+
+/**
+ * What decides whether a rule may write to these people, in one statement: a run has 50. `writes` holds their messages
+ * since `writesFrom` (ms), and those of rules from any time. `version` is that of the settings, 0 before they were first saved.
+ */
+export async function readRuleState(db, { users, today, writesFrom }) {
+  const list = JSON.stringify(users);
+  const row = await db.prepare(`SELECT
+      (SELECT body FROM settings WHERE id = 1) AS saved,
+      COALESCE((SELECT version FROM settings WHERE id = 1), 0) AS version,
+      (SELECT json_group_array(json_object('rule', rule, 'day', day)) FROM rule_trials) AS trials,
+      (SELECT json_group_array(json_object('id', id, 'kind', kind, 'user', user_id, 'rule', rule, 'trial', trial, 'state', state,
+        'at', created_at)) FROM writes WHERE kind = 'message' AND user_id IN (SELECT value FROM json_each(?))
+        AND (rule IS NOT NULL OR created_at >= ?)) AS writes,
+      (SELECT json_group_array(json_object('user', user_id, 'day', day, 'rule', rule)) FROM skips WHERE day = ?) AS skips,
+      (SELECT json_group_array(json_object('user', user_id, 'day', day)) FROM dismissed_days
+        WHERE user_id IN (SELECT value FROM json_each(?))) AS dismissed`).bind(list, writesFrom, today, list).first();
+  return Object.fromEntries(Object.entries(row).map(([name, text]) => [name, JSON.parse(text)])); // JSON.parse(null) is null
+}
+
+/** The users this rule has decided about that day. */
+export async function readChecked(db, rule, day) {
+  const { results } = await db.prepare('SELECT user_id FROM rule_checks WHERE rule = ? AND day = ?').bind(rule, day).all();
+  return results.map((row) => row.user_id);
+}
+
+// A save that restarts a rule clears its checks and its job row. A run that began before the save must not put them back, so
+// both statements mark nothing unless `version`, which the run began with, is still the saved one.
+
+export async function saveCheck(db, { rule, day, user, version }) {
+  await db.prepare(`INSERT OR IGNORE INTO rule_checks (rule, day, user_id) SELECT ?, ?, ? WHERE ${IS_VERSION}`)
+    .bind(rule, day, user, version).run();
+}
+
+/** Marks the rule finished for the day, and forgets the checks from before `keepFrom`. */
+export async function finishRule(db, { job, now, keepFrom, version }) {
+  await db.batch([
+    db.prepare(`INSERT INTO jobs (name, last_ok, last_error) SELECT ?, ?, NULL WHERE ${IS_VERSION}
+      ON CONFLICT (name) DO UPDATE SET last_ok = excluded.last_ok, last_error = NULL`).bind(job, now, version),
+    db.prepare('DELETE FROM rule_checks WHERE day < ?').bind(keepFrom),
+  ]);
+}
+
+export async function saveSkip(db, { user, day, rule }) {
+  await db.prepare('INSERT OR IGNORE INTO skips (user_id, day, rule) VALUES (?, ?, ?)').bind(user, day, rule).run();
 }

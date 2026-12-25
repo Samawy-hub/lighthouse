@@ -1,6 +1,8 @@
 /** PUT /api/settings. Nothing here is logged: the settings hold names and message texts. */
 
 import { validateSettings } from '../../src/rules/settings.js';
+import { RULES, trialDayFor } from '../../src/rules/standing.js';
+import { cairoDay } from '../../src/rules/time.js';
 import { clickup, ClickUpError } from './clickup.js';
 import { readConfig } from './config.js';
 import { fail, json } from './guard.js';
@@ -34,7 +36,30 @@ async function workspaceIds(env, config) {
   return null;
 }
 
-export async function putSettings(request, env) {
+/** Everything that decides on which days, and when, a rule runs. */
+const timesOf = ({ rules, hours, holidays }, rule) => JSON.stringify([
+  rules[rule].at, rules[rule].weekday, [...hours.workDays].sort(), holidays.map(({ day }) => day).sort(),
+]);
+
+/**
+ * The rules whose trial starts with this save, each with its day: those switched on, those that were prepared and are now to
+ * send by themselves, and those whose times change before their trial day is over. Otherwise the old trial day could pass
+ * without a run, and the next one would write to the team.
+ */
+function startedRules({ settings: before, trials }, after, now) {
+  const today = cairoDay(now);
+  const isOn = ({ rules }, rule) => rules.on && rules[rule].on;
+  const isStarted = (rule) => {
+    if (!isOn(after, rule)) return false;
+    const trialDay = trials.find((row) => row.rule === rule)?.day;
+    if (!isOn(before, rule) || !trialDay) return true;
+    if (before.rules[rule].mode === 'prepared' && after.rules[rule].mode === 'auto') return true;
+    return trialDay >= today && timesOf(before, rule) !== timesOf(after, rule);
+  };
+  return RULES.filter(isStarted).map((rule) => ({ rule, day: trialDayFor(rule, now, after) }));
+}
+
+export async function putSettings(request, env, now) {
   const body = await readBody(request);
   if (!body || typeof body !== 'object') return refuse('', 'must be JSON of at most 64 KB');
   if (!Number.isInteger(body.version) || body.version < 0) return refuse('version', 'must be a whole number');
@@ -45,8 +70,8 @@ export async function putSettings(request, env) {
   const conflict = ({ saved, version }) => fail('conflict', { settings: settingsFor(config, saved), version });
   const before = await readSettingsRow(env.DB);
   if (before.version !== body.version) return conflict(before);
-  const { people } = settingsFor(config, before.saved);
-  const added = Object.keys(checked.value.people).filter((id) => !Object.hasOwn(people, id));
+  const old = settingsFor(config, before.saved);
+  const added = Object.keys(checked.value.people).filter((id) => !Object.hasOwn(old.people, id));
   if (added.length) {
     const known = await workspaceIds(env, config);
     if (!known) return fail('clickup_down');
@@ -56,7 +81,8 @@ export async function putSettings(request, env) {
     }
   }
 
-  const version = await saveSettings(env.DB, checked.value, body.version);
+  const started = startedRules({ settings: old, trials: before.trials }, checked.value, now);
+  const version = await saveSettings(env.DB, checked.value, body.version, { started, today: cairoDay(now) });
   // Another save may have come in between.
   return version === null ? conflict(await readSettingsRow(env.DB)) : json(200, { version });
 }

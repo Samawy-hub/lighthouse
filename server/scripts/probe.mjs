@@ -96,7 +96,7 @@ const leaveOfRequest = (config, users, page, more = {}) => get(`${V2}/list/${lea
   'assignees[]': users, include_closed: 'true', page, ...more,
 });
 
-/** The server's own overlap read: leave whose first day is from 366 days before `from` to one day after `to` (ms). */
+/** The server's own overlap read: leave whose first day is from 366 days before `from` to 61 days after `to` (ms). */
 function overlapRequest(config, user, from, to, page) {
   const filter = overlapFilter(config, { from: cairoDay(from), to: cairoDay(to) });
   return leaveOfRequest(config, [user], page, { subtasks: 'false', custom_fields: filter });
@@ -385,10 +385,10 @@ async function overlap(tools) {
   const all = await readPages(tools, 'قراءة كل إجازات الشخص', (page) => leaveOfRequest(config, [user], page));
   const found = await readPages(tools, 'البحث بالتاريخ', (page) => overlapRequest(config, user, from, to, page));
   const foundIds = new Set(found.map((task) => task?.id));
-  const expected = all.filter((task) => startsIn(task, from - 366 * DAY_MS, to));
+  const expected = all.filter((task) => startsIn(task, from - 366 * DAY_MS, to + 60 * DAY_MS));
   const missing = expected.filter((task) => !foundIds.has(task.id)).length;
   // The search is one day wider, and ClickUp may compare whole days: two days is still a good answer.
-  const outside = found.filter((task) => !startsIn(task, from - 368 * DAY_MS, to + 2 * DAY_MS)).length;
+  const outside = found.filter((task) => !startsIn(task, from - 368 * DAY_MS, to + 62 * DAY_MS)).length;
 
   say(`كل طلبات الشخص: ${all.length}`);
   say(`المفروض يرجع: ${expected.length}، منهم مقفول ${expected.filter(isClosed).length}`);

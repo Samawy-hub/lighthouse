@@ -6,6 +6,7 @@ import { NotSetUp } from './config.js';
 import { fail, guardWrite, json } from './guard.js';
 import { readSource, storeForPage } from './read.js';
 import { runScheduled } from './record.js';
+import { postSkip, sendRuleMessage } from './rules.js';
 import { putSettings } from './settings.js';
 import { postDismiss, postLeaveAnswer, postLeaveLog, postMessage } from './writes.js';
 
@@ -17,10 +18,11 @@ function backToPage() {
 const ROUTES = {
   'GET /api/health': () => json(200, { ok: true }),
   'GET /api/login': backToPage,
-  'POST /api/message': postMessage,
+  'POST /api/message': (request, env, now) => postMessage(request, env, now, sendRuleMessage),
   'POST /api/leave/answer': postLeaveAnswer,
   'POST /api/leave/log': postLeaveLog,
   'POST /api/day/dismiss': postDismiss,
+  'POST /api/rules/skip': postSkip,
   'PUT /api/settings': putSettings,
 };
 
