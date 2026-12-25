@@ -102,9 +102,9 @@ test.describe('Today: blue panel, counters, people, feed, search, filters, panel
     const msgButtons = page.locator('.cd [data-ms] button');
     await expect(msgButtons).toHaveCount(7); // Eliot Marsh is on leave
     for (let i = 0; i < 7; i += 1) {
-      await expect(msgButtons.nth(i)).toHaveAttribute('aria-disabled', 'true');
+      await expect(msgButtons.nth(i)).not.toHaveAttribute('aria-disabled', 'true');
       const title = await msgButtons.nth(i).getAttribute('title');
-      expect(title).toBeTruthy();
+      expect(title).toBeNull();
     }
     await expect(page.locator('#app')).not.toContainText('Log leave');
 

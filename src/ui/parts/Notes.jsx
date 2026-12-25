@@ -27,7 +27,7 @@ function latestTimestamp(entries, allEntries) {
   return fromAll.length > 0 ? Math.max(...fromAll) : null;
 }
 
-function pickTrouble(status, signedOut) {
+export function pickTrouble(status, signedOut) {
   const allEntries = Object.entries(status || {});
   const failed = allEntries.filter(([, s]) => s?.state === 'failed');
   const codes = new Set(failed.map(([, s]) => s?.code).filter(Boolean));

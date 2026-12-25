@@ -604,3 +604,27 @@ html.modal-open{overflow:hidden}
 .ph-in{display:inline-grid;place-items:center;font-weight:700;font-size:calc(var(--z,30px) * .38);color:var(--ink);background:var(--tr);user-select:none;line-height:1}
 .bt[aria-disabled="true"]{background:var(--in);color:var(--mut);border-color:var(--ln);cursor:not-allowed}
 .bt[aria-disabled="true"]:hover{border-color:var(--ln)}
+
+/* Messages */
+#toasts{position:fixed;inset:auto auto 22px 50%;transform:translateX(-50%);width:min(500px,calc(100% - 32px));display:grid;gap:10px;z-index:9}
+#toasts>#toast{position:static;transform:none;width:auto;order:-1}
+.dw .msg .to{justify-content:start}
+.to>div{flex:1;display:grid}
+.to>.bt{flex:none}
+.ask{display:grid;gap:6px;justify-items:start}
+.ask .bt{padding:4px 9px;gap:6px;white-space:normal;text-align:start}
+#toast:focus{outline:none}
+#toast ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:12px;max-height:46vh;overflow:auto}
+#toast li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px}
+#toast li button{padding:0;margin-inline-end:18px}
+#toast p{white-space:pre-line}
+#toast a{display:flex;width:fit-content;align-items:center;min-height:36px;color:inherit;font-weight:700;text-underline-offset:3px}
+#toast a:focus-visible{outline-color:currentColor}
+#toast [aria-disabled="true"]{text-decoration:none;cursor:not-allowed}
+.bk2 p{white-space:pre-line}
+@media(max-width:640px){
+#toasts{bottom:76px}
+dialog #toasts{bottom:16px}
+#toast a{min-height:44px}
+.do>.sm{grid-row:2;grid-column:2;justify-self:end}
+}

@@ -4,12 +4,10 @@ import { isWorkDay } from '../../rules/hours.js';
 import { lastWeekModel } from '../../model/team.js';
 import { useModel } from '../useModel.js';
 import { navigate, usePanel } from '../route.js';
-import { SendIcon } from '../parts/Icons.jsx';
+import { BulkMessage } from '../parts/Compose.jsx';
 import { formatDateRange, formatHM, weekdayShort } from '../parts/format.js';
 import WeekRow from './WeekRow.jsx';
 import WeekShapes from './WeekShapes.jsx';
-
-const MSG_DISABLED_TITLE = 'Sending messages will be turned on in a later step';
 
 function weekRangeDays(firstDay, settings) {
   const wds = settings?.hours?.workDays;
@@ -280,23 +278,7 @@ export default function Week() {
             {catchingUpWithLeft.length === 1 ? 'person has' : 'people have'} hours left
           </b>
         ) : null}
-        <span id="bulk">
-          {behindPeople.length > 0 ? (
-            <button
-              type="button"
-              className="bt go"
-              data-bulk="1"
-              aria-disabled="true"
-              title={MSG_DISABLED_TITLE}
-              onClick={(e) => {
-                e.preventDefault();
-              }}
-            >
-              <SendIcon />
-              Message {behindPeople.length} behind
-            </button>
-          ) : null}
-        </span>
+        <BulkMessage people={behindPeople} />
       </div>
 
       <section className="pn">

@@ -2,11 +2,9 @@ import React from 'react';
 import { openPerson } from '../route.js';
 import Photo from '../parts/Photo.jsx';
 import Text from '../parts/Text.jsx';
-import { SendIcon } from '../parts/Icons.jsx';
+import { MessageButton } from '../parts/Compose.jsx';
 import { formatHM } from '../parts/format.js';
 import DayBars from './DayBars.jsx';
-
-const MSG_DISABLED_TITLE = 'Sending messages will be turned on in a later step';
 
 function renderThisWeekStatus(person, isOff, upToDay) {
   const week = person.week;
@@ -117,20 +115,7 @@ export default function WeekRow({
         <span data-ms="" />
       ) : (
         <span data-ms={person.id}>
-          <button
-            type="button"
-            className="bt ms"
-            aria-disabled="true"
-            title={MSG_DISABLED_TITLE}
-            aria-label={`Message ${person.first}`}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-            }}
-          >
-            <SendIcon />
-            Message
-          </button>
+          <MessageButton person={person} />
         </span>
       )}
     </div>

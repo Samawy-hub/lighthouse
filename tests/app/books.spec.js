@@ -61,8 +61,8 @@ test.describe('Today: stuck books, projects, and services', () => {
 
     // Disabled Message buttons in stuck rows match Task 13 style
     const firstMsgBtn = page.locator('.sb .rw [data-mk] button').first();
-    await expect(firstMsgBtn).toHaveAttribute('aria-disabled', 'true');
-    await expect(firstMsgBtn).toHaveAttribute('title', /.+/);
+    await expect(firstMsgBtn).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(firstMsgBtn).not.toHaveAttribute('title', /.+/);
 
     // Open full stuck list via "See all N" -> ?list=stuck
     const moreBtn = page.locator('.sb [data-more]');

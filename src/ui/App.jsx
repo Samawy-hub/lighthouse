@@ -3,6 +3,7 @@ import Header from './Header.jsx';
 import { usePath, screenForPath } from './route.js';
 import { ModelProvider, useModel } from './useModel.js';
 import Notes from './parts/Notes.jsx';
+import Toast from './parts/Toast.jsx';
 import Today from './today/Today.jsx';
 import Week from './week/Week.jsx';
 import Leaves from './leaves/Leaves.jsx';
@@ -101,6 +102,7 @@ function Shell({ mode, onModeChange }) {
         )}
       </main>
       <Person />
+      <Toast />
     </>
   );
 }

@@ -4,7 +4,8 @@ import { openPerson } from '../route.js';
 import Photo from '../parts/Photo.jsx';
 import { StatusPill, ActionPill, StatePill, statusColor } from '../parts/Pill.jsx';
 import Text from '../parts/Text.jsx';
-import { SendIcon, FlagIcon, CalIcon } from '../parts/Icons.jsx';
+import { FlagIcon, CalIcon } from '../parts/Icons.jsx';
+import { MessageButton } from '../parts/Compose.jsx';
 import {
   formatHM,
   clockFromMinutes,
@@ -320,20 +321,7 @@ export default function Card({
         </p>
         {person.state === 'leave' ? null : (
           <span data-ms={person.id}>
-            <button
-              type="button"
-              className="bt ms"
-              aria-disabled="true"
-              title="Sending messages will be turned on in a later step"
-              aria-label={`Message ${person.first}`}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-            >
-              <SendIcon />
-              Message
-            </button>
+            <MessageButton person={person} />
           </span>
         )}
       </div>

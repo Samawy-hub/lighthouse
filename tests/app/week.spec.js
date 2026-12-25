@@ -169,15 +169,15 @@ test.describe('Week: this week and last week', () => {
       expect(b.w).toBeLessThanOrEqual(130);
       expect(b.w).toBe(buttonsMeta[0].w);
       expect(Math.abs(b.x - buttonsMeta[0].x)).toBeLessThanOrEqual(1);
-      expect(b.disabled).toBe('true');
-      expect(b.title).toBeTruthy();
+      expect(b.disabled).toBeNull();
+      expect(b.title).toBeNull();
     }
 
     // Bulk message button is visible and disabled, counting the 2 people behind
     const bulkBtn = page.locator('#bulk [data-bulk]');
     await expect(bulkBtn).toBeVisible();
     await expect(bulkBtn).toHaveText('Message 2 behind');
-    await expect(bulkBtn).toHaveAttribute('aria-disabled', 'true');
+    await expect(bulkBtn).not.toHaveAttribute('aria-disabled', 'true');
 
     // Clicking a person opens ?person=<id>
     await page.locator('.wk .wh', { hasText: 'Tessa Holt' }).click();
