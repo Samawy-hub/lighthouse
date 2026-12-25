@@ -1,6 +1,7 @@
 /** Answers in JSON, the error codes, and the check every write passes. */
 
 const STATUS = {
+  signed_out: 401,
   refused: 403,
   bad_request: 400,
   not_found: 404,

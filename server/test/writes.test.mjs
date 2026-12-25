@@ -1,15 +1,14 @@
-import { test, before, beforeEach, afterEach, mock } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { openD1 } from './d1.mjs';
-import { resetKeys } from '../src/access.js';
+import { openSession, SIGN_IN } from './session.mjs';
 import { dayStart } from '../../src/rules/time.js';
 import worker from '../src/index.js';
 import { lockDays } from '../src/store.js';
 import { sendMessage } from '../src/writes.js';
 
 const APP = 'https://app.example';
-const ISS = 'https://invented-team.cloudflareaccess.com';
 const API = 'https://api.clickup.com/api';
 const KEY = 'pk_test_invented';
 const NOW = Date.parse('2026-12-20T10:00Z'); // a Sunday, noon in Cairo
@@ -50,24 +49,11 @@ const PUT_TASK = `PUT /v2/task/${TASK}`;
 const SUPERVISE = `POST /v2/task/${TASK}/field/field-supervisor`;
 
 const realFetch = globalThis.fetch;
-let token;
-let jwk;
+let cookie;
 let env;
 let asked;
 let logged;
 let replies;
-
-const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-
-before(async () => {
-  const rsa = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
-  const pair = await crypto.subtle.generateKey(rsa, true, ['sign', 'verify']);
-  jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
-  const claims = { iss: ISS, aud: ['aud-of-the-app'], email: 'lead@example.com', exp: (NOW + DAY) / 1000 };
-  const signed = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64(claims)}`;
-  const signature = await crypto.subtle.sign(rsa.name, pair.privateKey, new TextEncoder().encode(signed));
-  token = `${signed}.${Buffer.from(signature).toString('base64url')}`;
-});
 
 /** A leave request as ClickUp sends it. */
 function leaveTask({ id = TASK, users = [NOUR], from, to, status = 'new request', list = '990205', created = NOW - DAY, supervisor = OWNER } = {}) {
@@ -101,12 +87,11 @@ function inRange(tasks, query) {
 const request = (more) => leaveTask({ from: '2026-12-29', to: '2026-12-31', ...more });
 
 beforeEach(async () => {
-  resetKeys();
   mock.timers.enable({ apis: ['Date'], now: NOW });
   env = {
-    ACCESS_TEAM: 'invented-team', ACCESS_AUD: 'aud-of-the-app', ALLOWED_EMAIL: 'lead@example.com', APP_ORIGIN: APP,
-    DB: openD1(), CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG),
+    ...SIGN_IN, DB: openD1(), CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG),
   };
+  cookie = await openSession(env);
   const people = { [OWNER]: { show: true }, [NOUR]: { show: true }, [OMAR]: { show: false }, [GONE]: { show: true } };
   await env.DB.prepare('INSERT INTO settings (id, body, version) VALUES (1, ?, 1)').bind(JSON.stringify({ people })).run();
   asked = [];
@@ -126,7 +111,6 @@ beforeEach(async () => {
     [SUPERVISE]: {},
   };
   globalThis.fetch = async (address, init) => {
-    if (String(address).startsWith(ISS)) return new Response(JSON.stringify({ keys: [jwk] }));
     const url = new URL(address);
     const call = `${init.method} ${url.href.slice(API.length).split('?')[0]}`;
     asked.push({ call, query: url.searchParams, body: init.body && JSON.parse(init.body), init });
@@ -150,7 +134,7 @@ afterEach(() => {
 
 const OWN = { Origin: APP, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' };
 
-function post(route, body, headers = { ...OWN, 'Cf-Access-Jwt-Assertion': token }) {
+function post(route, body, headers = { ...OWN, Cookie: cookie }) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   return worker.fetch(new Request(`${APP}/api/${route}`, { method: 'POST', headers, body: text }), env);
 }
@@ -225,10 +209,11 @@ test('every change to ClickUp is one of the five in writes.js', () => {
 
 const ROUTES = [['message', message], ['leave/answer', answer], ['leave/log', log]];
 
-test('no Access, or another origin: refused, ClickUp is not asked', async () => {
-  const signed = { ...OWN, 'Cf-Access-Jwt-Assertion': token };
+test('no session, or another origin: refused, ClickUp is not asked', async () => {
+  const signed = { ...OWN, Cookie: cookie };
   for (const [route, body] of [...ROUTES, ['day/dismiss', () => ({ user: NOUR, day: '2026-12-17' })]]) {
-    for (const headers of [OWN, { ...signed, Origin: 'https://other.example' }, { ...signed, 'Sec-Fetch-Site': 'cross-site' }]) {
+    assert.equal((await post(route, body(), OWN)).status, 401, route);
+    for (const headers of [{ ...signed, Origin: 'https://other.example' }, { ...signed, 'Sec-Fetch-Site': 'cross-site' }]) {
       assert.equal((await post(route, body(), headers)).status, 403, route);
     }
     assert.equal((await post(route, body(), { ...signed, 'Content-Type': 'text/plain' })).status, 415, route);
@@ -331,7 +316,7 @@ test('when the final state cannot be saved, the answer says what happened and it
 });
 
 test('a write goes on to its end when the page is gone', async () => {
-  const signed = { ...OWN, 'Cf-Access-Jwt-Assertion': token };
+  const signed = { ...OWN, Cookie: cookie };
   for (const [i, [route, body]] of ROUTES.entries()) {
     const held = [];
     const ctx = { waitUntil: (promise) => { held.push(promise); } };
@@ -346,7 +331,7 @@ test('a write goes on to its end when the page is gone', async () => {
 test('what waitUntil holds never rejects, and a read is not held', async () => {
   const held = [];
   const ctx = { waitUntil: (promise) => { held.push(promise); } };
-  const signed = { ...OWN, 'Cf-Access-Jwt-Assertion': token };
+  const signed = { ...OWN, Cookie: cookie };
   await worker.fetch(new Request(`${APP}/api/health`, { headers: signed }), env, ctx);
   assert.equal(held.length, 0);
   breakStore(/INSERT INTO writes/);
@@ -542,8 +527,7 @@ test('the post gets no answer in 15 s, or a 5xx: unknown, never repeated', async
     assert.deepEqual(await ok('message', sent), { state: 'unknown', code: 'clickup_down', at: NOW });
     assert.deepEqual(changes(), [OPEN, SAY]);
   }
-  const waits = timeout.mock.calls.filter(({ arguments: [ms] }) => ms === 15_000);
-  assert.equal(waits.length, 5 * [TEAM, OPEN, SAY].length); // the others are Access's own
+  assert.deepEqual(timeout.mock.calls.map(({ arguments: [ms] }) => ms), Array(5 * [TEAM, OPEN, SAY].length).fill(15_000));
 });
 
 test('the post gets a 4xx: failed', async () => {
@@ -756,7 +740,7 @@ test('a log creates one approved request with everything in it', async () => {
   });
   const [row] = await rows('writes');
   assert.deepEqual([row.kind, row.user_id, row.task_id, row.state, row.error], ['leave_log', NOUR, TASK, 'sent', null]);
-  const store = await (await worker.fetch(new Request(`${APP}/api/store`, { headers: { 'Cf-Access-Jwt-Assertion': token } }), env)).json();
+  const store = await (await worker.fetch(new Request(`${APP}/api/store`, { headers: { Cookie: cookie } }), env)).json();
   assert.deepEqual(store.loggedLeaveIds, [TASK]);
 });
 

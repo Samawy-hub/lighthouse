@@ -306,6 +306,7 @@ test.describe('Week: this week and last week', () => {
       await expect(page.locator('#app [aria-busy="true"]')).toHaveCount(0);
       await expect(page.locator('.wk')).toHaveCount(8);
       await expect(page.locator('.bar [data-at="b-hours"]')).toHaveText(`Target ${target}h a week`);
+      await expect(page.locator('.wk .stt', { hasText: '?' })).toHaveCount(0); // leaves can arrive last
 
       const rows = await page.locator('.wk').evaluateAll((els) =>
         els.map((el) => ({

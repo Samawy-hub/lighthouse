@@ -774,6 +774,7 @@ export const DEFAULT_STORE = createDefaultStore();
 export const DEFAULT_HEALTH = { ok: true };
 
 const CODE_STATUS = {
+  signed_out: 401,
   bad_request: 400,
   refused: 403,
   not_found: 404,
@@ -845,6 +846,7 @@ function matchFail(failMap, url, ws) {
  * `overrides` accepts:
  * - Route keys starting with '/api/' (object, {status, body}, or function(route, url))
  * - Optional keys: `now`, `fail` ({ [sourceOrPath]: code | {status, code, retryAfter} }),
+ *   `signedOut` (true: there is no session, as after POST /api/logout),
  *   `delay` (ms or async gate function(url)), `workspace` (function(ws) to mutate workspace).
  */
 export async function installFakeApi(page, overrides = {}) {
@@ -865,6 +867,7 @@ export async function installFakeApi(page, overrides = {}) {
 
   const failMap = overrides.fail || null;
   const delayOpt = overrides.delay || null;
+  let signedOut = Boolean(overrides.signedOut);
 
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
@@ -893,6 +896,17 @@ export async function installFakeApi(page, overrides = {}) {
         return;
       }
       await jsonResponse(route, 200, handler);
+      return;
+    }
+
+    if (key === '/api/logout' && route.request().method() === 'POST') {
+      signedOut = true;
+      await jsonResponse(route, 200, { ok: true });
+      return;
+    }
+
+    if (signedOut) {
+      await jsonResponse(route, 401, { error: { code: 'signed_out' } });
       return;
     }
 

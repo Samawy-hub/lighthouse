@@ -37,6 +37,7 @@ test('the migration makes every table of the plan', async () => {
   const db = openD1();
   const columns = {
     settings: ['id', 'body', 'version'],
+    sessions: ['token_hash', 'email', 'expires_at'],
     action_history: ['task_id', 'list_key', 'action', 'first_seen', 'exact'],
     counts: ['list_key', 'status', 'count', 'day'],
     jobs: ['name', 'last_ok', 'last_error'],

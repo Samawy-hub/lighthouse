@@ -1,6 +1,5 @@
-/** The Lighthouse Worker. Every request it handles is checked before any route is looked up. */
+/** The Lighthouse Worker. Only signing in and out work without a session: every other request is checked first. */
 
-import { accessIsSetUp, verifyAccess } from './access.js';
 import { ClickUpError } from './clickup.js';
 import { NotSetUp } from './config.js';
 import { fail, guardWrite, json } from './guard.js';
@@ -8,16 +7,11 @@ import { readSource, storeForPage } from './read.js';
 import { runScheduled } from './record.js';
 import { postSkip, sendRuleMessage } from './rules.js';
 import { putSettings } from './settings.js';
+import { endSession, finishLogin, readSession, signInIsSetUp, startLogin } from './signin.js';
 import { postDismiss, postLeaveAnswer, postLeaveLog, postMessage } from './writes.js';
-
-/** The page sends the person here to sign in again: Access asks for the code, then this leads back to the page. */
-function backToPage() {
-  return new Response(null, { status: 302, headers: { Location: '/', 'Cache-Control': 'no-store' } });
-}
 
 const ROUTES = {
   'GET /api/health': () => json(200, { ok: true }),
-  'GET /api/login': backToPage,
   'POST /api/message': (request, env, now) => postMessage(request, env, now, sendRuleMessage),
   'POST /api/leave/answer': postLeaveAnswer,
   'POST /api/leave/log': postLeaveLog,
@@ -29,10 +23,14 @@ const ROUTES = {
 const READ = '/api/read/';
 
 async function handle(request, env) {
-  if (!accessIsSetUp(env)) return fail('not_set_up');
-  const access = await verifyAccess(request, env, Date.now());
-  if (!access.ok) return fail('refused');
+  if (!signInIsSetUp(env)) return fail('not_set_up');
   const { pathname, searchParams } = new URL(request.url);
+  const called = `${request.method} ${pathname}`;
+  if (called === 'GET /api/login') return startLogin(env);
+  if (called === 'GET /api/callback') return finishLogin(request, env, Date.now());
+  if (called === 'POST /api/logout') return guardWrite(request, env) ?? endSession(request, env);
+  const session = await readSession(request, env, Date.now());
+  if (!session.ok) return fail('signed_out');
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     const refusal = guardWrite(request, env);
     if (refusal) return refusal;
@@ -41,7 +39,7 @@ async function handle(request, env) {
   } else if (pathname.startsWith(READ)) {
     return readSource(env, Date.now(), pathname.slice(READ.length), searchParams);
   }
-  const route = ROUTES[`${request.method} ${pathname}`];
+  const route = ROUTES[called];
   return route ? route(request, env, Date.now()) : fail('not_found');
 }
 

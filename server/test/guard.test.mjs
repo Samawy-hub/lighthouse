@@ -48,7 +48,7 @@ test('json and fail answer with the agreed codes and are never stored', async ()
   assert.deepEqual(await ok.json(), { a: 1 });
 
   const statuses = {
-    refused: 403, bad_request: 400, not_found: 404, conflict: 409,
+    signed_out: 401, refused: 403, bad_request: 400, not_found: 404, conflict: 409,
     slow_down: 429, key_refused: 502, clickup_down: 502, not_set_up: 500,
   };
   for (const [code, status] of Object.entries(statuses)) {

@@ -2,7 +2,7 @@
   "name": "lighthouse-api",
   "private": true,
   "version": "1.0.0",
-  "description": "The Lighthouse Worker: a small API behind Cloudflare Access",
+  "description": "The Lighthouse Worker: a small API behind Sign in with Google",
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",

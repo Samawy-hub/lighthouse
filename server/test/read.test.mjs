@@ -1,12 +1,11 @@
-import { test, before, beforeEach, afterEach, mock } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { openD1 } from './d1.mjs';
-import { resetKeys } from '../src/access.js';
+import { openSession, SIGN_IN } from './session.mjs';
 import { DEFAULT_SETTINGS, withDefaults } from '../../src/rules/settings.js';
 import worker from '../src/index.js';
 
 const APP = 'https://app.example';
-const ISS = 'https://invented-team.cloudflareaccess.com';
 const V2 = 'https://api.clickup.com/api/v2';
 const KEY = 'pk_test_invented';
 const NOW = Date.parse('2026-12-20T10:00Z');
@@ -30,31 +29,17 @@ const CONFIG = {
 };
 
 const realFetch = globalThis.fetch;
-let token;
-let jwk;
+let cookie;
 let env;
 let asked;
 let logged;
 
-const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-
-before(async () => {
-  const rsa = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
-  const pair = await crypto.subtle.generateKey(rsa, true, ['sign', 'verify']);
-  jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
-  const claims = { iss: ISS, aud: ['aud-of-the-app'], email: 'lead@example.com', exp: (NOW + DAY) / 1000 };
-  const signed = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64(claims)}`;
-  const signature = await crypto.subtle.sign(rsa.name, pair.privateKey, new TextEncoder().encode(signed));
-  token = `${signed}.${Buffer.from(signature).toString('base64url')}`;
-});
-
-beforeEach(() => {
-  resetKeys();
+beforeEach(async () => {
   mock.timers.enable({ apis: ['Date'], now: NOW });
   env = {
-    ACCESS_TEAM: 'invented-team', ACCESS_AUD: 'aud-of-the-app', ALLOWED_EMAIL: 'lead@example.com', APP_ORIGIN: APP,
-    DB: openD1(), CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG),
+    ...SIGN_IN, DB: openD1(), CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG),
   };
+  cookie = await openSession(env);
   asked = [];
   logged = [];
   for (const name of ['log', 'error', 'warn']) mock.method(console, name, (line) => { logged.push(line); });
@@ -70,7 +55,6 @@ afterEach(() => {
 /** `answer` is a Response, an object to send as JSON, or a function giving one of them. */
 function clickupGives(answer) {
   globalThis.fetch = async (address, init) => {
-    if (String(address).startsWith(ISS)) return new Response(JSON.stringify({ keys: [jwk] }));
     asked.push({ url: String(address), init });
     const result = typeof answer === 'function' ? await answer(init) : answer;
     return result instanceof Response ? result : new Response(JSON.stringify(result));
@@ -78,7 +62,7 @@ function clickupGives(answer) {
 }
 
 function send(path, { method = 'GET', headers = {} } = {}) {
-  return worker.fetch(new Request(`${APP}/api/${path}`, { method, headers: { 'Cf-Access-Jwt-Assertion': token, ...headers } }), env);
+  return worker.fetch(new Request(`${APP}/api/${path}`, { method, headers: { Cookie: cookie, ...headers } }), env);
 }
 
 async function assertError(res, status, error, note) {
@@ -207,9 +191,9 @@ test('only GET and HEAD read', async () => {
   assert.equal((await send('store', { method: 'HEAD' })).status, 200);
 });
 
-test('reading needs Access', async () => {
+test('reading needs a session', async () => {
   for (const path of ['read/members', 'store']) {
-    await assertError(await worker.fetch(new Request(`${APP}/api/${path}`), env), 403, { code: 'refused' });
+    await assertError(await worker.fetch(new Request(`${APP}/api/${path}`), env), 401, { code: 'signed_out' });
   }
   assert.deepEqual(asked, []);
 });
@@ -366,7 +350,7 @@ test('/api/store never gives a secret, even one left in the configuration', asyn
   env.CLICKUP_CONFIG = JSON.stringify({ ...CONFIG, token: KEY, lists });
   const text = await (await send('store')).text();
   assert.deepEqual(JSON.parse(text).config, CONFIG);
-  for (const secret of [KEY, env.ACCESS_AUD, env.ALLOWED_EMAIL, env.ACCESS_TEAM]) assert.ok(!text.includes(secret));
+  for (const secret of [KEY, env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, env.ALLOWED_EMAIL, cookie.split('=')[1]]) assert.ok(!text.includes(secret));
 });
 
 test("/api/store gives today's skips by the Cairo day, and writes of the last 14 days", async () => {

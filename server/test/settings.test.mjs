@@ -1,12 +1,11 @@
-import { test, before, beforeEach, afterEach, mock } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { openD1 } from './d1.mjs';
-import { resetKeys } from '../src/access.js';
+import { openSession, SIGN_IN } from './session.mjs';
 import { withDefaults } from '../../src/rules/settings.js';
 import worker from '../src/index.js';
 
 const APP = 'https://app.example';
-const ISS = 'https://invented-team.cloudflareaccess.com';
 const KEY = 'pk_test_invented';
 const NOW = Date.parse('2026-12-20T10:00Z');
 const OWNER = '770001';
@@ -25,36 +24,21 @@ const CONFIG = {
 const OWN = { Origin: APP, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' };
 
 const realFetch = globalThis.fetch;
-let token;
-let jwk;
+let cookie;
 let env;
 let asked;
 let teams;
 
-const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-
-before(async () => {
-  const rsa = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
-  const pair = await crypto.subtle.generateKey(rsa, true, ['sign', 'verify']);
-  jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
-  const claims = { iss: ISS, aud: ['aud-of-the-app'], email: 'lead@example.com', exp: NOW / 1000 + 24 * 3600 };
-  const signed = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64(claims)}`;
-  const signature = await crypto.subtle.sign(rsa.name, pair.privateKey, new TextEncoder().encode(signed));
-  token = `${signed}.${Buffer.from(signature).toString('base64url')}`;
-});
-
 beforeEach(async () => {
-  resetKeys();
   mock.timers.enable({ apis: ['Date'], now: NOW });
   env = {
-    ACCESS_TEAM: 'invented-team', ACCESS_AUD: 'aud-of-the-app', ALLOWED_EMAIL: 'lead@example.com', APP_ORIGIN: APP,
-    DB: openD1(), CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG),
+    ...SIGN_IN, DB: openD1(), CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG),
   };
+  cookie = await openSession(env);
   asked = [];
   const members = [OWNER, NOUR, NEW].map((id) => ({ user: { id: Number(id), username: 'Invented Person' } }));
   teams = () => Response.json({ teams: [{ id: CONFIG.team, members }] });
   globalThis.fetch = async (address, init) => {
-    if (String(address).startsWith(ISS)) return Response.json({ keys: [jwk] });
     asked.push(`${init.method} ${new URL(address).pathname}`);
     return teams();
   };
@@ -69,7 +53,7 @@ afterEach(() => {
 const PEOPLE = { [OWNER]: { show: true }, [NOUR]: { show: true }, [GONE]: { show: true } };
 const settings = (more = {}) => withDefaults({ people: PEOPLE, ...more });
 
-async function put(body, headers = { ...OWN, 'Cf-Access-Jwt-Assertion': token }) {
+async function put(body, headers = { ...OWN, Cookie: cookie }) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   const res = await worker.fetch(new Request(`${APP}/api/settings`, { method: 'PUT', headers, body: text }), env);
   return { status: res.status, body: await res.json() };
@@ -98,7 +82,7 @@ test('a save answers with the next version, first save included, and asks ClickU
 test('the page then reads what was saved', async () => {
   await saveRow();
   await put({ version: 1, settings: weekly(35) });
-  const res = await worker.fetch(new Request(`${APP}/api/store`, { headers: { 'Cf-Access-Jwt-Assertion': token } }), env);
+  const res = await worker.fetch(new Request(`${APP}/api/store`, { headers: { Cookie: cookie } }), env);
   const store = await res.json();
   assert.equal(store.settings.hours.weekly, 35);
   assert.equal(store.version, 2);
@@ -235,11 +219,11 @@ test('when the workspace cannot be read, a new person is not saved and the rest 
 test('another origin, no session and a body that is not JSON are refused', async () => {
   await saveRow();
   const body = { version: 1, settings: weekly(35) };
-  const access = { 'Cf-Access-Jwt-Assertion': token };
-  assert.equal((await put(body, { ...OWN, ...access, Origin: 'https://evil.example' })).status, 403);
-  assert.equal((await put(body, { ...OWN, ...access, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
-  assert.equal((await put(body, OWN)).status, 403);
-  assert.equal((await put(body, { ...OWN, ...access, 'Content-Type': 'text/plain' })).status, 415);
+  const session = { Cookie: cookie };
+  assert.equal((await put(body, { ...OWN, ...session, Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await put(body, { ...OWN, ...session, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await put(body, OWN)).status, 401);
+  assert.equal((await put(body, { ...OWN, ...session, 'Content-Type': 'text/plain' })).status, 415);
   assert.equal((await saved()).version, 1);
   assert.deepEqual(asked, []);
 });

@@ -102,6 +102,14 @@ describe('api', () => {
     });
   });
 
+  it('turns 401 into ApiError signed_out, also when its body cannot be read', async () => {
+    const broken = { ...makeResponse({ ok: false, status: 401 }), json: async () => { throw new SyntaxError('not JSON'); } };
+    const answers = [makeResponse({ ok: false, status: 401, body: { error: { code: 'signed_out' } } }), makeResponse({ ok: false, status: 401 }), broken];
+    for (const answer of answers) {
+      await expect(createApi(async () => answer).store()).rejects.toMatchObject({ name: 'ApiError', code: 'signed_out', status: 401 });
+    }
+  });
+
   it('turns 403 refused into ApiError refused (not signed_out)', async () => {
     const fetchMock = vi.fn(async () =>
       makeResponse({
