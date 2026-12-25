@@ -112,14 +112,14 @@ test.describe('Person panel', () => {
     await expect(svcSection).toContainText('Typesetting – Lantern Notes');
     await expect(svcSection).toContainText('?');
 
-    // Leave section: balances for the year + days at home this month + disabled Log leave
+    // Leave section: balances for the year + days at home this month + Log leave
     const leaveSection = page.locator('#dlg section', { has: page.locator('h3', { hasText: 'Leave' }) });
     await expect(leaveSection).toContainText('30 of 30 days left');
     await expect(leaveSection).toContainText('1 of 2 at home in Dec');
     await expect(leaveSection).toContainText('20 days will be lost on 31 Dec.');
     const logLeaveBtn = leaveSection.locator('button', { hasText: 'Log leave' });
     await expect(logLeaveBtn).toBeVisible();
-    await expect(logLeaveBtn).toHaveAttribute('aria-disabled', 'true');
+    await expect(logLeaveBtn).not.toHaveAttribute('aria-disabled', 'true');
 
     // Week bars never mark a single day red (--none)
     const hasRedDay = await page.evaluate(() =>
@@ -147,15 +147,15 @@ test.describe('Person panel', () => {
     expect(nourText).toContain('نور');
     expect(nourText).toContain('ناقصك');
 
-    // Tessa Holt (103): waiting leave request with due-while-away book and disabled Approve/Decline
+    // Tessa Holt (103): waiting leave request with due-while-away book and Approve/Decline
     await page.goto('/?person=103');
     await expect(page.locator('#dlg[open]')).toBeVisible();
     const tessaLeave = page.locator('#dlg section', { has: page.locator('h3', { hasText: 'Leave' }) });
     await expect(tessaLeave).toContainText('Without Cause, waiting');
     await expect(tessaLeave).toContainText('Harbor of Glass');
     await expect(tessaLeave).toContainText('is due Wed 30 Dec');
-    await expect(tessaLeave.locator('button', { hasText: 'Approve' })).toHaveAttribute('aria-disabled', 'true');
-    await expect(tessaLeave.locator('button', { hasText: 'Decline' })).toHaveAttribute('aria-disabled', 'true');
+    await expect(tessaLeave.locator('button', { hasText: 'Approve' })).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(tessaLeave.locator('button', { hasText: 'Decline' })).not.toHaveAttribute('aria-disabled', 'true');
 
     // Gavin Shaw (104): timer started yesterday
     await page.goto('/?person=104');

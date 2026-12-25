@@ -139,7 +139,7 @@ The rule "read-only toward ClickUp" in `CLAUDE.md` changes to "exactly three wri
   the Cairo date and the day or book they are about, so two runs cannot send the same one.
 - For a press, the page waits 5 seconds with Undo before it calls the server. Pointer or deliberate focus on the toast pauses it.
 - If the page is closed in those 5 seconds, nothing is sent. The device keeps it, and the next opening says "Not sent:
-  the page was closed" with `Send now` and `Discard`.
+  the page was closed or asleep" with `Send now` and `Discard`.
 - Every write carries its own ID. The server saves the ID before it calls ClickUp and refuses one it has seen, so a
   retry never sends twice.
 - If ClickUp's answer never arrives, the write is marked "unknown" and never repeated blindly. For leave the server

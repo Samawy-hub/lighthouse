@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { applySettings, createSources, readStore } from '../sources.js';
+import { applySettings, createSources, readLeave, readStore } from '../sources.js';
 import { ApiError } from '../api.js';
 import { cairoDay as cairoDayOf } from '../../rules/time.js';
 
@@ -1918,6 +1918,152 @@ describe('sources', () => {
       readStore();
       await clock.flush();
       expect(asked()).toEqual(['store']);
+      expect(sources.snapshot().status.timers.code).toBe('key_refused');
+      sources.stop();
+    });
+  });
+
+  describe('readLeave', () => {
+    const asked = (api) => api.calls.map((c) => c.source);
+
+    function startWith(handlers = {}) {
+      const clock = makeClock();
+      const api = makeStubApi({ storeData: makeStore({ peopleIds: ['101'] }), membersData: makeMembers(['101']), handlers });
+      const sources = createSources({
+        api,
+        device: makeMemoryDevice(),
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+        isVisible: () => true,
+      });
+      sources.start();
+      return { clock, api, sources };
+    }
+
+    it('reads the store and the changes at once, and nothing else', async () => {
+      const { clock, api, sources } = startWith();
+      await clock.flush();
+      await clock.advance(5000);
+      api.calls.length = 0;
+      readLeave();
+      await clock.flush();
+      expect(asked(api).sort()).toEqual(['changes', 'store']);
+      sources.stop();
+    });
+
+    it('takes a new, an answered and a cancelled leave from the changes', async () => {
+      let isWritten = false;
+      const { clock, sources } = startWith({
+        tasks: ({ key }) => ({
+          tasks: key === 'leave' ? [makeRawLeave('asked'), makeRawLeave('logged', { status: 'approved' })] : [],
+          last_page: true,
+        }),
+        changes: () => ({
+          tasks: isWritten
+            ? [
+                makeRawLeave('asked', { status: 'approved', updatedAt: 2000 }),
+                makeRawLeave('logged', { status: 'rejected', updatedAt: 2000 }),
+                makeRawLeave('new', { status: 'approved', updatedAt: 2000 }),
+              ]
+            : [],
+          last_page: true,
+        }),
+      });
+      await clock.flush();
+      isWritten = true;
+      readLeave();
+      await clock.flush();
+      const states = Object.fromEntries(sources.snapshot().data.leaves.map(({ id, state }) => [id, state]));
+      expect(states).toEqual({ asked: 'approved', logged: 'rejected', new: 'approved' });
+      sources.stop();
+    });
+
+    it('reads the changes once more, and only once, when they were already being read', async () => {
+      let release = null;
+      let hold = false;
+      const { clock, api, sources } = startWith({
+        changes: async () => {
+          if (hold) await new Promise((resolve) => { release = resolve; });
+          return { tasks: [], last_page: true };
+        },
+      });
+      await clock.flush();
+      hold = true;
+      api.calls.length = 0;
+      await clock.advance(60_000);
+      readLeave();
+      await clock.flush();
+      hold = false;
+      release();
+      await clock.flush();
+      expect(asked(api).filter((source) => source === 'changes')).toHaveLength(2);
+      sources.stop();
+    });
+
+    it('a full read of leave that began before the write does not bring the old leave back', async () => {
+      let release = null;
+      let hold = false;
+      let isWritten = false;
+      const { clock, sources } = startWith({
+        tasks: async ({ key }) => {
+          if (hold && key === 'leave') await new Promise((resolve) => { release = resolve; });
+          return { tasks: key === 'leave' ? [makeRawLeave('asked')] : [], last_page: true };
+        },
+        changes: () => ({
+          tasks: isWritten ? [makeRawLeave('asked', { status: 'approved', updatedAt: 2000 })] : [],
+          last_page: true,
+        }),
+      });
+      await clock.flush();
+      hold = true;
+      await clock.advance(3_600_000);
+      expect(release).not.toBeNull();
+      isWritten = true;
+      readLeave();
+      await clock.flush();
+      release();
+      await clock.flush();
+      expect(sources.snapshot().data.leaves).toMatchObject([{ id: 'asked', state: 'approved' }]);
+      sources.stop();
+    });
+
+    it('does not end the wait after slow_down', async () => {
+      let isSlow = false;
+      const { clock, api, sources } = startWith({
+        timer: async () => {
+          if (isSlow) throw new ApiError('slow_down', 40);
+          return { data: null };
+        },
+      });
+      await clock.flush();
+      isSlow = true;
+      await clock.advance(30_000);
+      isSlow = false;
+      api.calls.length = 0;
+      readLeave();
+      await clock.advance(39_000);
+      expect(asked(api)).toEqual([]);
+      await clock.advance(1000);
+      expect(asked(api)).toEqual(expect.arrayContaining(['store', 'changes']));
+      sources.stop();
+    });
+
+    it('asks ClickUp nothing after key_refused', async () => {
+      let isRefused = false;
+      const { clock, api, sources } = startWith({
+        timer: async () => {
+          if (isRefused) throw new ApiError('key_refused');
+          return { data: null };
+        },
+      });
+      await clock.flush();
+      isRefused = true;
+      await clock.advance(30_000);
+      api.calls.length = 0;
+      readLeave();
+      await clock.flush();
+      expect(asked(api)).toEqual(['store']);
       expect(sources.snapshot().status.timers.code).toBe('key_refused');
       sources.stop();
     });

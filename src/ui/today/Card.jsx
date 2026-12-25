@@ -6,6 +6,7 @@ import { StatusPill, ActionPill, StatePill, statusColor } from '../parts/Pill.js
 import Text from '../parts/Text.jsx';
 import { FlagIcon, CalIcon } from '../parts/Icons.jsx';
 import { MessageButton } from '../parts/Compose.jsx';
+import LogLeave from '../parts/LogLeave.jsx';
 import {
   formatHM,
   clockFromMinutes,
@@ -283,7 +284,7 @@ export default function Card({
         </div>
       </div>
 
-      <div className="ft">
+      <div className={`ft${person.state === 'none' ? ' two' : ''}`}>
         <span className="wb" aria-hidden="true">
           {weekDays.map((d) => {
             const barColor = d.leave
@@ -324,6 +325,7 @@ export default function Card({
             <MessageButton person={person} />
           </span>
         )}
+        {person.state === 'none' ? <LogLeave person={person} /> : null}
       </div>
     </article>
   );

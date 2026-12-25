@@ -106,7 +106,7 @@ test.describe('Today: blue panel, counters, people, feed, search, filters, panel
       const title = await msgButtons.nth(i).getAttribute('title');
       expect(title).toBeNull();
     }
-    await expect(page.locator('#app')).not.toContainText('Log leave');
+    await expect(page.locator('.cd [data-lv] button')).toHaveCount(1); // on the card of who has not started
 
     // Latest activity feed is rendered with events
     await expect(page.locator('#feed')).toBeVisible();

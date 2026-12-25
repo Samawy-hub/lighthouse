@@ -2,9 +2,11 @@
  * What the lead has pressed and ClickUp has not been told yet. Every action waits five seconds, so it can be undone.
  *
  * An action is {kind, route, body, label, after?}. `after` is plain data, saved with the action and given back with its
- * result. An item is an action with {id, state, owner, beat}: `waiting`, `calling`, or `unsent` when its page was closed.
+ * result. `after.next` is an action that goes by itself, at once, when the server said yes to this one.
+ * An item is an action with {id, state, owner, beat}: `waiting`, `calling`, or `unsent` when its page was closed or it
+ * stood still for too long.
  * `began` is when its first request went.
- * A result is an item whose state is `sent`, `failed` or `unknown`, with {at, code, link}.
+ * A result is an item whose state is `sent`, `failed` or `unknown`, with {at, code, link, days}.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -15,6 +17,7 @@ export const OUTBOX_KEY = 'lh-outbox';
 const WAIT_MS = 5000;
 const LEAST_MS = 900; // what is left after a pause is never shorter
 const LATE_MS = 30_000; // a page that slept past its time by more than this does not send any more
+const HELD_MS = 2 * 60_000; // nor does an action that stood still for longer than this
 const ASK_AGAIN_MS = 2 * 60_000; // later, nobody expects the message to go out
 const BEAT_MS = 1000;
 const GONE_MS = 3000; // a page that has not said it is open for this long is closed
@@ -39,7 +42,7 @@ function readError(error) {
 
 export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, onChange }) {
   const owner = newId(); // this page: two open tabs share the storage
-  const mine = new Map(); // id → {item, left, from, timer, isStored}
+  const mine = new Map(); // id → {item, left, from, timer, isStored}. `from` is when its clock last started or stopped.
   let results = [];
   let isHeld = false;
   let beatTimer = null;
@@ -99,8 +102,9 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
 
   async function call(item) {
     const calling = { ...item, state: 'calling', owner, beat: now(), began: item.began ?? now() };
-    mine.set(item.id, { item: calling });
-    save(calling); // before the request: a page closed from here on must not list it as unsent
+    // Saved before the request: a page closed from here on must not list it as unsent.
+    const entry = { item: calling, isStored: save(calling) };
+    mine.set(item.id, entry);
     beat();
     changed();
     let answer;
@@ -109,11 +113,14 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
     } catch (error) {
       answer = readError(error);
     }
+    const isGone = isTakenOver(entry);
     mine.delete(item.id);
-    forget(item.id);
-    const { state, code = null, link = null, at = now() } = answer;
-    results = [...results, { ...calling, state, code, link, at }];
-    changed();
+    if (!isGone) forget(item.id);
+    const { state, code = null, link = null, days = null, at = now() } = answer;
+    results = [...results, { ...calling, state, code, link, days, at }];
+    const next = item.after?.next;
+    if (next && state === 'sent' && !isGone) call(next);
+    else changed();
   }
 
   function stop(entry) {
@@ -127,7 +134,7 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
 
   /** By another tab, or the device was wiped. */
   const isTakenOver = ({ item, isStored }) =>
-    isStored && !readSaved().some((one) => one.id === item.id && one.owner === owner && one.state === 'waiting');
+    isStored && !readSaved().some((one) => one.id === item.id && one.owner === owner && one.state === item.state);
 
   function keepUnsent(entry) {
     const { item } = entry;
@@ -184,11 +191,13 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
   // What the page can do
 
   function queue({ kind, route, body, label, after = null }) {
-    const pressed = { kind, route, body, label, after };
+    // The one that follows gets its ID now, so it can't go twice when the page closes in between.
+    const next = after?.next && { ...after.next, id: newId() };
+    const pressed = { kind, route, body, label, after: next ? { ...after, next } : after };
     const twin = [...mine.values()].find(({ item }) => isSame(item, pressed));
     if (twin) return twin.item.id;
     const item = { ...pressed, id: newId(), state: 'waiting', owner, beat: now() };
-    const entry = { item, left: WAIT_MS, from: 0, timer: null, isStored: save(item) };
+    const entry = { item, left: WAIT_MS, from: now(), timer: null, isStored: save(item) };
     mine.set(item.id, entry);
     run(entry);
     beat();
@@ -206,7 +215,8 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
     return true;
   }
 
-  function sendNow(id) {
+  /** `alone` leaves out what would follow an unsent action. */
+  function sendNow(id, { alone = false } = {}) {
     const entry = mine.get(id);
     if (entry) {
       if (entry.item.state !== 'waiting') return;
@@ -215,7 +225,7 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
       return;
     }
     const item = readSaved().find((one) => one.id === id && one.state === 'unsent');
-    if (item) call(item);
+    if (item) call(alone ? { ...item, after: { ...item.after, next: undefined } } : item);
     else changed();
   }
 
@@ -232,24 +242,31 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
       stop(entry);
       if (isLate(entry)) keepUnsent(entry); // the page woke up under the pointer, before its timer
       else entry.left = Math.max(LEAST_MS, entry.left - (now() - entry.from));
+      entry.from = now();
     }
     changed();
   }
 
   function resume() {
     isHeld = false;
+    const old = [...mine.values()].filter(
+      ({ item, timer, from }) => item.state === 'waiting' && timer == null && now() - from > HELD_MS,
+    );
+    old.forEach(keepUnsent);
     mine.forEach(run);
+    if (old.length) changed();
   }
 
   /** The page is closing: what still waits becomes unsent, and the next opening need not guess that this page is gone. */
   function close() {
     for (const entry of [...mine.values()]) {
       const { item } = entry;
+      const isGone = isTakenOver(entry); // signing out wiped the device: nothing goes back on it
       if (item.state === 'waiting') {
         stop(entry);
         mine.delete(item.id);
-        save({ ...item, state: 'unsent' });
-      } else {
+        if (!isGone) save({ ...item, state: 'unsent' });
+      } else if (!isGone) {
         save({ ...item, beat: 0 });
       }
     }

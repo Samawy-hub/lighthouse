@@ -174,7 +174,7 @@ test.describe('Messages', () => {
     await slot(page, '102').locator('button').click();
     await pass(page, 1000);
     await page.clock.fastForward('02:00:00');
-    await expect(title(page)).toHaveText('Not sent: the page was closed');
+    await expect(title(page)).toHaveText('Not sent: the page was closed or asleep');
     await expect(toast(page).locator('li')).toContainText('Nour Hamed');
     await expect(slot(page, '102')).toHaveText('Message');
     await pass(page, 10_000);
@@ -526,7 +526,7 @@ test.describe('Messages', () => {
     await settle(page);
     await pass(page, 12_000);
     expect(calls).toEqual([]);
-    await expect(title(page)).toHaveText('Not sent: the page was closed');
+    await expect(title(page)).toHaveText('Not sent: the page was closed or asleep');
     const left = toast(page).locator('li');
     await expect(left).toHaveCount(2);
     await expect(left.nth(0)).toContainText('Sanaa Fikry');
@@ -612,7 +612,7 @@ test.describe('Messages', () => {
         await two.locator('[data-ask="103"]').click();
         await page.reload();
         await settle(page, '.hero');
-        await expect(title(page)).toHaveText('Not sent: the page was closed');
+        await expect(title(page)).toHaveText('Not sent: the page was closed or asleep');
         await check('unsent');
         await page.getByRole('button', { name: /Discard/ }).click();
 

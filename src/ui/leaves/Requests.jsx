@@ -1,25 +1,10 @@
 import React from 'react';
+import { AnswerButtons } from '../parts/Decline.jsx';
 import Photo from '../parts/Photo.jsx';
 import { CalIcon, ExtIcon, TickIcon } from '../parts/Icons.jsx';
 import { formatDateRange, formatDays } from '../parts/format.js';
 import LeaveTag from './LeaveTag.jsx';
 import { askedText, balanceText, crowdText, missingText, othersText } from './words.js';
-
-// Approve and Decline are visible but off until Task 21.
-function OffButton({ suggested, label, children }) {
-  return (
-    <button
-      type="button"
-      className={`bt${suggested ? ' go' : ''}`}
-      aria-disabled="true"
-      title="Answering requests will be turned on in a later step"
-      aria-label={label}
-      onClick={(e) => e.preventDefault()}
-    >
-      {children}
-    </button>
-  );
-}
 
 function Request({ request, byId, teamSize, today }) {
   const { leave, days, othersOff, alsoAsked, crowd, alreadyLogged } = request;
@@ -48,13 +33,7 @@ function Request({ request, byId, teamSize, today }) {
         {asked ? <p>{asked}</p> : null}
       </div>
       <div className="act">
-        <OffButton suggested={!alreadyLogged} label={`Approve ${person.first}'s leave`}>
-          <TickIcon />
-          Approve
-        </OffButton>
-        <OffButton suggested={alreadyLogged} label={`Decline ${person.first}'s leave`}>
-          Decline
-        </OffButton>
+        <AnswerButtons person={person} leave={leave} days={days} suggested={alreadyLogged ? 'decline' : 'approve'} />
         {leave.url ? (
           <a
             className="bt sq"

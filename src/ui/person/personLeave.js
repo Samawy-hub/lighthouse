@@ -1,4 +1,4 @@
-import { addDays } from '../../rules/time.js';
+import { addDays, weekStart } from '../../rules/time.js';
 import { isWorkDay } from '../../rules/hours.js';
 import { balance, workDaysIn, dueWhileAway } from '../../rules/leave.js';
 import { DEFAULT_SETTINGS } from '../../rules/settings.js';
@@ -24,6 +24,8 @@ export function personLeave(userId, leaves, openTasks, today, settings) {
   const bal = balance(uid, leaves, today, s);
   const tasks = Array.isArray(openTasks) ? openTasks : [];
 
+  // What Lighthouse logged for the days of the quiet line stays, so it can still be cancelled.
+  const keptFrom = addDays(weekStart(today), -7);
   const upcoming = [];
   let currentLeaveEnd = null;
 
@@ -39,7 +41,7 @@ export function personLeave(userId, leaves, openTasks, today, settings) {
       }
     }
 
-    if (lv.state === 'waiting' || lv.to >= today) {
+    if (lv.state === 'waiting' || lv.to >= today || (lv.loggedHere && lv.to >= keptFrom)) {
       upcoming.push({
         leave: lv,
         days: workDaysIn(lv, s),
