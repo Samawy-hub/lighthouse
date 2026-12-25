@@ -60,19 +60,22 @@ and the processor limit confirmed it. Unexplained days (section 8) are worked ou
 ## 5. Parts
 
 ```
-phone / computer ──> Cloudflare Access (one email) ──> Worker ──> ClickUp (named reads, three writes)
- rules, screens,                                         │
- last data                                               └──> D1 store (settings, action history, writes)
+phone / computer ──> Sign in with Google (one email) ──> Worker ──> ClickUp (named reads, three writes)
+ rules, screens,                                           │
+ last data                                                 └──> D1 store (settings, action history, writes)
                           a run every 10 minutes ──> Worker ──> action changes, long lists, standing rules
 ```
 
-### 5.1 Access
-- The app and its API share one address, so there is no cross-origin setup and no token to type. Cloudflare Access asks
-  for the email and a code.
-- The Worker also verifies the signed Access header on every API request: signature against Access's public keys, issuer,
-  audience, expiry, and the one allowed email. A mistake in the Access setup must not open the data. Otherwise: 403.
-- When the session ends, Access answers a background request with a redirect the page cannot follow. The page must
-  recognise this and say "Sign in again", never "no connection".
+### 5.1 Sign-in
+Changed on 2026-12-25 (D-27, D-28): Cloudflare Access asks for a payment method, so the Worker signs people in itself.
+- The app and its API share one address, so there is no cross-origin setup and no token to type. The page is public and
+  empty: every answer with data needs a session.
+- `/api/login` leads to Google (authorization code, PKCE, state, nonce). `/api/callback` takes the code to Google and lets
+  in the one allowed, verified email. Anything missing or unclear is refused.
+- The session is a random token in an HttpOnly cookie for 30 days, and its SHA-256 in D1. Every request checks the row,
+  its time and that its email is still the allowed one. Signing out deletes the row; deleting all rows signs out every device.
+- Without a session the answer is 401 `signed_out`. The page says "Sign in again", never "no connection".
+- Signing out ends the session first, then removes the data from the device, in every open tab.
 
 ### 5.2 Store
 One D1 database: settings (with each person's Arabic name and form), the action history, counts of long lists, dismissed days, and the log of writes. The phone
@@ -323,7 +326,7 @@ All as in prototype 15. Points a builder must not lose:
 
 | Prototype | Build |
 |---|---|
-| Its own sign-in screen | Cloudflare's, with our name, logo, colours and text |
+| Its own sign-in screen | A note with a button that opens Google's |
 | Ramadan is on, as an example | Off until switched on |
 | Leave types include Annual and Bonus | ClickUp's four names |
 | Five service actions have no limit | One working day each |
@@ -372,7 +375,7 @@ request. It will also fire for leave the lead logs. Changing it is the owner's c
 | ClickUp does not answer | Last data, grey, with its time. Writing is off |
 | The key is refused | A red note with the steps to replace it |
 | The page cannot reach the server | Same as no answer, with a different sentence |
-| The Access session ended | "Sign in again". Typed text stays on the device |
+| The session ended | "Sign in again". Typed text stays on the device |
 | The recording run stopped | A note in Settings and beside the services' waiting times |
 | A write failed | It says so, nothing changes on screen, and the text is kept |
 
@@ -385,7 +388,7 @@ request. It will also fire for leave the lead logs. Changing it is the owner's c
 - Rule tests: each rule at its time, 44 and 46 minutes late, on a holiday, in both clock changes; someone who starts one
   minute before; waiting leave; an incomplete read; two runs at once; the daily and weekly limits; two people with one
   first name; a person without a form; every text in both forms with 1, 2, 3 and 11 days.
-- Server tests: no Access header, wrong email, wrong audience, expired; a request from another origin; every write that
+- Server tests: no session, an expired one, every wrong claim from Google, another account; a request from another origin; every write that
   must be refused; the same ID twice at once; a lost answer; more than 100 requests; one failing source.
 - The recording run is measured on the free plan with real list sizes before anything is built on it.
 - Screens: the prototype's checks are carried over at 390, 820 and 1440 wide, dark and light. Text contrast 4.5:1, touch
@@ -397,7 +400,7 @@ request. It will also fire for leave the lead logs. Changing it is the owner's c
 
 Each step ends with something that can be checked.
 
-1. The recording run and its store, on a trial address behind Access. First, because action history begins the day it
+1. The recording run and its store, on a trial address behind the sign-in. First, because action history begins the day it
    runs, and because it answers the open questions in section 13.
 2. Rules and their tests.
 3. The named reads, then Today and the person panel, reading only.
@@ -436,7 +439,7 @@ None of these changes what the owner sees, except where a fallback is named.
 3. ClickUp accepts status, assignee, dates, type and supervisor when a request is created. Fallback: the supervisor is
    set by a second call on the request just created.
 4. Which request limit the ClickUp plan has, and whether one request returns everyone's running timers.
-5. Access's behaviour for background requests after the session ends.
+5. Signing in with Google from the app installed on a real phone.
 6. Whether ClickUp notifies the lead about a message sent with the lead's own key. Fallback: the reminder shows on Today
    only.
 7. The two server rules fit 10 ms and 50 requests with the real team. Fallback: one person per run.

@@ -63,6 +63,10 @@ Found while planning, by reading the code and the real lists (read only). None c
    unexplained day the check is whether hours or leave for **that** day have arrived. Being off today stops both.
 9. **The old page is removed before the new screens, not after** (task 9). The old site is served from `main`, so nobody
    loses it, and executors do not work around dead code.
+10. **No Cloudflare Access** (2026-12-25, D-27 and D-28). It asks for a payment method. The Worker signs in with Google
+   instead; spec 5.1 has the design. Wherever a task below says Access, `access.js`, `verifyAccess`, `ACCESS_TEAM`,
+   `ACCESS_AUD` or `/cdn-cgi/access/logout`, read `server/src/signin.js`, a session, `GOOGLE_CLIENT_ID`,
+   `GOOGLE_CLIENT_SECRET` and `POST /api/logout`. Without a session the answer is 401 `signed_out`, not 403.
 
 ## Review focus
 
