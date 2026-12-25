@@ -1151,7 +1151,7 @@ describe('sources', () => {
     sources.stop();
   });
 
-  it('4. moves yesterday today-entries into older at Cairo midnight (and on stale cached today) and reads older at once', async () => {
+  it('4. sets today to null across Cairo midnight and stale cache (ignoring stale timers), moves yesterday entries into older, and reads older at once', async () => {
     // 2026-12-20 21:59:30Z = 2026-12-20 23:59:30 Africa/Cairo
     const clock = makeClock(Date.parse('2026-12-20T21:59:30Z'));
     const storeData = makeStore({ peopleIds: ['101'] });
@@ -1167,7 +1167,8 @@ describe('sources', () => {
     };
 
     let olderCallsAfterMidnight = 0;
-    let holdOlderAfterMidnight = false;
+    let holdAfterMidnight = false;
+    let resolveToday;
     let resolveOlder;
     const api = makeStubApi({
       storeData,
@@ -1175,9 +1176,14 @@ describe('sources', () => {
       handlers: {
         entries: ({ from, to }) => {
           if (from === to) {
+            if (holdAfterMidnight && from === '2026-12-21') {
+              return new Promise((r) => {
+                resolveToday = r;
+              });
+            }
             return { data: from === '2026-12-20' ? [day1Entry] : [] };
           }
-          if (holdOlderAfterMidnight) {
+          if (holdAfterMidnight) {
             olderCallsAfterMidnight += 1;
             return new Promise((r) => {
               resolveOlder = r;
@@ -1202,12 +1208,17 @@ describe('sources', () => {
     await clock.flush();
     expect(sources.snapshot().data.entries.map((e) => e.id)).toEqual(['e-day1']);
 
-    // Cross Cairo midnight (now 2026-12-21 00:00:00 Cairo) while holding older response
-    holdOlderAfterMidnight = true;
+    // Cross Cairo midnight (2026-12-21 00:00:00 Cairo) while holding both new-day today and older
+    holdAfterMidnight = true;
     await clock.advance(30_000);
 
-    // Even before new older arrives, day1 entry was moved into older and did NOT disappear!
+    // Before new-day today is read, data.entries MUST be null (not [] -> nobody looks "not started")
     expect(olderCallsAfterMidnight).toBe(1);
+    expect(sources.snapshot().data.entries).toBeNull();
+
+    // Once new-day today arrives (even while older is still pending), moved day1 entry is present!
+    resolveToday({ data: [] });
+    await clock.flush();
     expect(sources.snapshot().data.entries.map((e) => e.id)).toEqual(['e-day1']);
 
     resolveOlder({ data: [day1Entry] });
@@ -1215,7 +1226,7 @@ describe('sources', () => {
     expect(sources.snapshot().data.entries.map((e) => e.id)).toEqual(['e-day1']);
     sources.stop();
 
-    // Also test device reload when saved `today` is from an earlier Cairo day
+    // Device reload when saved `today` and `timers` are from an earlier Cairo day
     const nextDayClock = makeClock(Date.parse('2026-12-21T07:00:00Z'));
     const staleDevice = makeMemoryDevice({
       older: { data: [], at: Date.parse('2026-12-20T15:00:00Z') },
@@ -1223,12 +1234,29 @@ describe('sources', () => {
         data: [{ id: 'e-prev', user: '101', start: eStart, end: eEnd, task: null }],
         at: Date.parse('2026-12-20T18:00:00Z'),
       },
+      timers: {
+        data: { '101': { id: 'old-run', user: '101', start: eStart, end: null, task: null } },
+        at: Date.parse('2026-12-20T18:00:00Z'),
+      },
     });
+    let resolveFreshToday;
+    let resolveFreshTimer;
     const api2 = makeStubApi({
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
-        store: () => new Promise(() => {}),
+        entries: ({ from, to }) => {
+          if (from === to) {
+            return new Promise((r) => {
+              resolveFreshToday = r;
+            });
+          }
+          return new Promise(() => {});
+        },
+        timer: () =>
+          new Promise((r) => {
+            resolveFreshTimer = r;
+          }),
       },
     });
     const sources2 = createSources({
@@ -1242,7 +1270,15 @@ describe('sources', () => {
     });
     sources2.start();
     await nextDayClock.flush();
+    expect(sources2.snapshot().data.entries).toBeNull();
+    expect(sources2.snapshot().data.running).toBeNull();
+
+    // Once today resolves for the new day, moved yesterday entry appears even before older finishes
+    resolveFreshToday({ data: [] });
+    resolveFreshTimer({ data: null });
+    await nextDayClock.flush();
     expect(sources2.snapshot().data.entries.map((e) => e.id)).toEqual(['e-prev']);
+    expect(sources2.snapshot().data.running).toEqual({ '101': null });
     sources2.stop();
   });
 
@@ -1570,6 +1606,98 @@ describe('sources', () => {
       .map((c) => c.params.key)
       .sort();
     expect(hourListKeys).toEqual(['covers', 'digitization', 'projects']);
+
+    sources.stop();
+  });
+
+  it('11. fails books on since error, retries missing since on changes, and throttles empty since answers to once per 10 min', async () => {
+    const clock = makeClock();
+    const storeData = makeStore({ peopleIds: ['101'] });
+    const sinceRequests = [];
+    let sinceMode = 'fail';
+    let nextChanges = [];
+
+    const api = makeStubApi({
+      storeData,
+      membersData: makeMembers(['101']),
+      handlers: {
+        tasks: ({ key }) => {
+          if (key === 'digitization') {
+            return {
+              tasks: [
+                makeRawTask('b1', 'L-dig', { status: 'in progress', updatedAt: 1000 }),
+                makeRawTask('b-empty', 'L-dig', { status: 'in progress', updatedAt: 1000 }),
+              ],
+              last_page: true,
+            };
+          }
+          return { tasks: [], last_page: true };
+        },
+        changes: () => ({ tasks: nextChanges, last_page: true }),
+        since: ({ ids }) => {
+          const idList = String(ids).split(',').sort();
+          sinceRequests.push({ at: clock.now(), ids: idList });
+          if (sinceMode === 'fail') throw new ApiError('clickup_down');
+          const out = {};
+          for (const id of idList) {
+            if (id !== 'b-empty') {
+              out[id] = { current_status: { total_time: { since: '1700000000000' } } };
+            }
+          }
+          return out;
+        },
+      },
+    });
+    const device = makeMemoryDevice();
+    const sources = createSources({
+      api,
+      device,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      onChange: () => {},
+      isVisible: () => true,
+    });
+
+    sources.start();
+    await clock.flush();
+
+    // Initial since failed -> books is failed with 'clickup_down', but tasks stay
+    expect(sources.snapshot().status.books.state).toBe('failed');
+    expect(sources.snapshot().status.books.code).toBe('clickup_down');
+    expect(sources.snapshot().data.tasks.digitization.map((t) => t.id)).toEqual(['b1', 'b-empty']);
+    expect(sinceRequests).toHaveLength(1);
+
+    // Next changes look (1 min): b2 added via changes, since still fails -> asks b1, b-empty, b2; books stays failed
+    nextChanges = [makeRawTask('b2', 'L-dig', { status: 'in progress', updatedAt: 2000 })];
+    await clock.advance(60_000);
+    expect(sinceRequests).toHaveLength(2);
+    expect(sinceRequests[1].ids).toEqual(['b-empty', 'b1', 'b2']);
+    expect(sources.snapshot().status.books.state).toBe('failed');
+
+    // Next changes look (2 min): since succeeds, answering b1 and b2, nothing for b-empty
+    nextChanges = [];
+    sinceMode = 'ok';
+    await clock.advance(60_000);
+    expect(sinceRequests).toHaveLength(3);
+    expect(sinceRequests[2].ids).toEqual(['b-empty', 'b1', 'b2']);
+    // books goes back to ok even though b-empty had no answer
+    expect(sources.snapshot().status.books.state).toBe('ok');
+    expect(sources.snapshot().status.books.code).toBeNull();
+    expect(sources.snapshot().data.since.b1).toBe(1700000000000);
+    expect(sources.snapshot().data.since.b2).toBe(1700000000000);
+    expect(sources.snapshot().data.since['b-empty']).toBeUndefined();
+
+    // Next 9 minutes (minutes 3..11): b-empty must NOT be asked again
+    await clock.advance(9 * 60_000);
+    expect(sinceRequests).toHaveLength(3);
+    expect(sources.snapshot().status.books.state).toBe('ok');
+
+    // At 10 minutes after the empty answer (minute 12): b-empty is asked again once
+    await clock.advance(60_000);
+    expect(sinceRequests).toHaveLength(4);
+    expect(sinceRequests[3].ids).toEqual(['b-empty']);
+    expect(sources.snapshot().status.books.state).toBe('ok');
 
     sources.stop();
   });
