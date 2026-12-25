@@ -338,7 +338,7 @@ test.describe('Leaves', () => {
     await expect(page.locator('.hero.dn h2')).toHaveText("Leave didn't load");
     await expect(page.locator('#req, #cal, #bal')).toHaveCount(0);
     delete fail.leave;
-    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.locator('.hero.dn').getByRole('button', { name: 'Try again' }).click();
     await expect(page.locator('#req .rq')).toHaveCount(2);
   });
 

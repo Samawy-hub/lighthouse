@@ -13,6 +13,8 @@ import {
   weekdayShort,
 } from '../parts/format.js';
 import { axisTicks, segmentMinutes } from './axis.js';
+import { openStuckWith } from './StuckList.jsx';
+import { openServicesWith } from './ServiceList.jsx';
 
 function nextWorkDay(today, settings) {
   let d = addDays(today, 1);
@@ -300,7 +302,7 @@ export default function Hero({
           label: 'stuck today',
           sub: books.stuck.length ? `${books.stuck.length} in all` : '',
           go: 'stuck',
-          onClick: () => openList('stuck'),
+          onClick: () => openStuckWith({ td: true }),
         },
     !servicesKnown
       ? {
@@ -318,7 +320,7 @@ export default function Hero({
             ? `${books.services.send.length} to send, ${books.services.reply.length} replied`
             : '',
           go: 'svc',
-          onClick: () => openList('services'),
+          onClick: () => openServicesWith('need'),
         },
     !leavesKnown
       ? {
