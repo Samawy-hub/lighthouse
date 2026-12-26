@@ -1,4 +1,5 @@
 const DEFAULT_TIMEOUT_MS = 20_000;
+const WRITE_TIMEOUT_MS = 60_000; // the server may need several calls to ClickUp for one write
 const COMMA_JOIN_PARAMS = new Set(['users', 'ids']);
 
 export class ApiError extends Error {
@@ -93,10 +94,10 @@ function readJsonWithSignal(res, signal) {
   });
 }
 
-export function createApi(fetchFn = (...args) => globalThis.fetch(...args), { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  async function request(url, init = {}) {
+export function createApi(fetchFn = (...args) => globalThis.fetch(...args), { timeoutMs = DEFAULT_TIMEOUT_MS, writeTimeoutMs = WRITE_TIMEOUT_MS } = {}) {
+  async function request(url, init = {}, limitMs = timeoutMs) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), limitMs);
     try {
       let res;
       try {
@@ -155,7 +156,7 @@ export function createApi(fetchFn = (...args) => globalThis.fetch(...args), { ti
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-      });
+      }, writeTimeoutMs);
     },
   };
 }

@@ -258,7 +258,7 @@ test('a failed write answers failed again with its code, and does not block a ne
   assert.equal((await ok('message', message({ id: 'press-0002' }))).state, 'sent');
 });
 
-test('the same ID twice at once makes one change; the second is unknown while the first runs', async () => {
+test('the same ID twice at once makes one change; the second is pending while the first runs', async () => {
   for (const [i, [route, body]] of ROUTES.entries()) {
     asked = [];
     const sent = body({ id: `press-200${i}` });
@@ -268,19 +268,21 @@ test('the same ID twice at once makes one change; the second is unknown while th
     replies[TEAM] = async () => { await gate; return team; };
     const answers = [ok(route, sent), ok(route, sent)];
     const early = await Promise.race(answers);
-    assert.deepEqual([early.state, early.at], ['unknown', NOW], route);
+    assert.deepEqual([early.state, early.at], ['pending', NOW], route);
     open();
-    assert.deepEqual((await Promise.all(answers)).map(({ state }) => state).sort(), ['sent', 'unknown'], route);
+    assert.deepEqual((await Promise.all(answers)).map(({ state }) => state).sort(), ['pending', 'sent'], route);
     assert.equal(changes().length, route === 'message' ? 2 : 1, route); // a message opens its channel first
     replies[TEAM] = team;
   }
 });
 
-test('an ID still pending is unknown, for a second or for over a minute, and nothing is sent', async () => {
+test('an ID still pending is pending for a minute, then unknown, and nothing is sent', async () => {
   await addWrite({ id: 'press-3001', kind: 'message', task_id: null, state: 'pending', created_at: NOW - 1000 });
-  await addWrite({ id: 'press-3002', kind: 'message', task_id: null, state: 'pending', created_at: NOW - 61_000 });
-  assert.deepEqual(await ok('message', message({ id: 'press-3001' })), { state: 'unknown', at: NOW - 1000 });
-  assert.deepEqual(await ok('message', message({ id: 'press-3002' })), { state: 'unknown', at: NOW - 61_000 });
+  await addWrite({ id: 'press-3002', kind: 'message', task_id: null, state: 'pending', created_at: NOW - 60_000 });
+  await addWrite({ id: 'press-3003', kind: 'message', task_id: null, state: 'pending', created_at: NOW - 59_999 });
+  assert.deepEqual(await ok('message', message({ id: 'press-3001' })), { state: 'pending', at: NOW - 1000 });
+  assert.deepEqual(await ok('message', message({ id: 'press-3002' })), { state: 'unknown', at: NOW - 60_000 });
+  assert.deepEqual(await ok('message', message({ id: 'press-3003' })), { state: 'pending', at: NOW - 59_999 });
   assert.deepEqual(asked, []);
 });
 
@@ -310,7 +312,10 @@ test('when the final state cannot be saved, the answer says what happened and it
     assert.equal((await ok(route, sent)).state, 'sent', route);
     const before = asked.length;
     repair();
+    assert.equal((await ok(route, sent)).state, 'pending', route);
+    mock.timers.setTime(NOW + MINUTE);
     assert.equal((await ok(route, sent)).state, 'unknown', route);
+    mock.timers.setTime(NOW);
     assert.equal(asked.length, before, route);
   }
 });
@@ -353,7 +358,7 @@ test('a message opens a channel with exactly that user, then posts once, as plai
   const [row] = await rows('writes');
   assert.deepEqual(row, {
     id: 'press-0001', kind: 'message', user_id: NOUR, task_id: null, rule: null, trial: 0, state: 'sent', error: null,
-    day: '2026-12-20', created_at: NOW, done_at: NOW,
+    day: '2026-12-20', created_at: NOW, done_at: NOW, press_id: null,
   });
 });
 
@@ -398,7 +403,7 @@ test('sendMessage with toSelf writes to the own chat of the owner', async () => 
   replies[OPEN] = { data: { id: CHANNEL, members: [{ id: Number(OWNER) }] } };
   const rule = { name: 'seen', day: '2026-12-20', subject: '2026-12-20' };
   const got = await sendMessage(env, NOW, { id: 'rule-seen-1', user: NOUR, text: TEXT, rule, toSelf: true });
-  assert.deepEqual(got, { state: 'sent', at: NOW, link: CHAT_LINK });
+  assert.deepEqual(got, { state: 'sent', at: NOW, link: CHAT_LINK, trial: true });
   assert.deepEqual(bodyOf(OPEN), {});
   const [row] = await rows('writes');
   assert.deepEqual([row.rule, row.trial, row.user_id], ['seen', 1, NOUR]);
@@ -458,11 +463,11 @@ test('the text: empty, only spaces, not text, or 2,001 characters is 400; 2,000 
   assert.equal(bodyOf(SAY).content.length, 2000);
 });
 
-test('a rule ID from the page needs a well-formed rule', async () => {
+test('a rule message from the page needs a well-formed rule', async () => {
   const rule = { name: 'behind', day: '2026-12-20', subject: '2026-12-20' };
-  const id = 'rule-behind-1';
+  const id = 'press-behind-1';
   await assertBad('message', [
-    message({ id }), message({ id, rule: null }), message({ id, rule: 'behind' }), message({ id, rule: [] }),
+    message({ id: 'rule-behind-1' }), message({ id: 'rule-behind-1', rule: null }), message({ id, rule: 'behind' }), message({ id, rule: [] }),
     message({ id, rule: { ...rule, name: 'other' } }), message({ id, rule: { ...rule, day: '2026-02-30' } }),
     message({ id, rule: { ...rule, subject: 5 } }),
   ]);

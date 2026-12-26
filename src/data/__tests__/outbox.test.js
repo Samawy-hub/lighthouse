@@ -341,8 +341,8 @@ describe('outbox', () => {
       },
     );
 
-    it.each(['offline', 'clickup_down'])('says unknown when no clear answer came: %s', async (code) => {
-      expect(await resultOf(async () => { throw new ApiError(code); })).toMatchObject({ state: 'unknown', code });
+    it('says unknown when the answer of the server is not clear', async () => {
+      expect(await resultOf(async () => { throw new ApiError('clickup_down'); })).toMatchObject({ state: 'unknown', code: 'clickup_down' });
     });
 
     it('says unknown for an answer it cannot read', async () => {
@@ -647,12 +647,207 @@ describe('outbox', () => {
     });
   });
 
+  describe('a write that is still under way', () => {
+    const PENDING = { state: 'pending', at: START };
+    const SENT = { state: 'sent', at: START };
+    const lost = () => { throw new ApiError('offline'); };
+    /** Answers in turn, the last one for ever. A function is called. */
+    const answers = (...list) => vi.fn(async () => {
+      const answer = list.length > 1 ? list.shift() : list[0];
+      return typeof answer === 'function' ? answer() : answer;
+    });
+    const declined = { ...leaveAnswer, after: { person: '103', next: message('103', 'Sorry') } };
+    const routes = (send) => send.mock.calls.map(([route]) => route);
+
+    it('is asked again every 3 seconds with the same ID, and is calling until there is an answer', async () => {
+      const { outbox, send } = openTab(storage, answers(PENDING, PENDING, SENT));
+      const id = outbox.queue(message());
+      await pass(5000);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [{ id, state: 'calling' }], results: [] });
+      await pass(2999);
+      expect(send).toHaveBeenCalledTimes(1);
+      await pass(1);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(saved(storage)).toMatchObject([{ id, state: 'calling', began: START + 5000 }]);
+      await pass(3000);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [], results: [{ id, state: 'sent' }] });
+      expect(saved(storage)).toEqual([]);
+      await pass(60_000);
+      expect(send.mock.calls).toEqual(Array(3).fill(['message', { user: '101', text: 'Hello', id }]));
+    });
+
+    it('is unknown when the server says so, and is not asked again', async () => {
+      const { outbox, send } = openTab(storage, answers(PENDING, { state: 'unknown', at: START }));
+      outbox.queue(message());
+      await pass(60_000);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [], results: [{ state: 'unknown' }] });
+    });
+
+    it('a lost answer is asked about with the same ID, instead of saying unknown at once', async () => {
+      const { outbox, send } = openTab(storage, answers(lost, lost, SENT));
+      const id = outbox.queue(message());
+      await pass(5000);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [{ id, state: 'calling' }], results: [] });
+      await pass(6000);
+      expect(outbox.snapshot().results).toMatchObject([{ id, state: 'sent' }]);
+      expect(send.mock.calls.every(([, body]) => body.id === id)).toBe(true);
+    });
+
+    it('without an answer it is unknown two minutes after its first request, and nothing goes after that', async () => {
+      const { outbox, send } = openTab(storage, answers(lost));
+      outbox.queue(message());
+      await pass(5000 + 119_999);
+      expect(outbox.snapshot().results).toEqual([]);
+      const { length } = send.mock.calls;
+      await pass(60_000);
+      expect(send).toHaveBeenCalledTimes(length);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [], results: [{ state: 'unknown' }] });
+      expect(saved(storage)).toEqual([]);
+    });
+
+    it('while the server itself says pending it is asked on, also after two minutes', async () => {
+      const send = vi.fn(async () => (Date.now() < START + 180_000 ? PENDING : SENT));
+      const { outbox } = openTab(storage, send);
+      outbox.queue(message());
+      await pass(179_000);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [{ state: 'calling' }], results: [] });
+      await pass(5000);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [], results: [{ state: 'sent' }] });
+    });
+
+    it('a message that went to the lead as a trial says so, also when the page did not know', async () => {
+      const { outbox } = openTab(storage, answers({ ...SENT, trial: true }, SENT));
+      outbox.queue({ ...message(), after: { person: '101', trial: false } });
+      await pass(5000);
+      outbox.queue({ ...message('102'), after: { person: '102', trial: false } });
+      await pass(5000);
+      expect(outbox.snapshot().results.map(({ after }) => after)).toEqual([{ person: '101', trial: true }, { person: '102', trial: false }]);
+    });
+
+    it.each(['taken over', 'wiped'])('an answer that comes after the item was %s gives no result here', async (how) => {
+      let answer;
+      const { outbox } = openTab(storage, vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+      outbox.queue(message());
+      await pass(5000);
+      const other = saved(storage).map((item) => ({ ...item, owner: 'another-tab' }));
+      if (how === 'wiped') storage.removeItem(OUTBOX_KEY);
+      else storage.setItem(OUTBOX_KEY, JSON.stringify(other));
+      answer(SENT);
+      await pass(0);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [], results: [] });
+      expect(saved(storage)).toEqual(how === 'wiped' ? [] : other);
+    });
+
+    it('a page that slept in between sends nothing and is not sure', async () => {
+      const { outbox, send } = openTab(storage, answers(lost, SENT));
+      outbox.queue(message());
+      await pass(5000);
+      vi.setSystemTime(Date.now() + 3_600_000);
+      await pass(60_000);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(outbox.snapshot()).toMatchObject({ waiting: [], results: [{ state: 'unknown' }] });
+    });
+
+    it('holding the toast does not stop the asking', async () => {
+      const { outbox, send } = openTab(storage, answers(PENDING, SENT));
+      outbox.queue(message());
+      await pass(5000);
+      outbox.hold();
+      await pass(3000);
+      expect(send).toHaveBeenCalledTimes(2);
+      outbox.resume();
+      expect(outbox.snapshot().results).toMatchObject([{ state: 'sent' }]);
+    });
+
+    it('the message that follows goes only after "sent", once', async () => {
+      const send = vi.fn(async (route) => (route === 'message' || send.mock.calls.length > 2 ? SENT : PENDING));
+      const { outbox } = openTab(storage, send);
+      outbox.queue(declined);
+      await pass(5000 + 3000 - 1);
+      expect(routes(send)).toEqual(['leave/answer']);
+      await pass(60_000);
+      expect(routes(send)).toEqual(['leave/answer', 'leave/answer', 'leave/answer', 'message']);
+      expect(outbox.snapshot().results).toMatchObject([{ kind: 'leave_answer', state: 'sent' }, { kind: 'message', state: 'sent' }]);
+    });
+
+    it('the message that follows survives a reload while the leave is still pending, with its own ID', async () => {
+      const first = openTab(storage, answers(PENDING));
+      first.outbox.queue(declined);
+      await pass(5000);
+      const { id, after } = saved(storage)[0];
+      first.outbox.close();
+      first.crash();
+      const second = openTab(storage, answers(PENDING));
+      await pass(1000);
+      second.outbox.close();
+      second.crash();
+      const third = openTab(storage, answers(PENDING, SENT));
+      await pass(60_000);
+      expect(third.send.mock.calls.map(([route, body]) => [route, body.id])).toEqual([
+        ['leave/answer', id], ['leave/answer', id], ['message', after.next.id],
+      ]);
+      expect(saved(storage)).toEqual([]);
+    });
+
+    it('when another tab took it over, only that tab asks on and sends what follows', async () => {
+      const first = openTab(storage, answers(PENDING, SENT));
+      first.outbox.queue(declined);
+      await pass(5000);
+      storage.setItem(OUTBOX_KEY, JSON.stringify(saved(storage).map((item) => ({ ...item, beat: 0 })))); // its beats stood still
+      const second = openTab(storage, answers(PENDING, SENT));
+      await pass(60_000);
+      expect(routes(first.send)).toEqual(['leave/answer']);
+      expect(first.outbox.snapshot()).toMatchObject({ waiting: [], results: [] });
+      expect(routes(second.send)).toEqual(['leave/answer', 'leave/answer', 'message']);
+    });
+
+    it('stops when signing out wiped the device', async () => {
+      const { outbox, send } = openTab(storage, answers(PENDING, SENT));
+      outbox.queue(declined);
+      await pass(5000);
+      storage.removeItem(OUTBOX_KEY);
+      await pass(60_000);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(outbox.snapshot().waiting).toEqual([]);
+      expect(saved(storage)).toEqual([]);
+    });
+
+    it.each(['signed_out', 'refused', 'slow_down'])('a later question refused with %s says nothing about the first: unknown, and no more questions', async (code) => {
+      const { outbox, send } = openTab(storage, answers(PENDING, () => { throw new ApiError(code); }));
+      outbox.queue(declined);
+      await pass(60_000);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(outbox.snapshot().results).toMatchObject([{ state: 'unknown', code }]);
+    });
+
+    it('so it is after a reload, unless the server knows the end or another message of today counts', async () => {
+      const refused = (why) => () => { throw new ApiError('refused', { status: 400, body: { error: { code: 'refused', why } } }); };
+      const failed = { state: 'failed', code: 'clickup_down', at: START };
+      const cases = [
+        [() => { throw new ApiError('signed_out'); }, 'unknown'], [refused('not_needed'), 'unknown'], [refused('today'), 'failed'],
+        [failed, 'failed'], [{ ...failed, isUnsaved: true }, 'unknown'], // the first request may still go
+      ];
+      for (const [answer, state] of cases) {
+        const first = openTab(storage, vi.fn(() => new Promise(() => {})));
+        first.outbox.queue(message());
+        await pass(5000);
+        first.outbox.close();
+        first.crash();
+        const next = openTab(storage, answers(answer));
+        await pass(0);
+        expect(next.outbox.snapshot().results).toMatchObject([{ state }]);
+      }
+    });
+  });
+
   it('keeps the days the server refused', async () => {
     const { outbox } = openTab(storage, vi.fn(async () => ({ state: 'failed', code: 'already_logged', days: ['2026-12-20'], at: START })));
     outbox.queue(message());
     await pass(5000);
     expect(outbox.snapshot().results).toMatchObject([{ code: 'already_logged', days: ['2026-12-20'] }]);
   });
+
   it('tells about each change, with a new snapshot', async () => {
     const { outbox, onChange } = openTab(storage);
     const before = outbox.snapshot();

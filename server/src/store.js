@@ -11,6 +11,12 @@ export async function latestActions(db) {
   return (await db.prepare(LATEST).all()).results;
 }
 
+/** The newest row of every service, without those whose status says that they do not wait for us. */
+export async function waitingActions(db) {
+  return (await db.prepare(`SELECT list_key, action FROM (${LATEST}) WHERE (list_key, task_id) NOT IN (
+    SELECT list_key, value FROM idle_services, json_each(task_ids))`).all()).results;
+}
+
 /** What a run needs to choose its job. `saved` is null before settings were first saved. */
 export async function readRunState(db) {
   const [jobs, counts, settings, trials] = await db.batch([
@@ -40,10 +46,10 @@ export async function readRecorded(db, job, listKey) {
 }
 
 /**
- * `changes` is [{task_id, action}], `falseGaps` is [{task_id, first_seen}] of NULL rows to remove.
+ * `changes` is [{task_id, action}], `falseGaps` is [{task_id, first_seen}] of NULL rows to remove, `idle` is [task_id].
  * Each goes as one JSON value: the free plan allows 50 queries a run.
  */
-export async function saveActions(db, { job, listKey, now, exact, changes, falseGaps }) {
+export async function saveActions(db, { job, listKey, now, exact, changes, falseGaps, idle }) {
   await db.batch([
     db.prepare(`DELETE FROM action_history WHERE action IS NULL AND (task_id, first_seen) IN (
       SELECT json_extract(value, '$.task_id'), json_extract(value, '$.first_seen') FROM json_each(?))`)
@@ -51,6 +57,8 @@ export async function saveActions(db, { job, listKey, now, exact, changes, false
     db.prepare(`INSERT INTO action_history (task_id, list_key, action, first_seen, exact)
       SELECT json_extract(value, '$.task_id'), ?, json_extract(value, '$.action'), ?, ? FROM json_each(?)`)
       .bind(listKey, now, exact, JSON.stringify(changes)),
+    db.prepare(`INSERT INTO idle_services (list_key, task_ids) VALUES (?, ?)
+      ON CONFLICT (list_key) DO UPDATE SET task_ids = excluded.task_ids`).bind(listKey, JSON.stringify(idle)),
     db.prepare(JOB_OK).bind(job, now),
   ]);
 }
@@ -148,27 +156,38 @@ export async function saveSettings(db, settings, version, { started, today }) {
 const HAS_MESSAGE = `EXISTS (SELECT 1 FROM writes WHERE kind = 'message' AND user_id = ? AND rule IS NOT 'reminder'
   AND trial = 0 AND state <> 'failed' AND created_at >= ?)`;
 
+const FOUND = 'kind, user_id AS user, task_id AS taskId, trial, state, error AS code, created_at AS at, press_id AS press';
+
 /**
- * Saves a write as pending. Null when its ID is new, else the row that has it: {kind, user, taskId, state, code, at}.
- * The ID of a rule is the same all day, so its row is taken over, as if new, when it failed: that message did not go.
+ * Saves a write as pending. Null when its ID is new, else the row that has it: {kind, user, taskId, trial, state, code, at, press}.
+ * `press` is the page's own ID of a rule's message, null for the rest.
+ * The ID of a rule is the same all day, so its row is taken over, as if new, when it failed: that message did not go. Not by
+ * the press that failed: it has been told so. The scheduled runs have no press.
  * With `aloneSince` (ms) it is not saved, and gives {isTaken: true}, when a message that counts was saved for this person
  * since then. One statement, so of two different messages, or two second tries, at once only one is saved.
  */
-export async function claimWrite(db, { id, kind, user, taskId, rule, trial, day, now, aloneSince = null }) {
-  const { results } = await db.prepare(`INSERT INTO writes (id, kind, user_id, task_id, rule, trial, state, day, created_at)
-    SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ? WHERE ? IS NULL OR NOT ${HAS_MESSAGE}
-    ON CONFLICT (id) DO UPDATE SET state = 'pending', error = NULL, day = excluded.day, created_at = excluded.created_at, done_at = NULL
+export async function claimWrite(db, { id, kind, user, taskId, rule, trial, day, now, aloneSince = null, press = null }) {
+  const { results } = await db.prepare(`INSERT INTO writes (id, kind, user_id, task_id, rule, trial, state, day, created_at, press_id)
+    SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ? WHERE ? IS NULL OR NOT ${HAS_MESSAGE}
+    ON CONFLICT (id) DO UPDATE SET state = 'pending', error = NULL, day = excluded.day, created_at = excluded.created_at, done_at = NULL,
+        press_id = excluded.press_id
       WHERE writes.state = 'failed' AND writes.rule = excluded.rule
+        AND (excluded.press_id IS NULL OR writes.press_id IS NOT excluded.press_id)
     RETURNING id`)
-    .bind(id, kind, user, taskId, rule, trial ? 1 : 0, day, now, aloneSince, user, aloneSince).all();
+    .bind(id, kind, user, taskId, rule, trial ? 1 : 0, day, now, press, aloneSince, user, aloneSince).all();
   if (results.length) return null;
   // A row that failed and was not taken over: say so only when another message is the reason.
-  const found = await db.prepare(`SELECT kind, user_id AS user, task_id AS taskId, state, error AS code, created_at AS at,
+  const found = await db.prepare(`SELECT ${FOUND},
       state = 'failed' AND rule IS NOT NULL AND ? IS NOT NULL AND ${HAS_MESSAGE} AS isBlocked
     FROM writes WHERE id = ?`).bind(aloneSince, user, aloneSince, id).first();
   if (!found || found.isBlocked) return { isTaken: true };
   const { isBlocked, ...row } = found;
   return row;
+}
+
+/** The write of this press that has one of these two IDs, as claimWrite gives a row, or null. */
+export async function findPress(db, press, [id, otherId]) {
+  return db.prepare(`SELECT ${FOUND} FROM writes WHERE press_id = ? AND id IN (?, ?)`).bind(press, id, otherId).first();
 }
 
 /** `skipDay` also skips every rule for the person that day. `unlock` is the ID of a leave log whose days are free again. */
@@ -235,6 +254,23 @@ export async function readRuleState(db, { users, today, writesFrom }) {
       (SELECT json_group_array(json_object('user', user_id, 'day', day)) FROM dismissed_days
         WHERE user_id IN (SELECT value FROM json_each(?))) AS dismissed`).bind(list, writesFrom, today, list).first();
   return Object.fromEntries(Object.entries(row).map(([name, text]) => [name, JSON.parse(text)])); // JSON.parse(null) is null
+}
+
+/**
+ * The trial days before `today`: {rule, day, lastOk, wasSent}. `lastOk` (ms) is when the server last finished the rule, and
+ * `wasSent` is 1 when a trial message of that day or later reached the owner, or may have: a row stays pending when its end
+ * could not be saved.
+ */
+export async function pastTrials(db, today) {
+  return (await db.prepare(`SELECT rule, day, (SELECT last_ok FROM jobs WHERE name = 'rule:' || trials.rule) AS lastOk,
+      EXISTS (SELECT 1 FROM writes WHERE kind = 'message' AND trial = 1 AND state <> 'failed'
+        AND writes.rule = trials.rule AND writes.day >= trials.day) AS wasSent
+    FROM rule_trials AS trials WHERE day < ?`).bind(today).all()).results;
+}
+
+/** Not when a save has given the rule another day since `from` was read. */
+export async function moveTrial(db, { rule, from, to }) {
+  await db.prepare('UPDATE rule_trials SET day = ? WHERE rule = ? AND day = ?').bind(to, rule, from).run();
 }
 
 /** The users this rule has decided about that day. */
