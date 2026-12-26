@@ -152,6 +152,51 @@ test.describe('A timer that nobody confirmed', () => {
   });
 });
 
+test('a page that opens on copies from 4 minutes ago shows what changed since only after one look of its own', async ({ page }) => {
+  const copied = (body) => (route, url, ws) => route.fulfill({ status: 200, headers: { 'x-read-age': '240000' }, json: body(url.searchParams, ws) });
+  const title = 'دفتر الرياح البعيدة';
+  const book = page.locator('#sl .rw', { hasText: title });
+  let copy;
+  let changed; // no live answer has it: the server lost it before this page came
+  let release;
+  const answered = new Promise((resolve) => { release = resolve; });
+  const { asked } = await open(page, {
+    path: '/?list=stuck',
+    workspace: (ws) => {
+      copy = structuredClone(ws.tasks);
+      const other = structuredClone(ws);
+      const before = other.tasks.digitization.find(({ id }) => id === 'tsk_dig_2');
+      changeTask(other, 'digitization', { ...before, status: { status: 'qc', type: 'custom' } }, DEFAULT_NOW - 180_000);
+      changed = other.changes.at(-1);
+    },
+    '/api/read/list': copied((params, ws) => ws.lists[params.get('key')]),
+    '/api/read/tasks': copied((params) => ({ tasks: params.get('page') === '0' ? copy[params.get('key')] : [], last_page: true })),
+    '/api/read/changes': async (route, url, ws) => {
+      await answered;
+      ws.since.tsk_dig_2 = { current_status: { total_time: { since: changed.date_updated } } };
+      await route.fulfill({ json: { tasks: [changed], last_page: true } });
+    },
+  });
+  await expect(book).toHaveCount(1);
+  await page.waitForLoadState('networkidle');
+  const count = (path) => asked.filter(({ pathname }) => pathname === path).length;
+  await page.clock.fastForward(NEXT_LOOK); // the next live answer does not reach back to the copies
+  await expect.poll(() => count('/api/read/changes')).toBe(1);
+  await expect(book).toHaveCount(1);
+  release();
+  await expect(book).toHaveCount(0);
+  for (let i = 0; i < 2; i += 1) {
+    const before = count('/api/live');
+    await expect.poll(async () => {
+      await page.clock.fastForward(NEXT_LOOK); // again when the page had not taken the last answer yet
+      return count('/api/live');
+    }).toBeGreaterThan(before);
+  }
+  expect(count('/api/read/changes')).toBe(1); // one look is enough
+  const lists = asked.filter(({ pathname }) => pathname === '/api/read/list').map(({ search }) => search);
+  expect(new Set(lists).size).toBe(lists.length); // no list was read twice
+});
+
 test('offline keeps what is known with a note, and back online everything is new at once', async ({ page }) => {
   const { workspace, fail } = await open(page);
   await expect(pill(page, 'Tessa Holt')).toHaveText('Working');

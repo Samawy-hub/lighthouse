@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openD1 } from './d1.mjs';
 import { openSession, SIGN_IN } from './session.mjs';
 import { DEFAULT_SETTINGS, withDefaults } from '../../src/rules/settings.js';
-import worker from '../src/index.js';
+import worker, { LiveHub } from '../src/index.js';
 
 const APP = 'https://app.example';
 const V2 = 'https://api.clickup.com/api/v2';
@@ -44,6 +44,7 @@ beforeEach(async () => {
   logged = [];
   for (const name of ['log', 'error', 'warn']) mock.method(console, name, (line) => { logged.push(line); });
   clickupGives({});
+  newHub();
 });
 afterEach(() => {
   mock.restoreAll();
@@ -51,6 +52,12 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   assert.ok(!logged.join('\n').includes(KEY), 'the key is never logged');
 });
+
+/** A new object, which has no copies and was told nothing. */
+function newHub() {
+  const hub = new LiveHub({ waitUntil() {} }, env);
+  env.LIVE = { idFromName: (name) => name, get: () => ({ fetch: (address, init) => hub.fetch(new Request(address, init)) }) };
+}
 
 /** `answer` is a Response, an object to send as JSON, or a function giving one of them. */
 function clickupGives(answer) {
@@ -254,7 +261,7 @@ test('an unknown or repeated parameter is refused', async () => {
 
 // The answer
 
-test('an answer is passed through as it comes, with our own headers only', async () => {
+test('an answer is passed through as it comes, with our own headers and its age only', async () => {
   const text = '{ "tasks" : [ not even JSON';
   const headers = { 'Content-Type': 'text/html', 'X-RateLimit-Remaining': '9', 'Set-Cookie': 'a=b', ETag: 'x', 'Cache-Control': 'public' };
   clickupGives(() => new Response(text, { status: 203, headers }));
@@ -264,16 +271,16 @@ test('an answer is passed through as it comes, with our own headers only', async
     const res = await send(`read/${path}`);
     assert.equal(res.status, 200, path);
     assert.deepEqual(Object.fromEntries(res.headers), {
-      'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+      'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-read-age': '0',
     }, path);
     assert.equal(await res.text(), text, path);
   }
 });
 
-test('an answer is streamed: it starts before ClickUp has finished', async () => {
+test('an answer that is not kept is streamed: it starts before ClickUp has finished', async () => {
   let upstream;
   clickupGives(() => new Response(new ReadableStream({ start(controller) { upstream = controller; } })));
-  const res = await send('read/tasks?key=covers&page=0');
+  const res = await send(`read/changes?since=${NOW}&page=0`);
   const reader = res.body.getReader();
   upstream.enqueue(new TextEncoder().encode('{"tasks":'));
   assert.equal(new TextDecoder().decode((await reader.read()).value), '{"tasks":');
@@ -293,9 +300,11 @@ test('an error of ClickUp becomes our code, without its text', async () => {
   ];
   for (const path of ['read/members', 'read/list?key=covers', 'read/since?ids=a']) {
     for (const [status, headers, ours, error] of cases) {
+      newHub(); // it leaves ClickUp alone after a 429
       clickupGives(() => new Response(`{"err":"about ${KEY}"}`, { status, headers }));
       await assertError(await send(path), ours, error, `${path} ${status}`);
     }
+    newHub();
     clickupGives(() => { throw new TypeError(`fetch failed with ${KEY}`); });
     await assertError(await send(path), 502, { code: 'clickup_down' }, `${path} network`);
   }

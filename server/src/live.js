@@ -1,5 +1,6 @@
 /**
  * Live updates. One Durable Object reads ClickUp once for all open devices and keeps the last answer in memory.
+ * The pages' own reads go through it too, so equal ones are shared and it knows how much ClickUp is asked.
  * Only a question from a page makes it read: with no page open, ClickUp is not asked.
  */
 
@@ -8,7 +9,8 @@ import { cairoDay } from '../../src/rules/time.js';
 import { clickup, ClickUpError } from './clickup.js';
 import { readConfig } from './config.js';
 import { fail, json } from './guard.js';
-import { failFor, logError, parsed, requestFor, settingsFor } from './read.js';
+import { checkRead, failFor, logError, parsed, requestFor, sendRead, settingsFor } from './read.js';
+import { questionOf, SharedReads } from './shared.js';
 import { readSettings } from './store.js';
 import { countRequest, isShown } from './writes.js';
 
@@ -29,12 +31,17 @@ const MAX_BYTES = 256 * 1024; // more takes too much of the 10 ms of processor t
 const FULL_PAUSE_MS = MINUTE_MS;
 const PAGE_SIZE = 100;
 const SLOW_CALL_MS = 2 * SECOND_MS;
+const MOST_SENT = 95; // within PACE_MS. ClickUp allows 100 a minute
+const PACE_MS = 61 * SECOND_MS; // a timer or the network may be a little late
+const LONGEST_WAIT_MS = 10 * SECOND_MS; // for a turn. A page gives up after 20 s
+const MANY_READS = 15; // of the pages in a minute: with more, the ticks make room
 
 const VERSION = /^[0-9a-f]{12}\.[0-9]{1,15}$/;
 
-// The Worker's side. The object gets an address made here, never the page's own request, so /slow is out of a page's reach.
+// The Worker's side. The object gets an address made here, never the page's own request, so /slow and /read/ are out of a page's reach.
 
 const HUB = 'https://live';
+const READ = '/read/';
 const hubOf = ({ LIVE }) => LIVE.get(LIVE.idFromName('live'));
 
 /** GET /api/live?since=<version> */
@@ -43,6 +50,14 @@ export async function askLive(request, env) {
   if (params.length > 1 || params.some(([name, value]) => name !== 'since' || !VERSION.test(value))) return fail('bad_request');
   if (!env.LIVE) return fail('not_set_up');
   return hubOf(env).fetch(`${HUB}/state${params.length ? `?since=${params[0][1]}` : ''}`);
+}
+
+/** GET /api/read/<name>. Checked here, and built again from the same parameters in the object. */
+export async function askRead(env, now, name, search) {
+  const { refusal } = checkRead(env, now, name, search);
+  if (refusal) return refusal;
+  if (!env.LIVE) return fail('not_set_up');
+  return hubOf(env).fetch(`${HUB}${READ}${name}?${search}`);
 }
 
 /**
@@ -170,6 +185,11 @@ export class LiveHub {
     this.startedAt = null;
     this.holdUntil = 0; // after an error
     this.slowUntil = 0;
+    this.toldUntil = 0; // ClickUp said "slow down": until then it is asked nothing, by a page either
+    this.shared = new SharedReads();
+    this.readsAt = []; // when the pages' reads of the last minute were sent
+    this.sentAt = []; // the same for all requests, in order, with the turns still to come
+    this.sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
     this.downs = 0; // ticks in a row in which nothing was good
     this.hasDayPassed = false; // midnight came during the last tick
     this.error = null;
@@ -193,17 +213,108 @@ export class LiveHub {
 
   async fetch(request) {
     const { pathname, searchParams } = new URL(request.url);
+    const now = Date.now();
+    this.shared.sweep(now);
+    this.readsAt = this.readsAt.filter((at) => now - at < MINUTE_MS);
+    this.sentAt = this.sentAt.filter((at) => now - at < PACE_MS);
     if (pathname === '/slow') {
-      const now = Date.now();
       this.slowUntil = now + SLOW_FOR_MS;
-      return json(200, { wasReading: this.tick !== null || (this.startedAt !== null && now - this.startedAt < MINUTE_MS) });
+      const wasTicking = this.tick !== null || (this.startedAt !== null && now - this.startedAt < MINUTE_MS);
+      return json(200, { wasReading: wasTicking || this.readsAt.length > 0 });
     }
+    if (pathname.startsWith(READ)) return this.answerRead(now, pathname.slice(READ.length), searchParams);
     try {
       return json(200, await this.answer(searchParams.get('since')));
     } catch (error) {
       return failFor(error, 'live');
     }
   }
+
+  /**
+   * Gives what `send` gives. It is called at once, or when fewer than MOST_SENT went within PACE_MS, first come first served.
+   * Throws at once when that is too long. `check` throws when ClickUp must be left alone, also after the wait.
+   */
+  takeTurn(check, send) {
+    check();
+    const now = Date.now();
+    const at = Math.max(now, this.sentAt.at(-1) ?? 0, (this.sentAt.at(-MOST_SENT) ?? 0) + PACE_MS);
+    // No status: ClickUp itself did not say so.
+    if (at - now > LONGEST_WAIT_MS) throw new ClickUpError('slow_down', null, Math.ceil((at - now) / SECOND_MS));
+    this.sentAt.push(at);
+    if (at === now) return send();
+    return this.sleep(at - now).then(() => {
+      try {
+        check();
+      } catch (error) {
+        this.sentAt.splice(this.sentAt.indexOf(at), 1); // not sent
+        throw error;
+      }
+      return send();
+    });
+  }
+
+  // The pages' own reads
+
+  /** The header says how long ago ClickUp was asked for this answer, so that a page never takes a copy for new. */
+  async answerRead(now, name, search) {
+    let startedAt = now;
+    let res;
+    try {
+      const { refusal, ...checked } = checkRead(this.env, now, name, search);
+      if (refusal) return refusal;
+      const question = questionOf(name, checked.request, now);
+      if (question) {
+        const read = this.shared.find(question) ?? this.beginRead(question, now, checked);
+        ({ startedAt } = read);
+        const { bytes, headers } = await read.answer;
+        res = new Response(bytes, { headers });
+      } else {
+        res = await this.askForPage(checked);
+      }
+    } catch (error) {
+      res = failFor(error, 'read');
+    }
+    res.headers.set('X-Read-Age', String(Math.max(0, now - startedAt)));
+    return res;
+  }
+
+  beginRead(question, now, checked) {
+    const answer = this.askForPage(checked); // throws before a group begins again: without a turn its copies are all there is
+    const read = this.shared.begin(question, now, () => answer);
+    this.state.waitUntil(read.answer.catch(() => {})); // the page that asked may be gone before the end
+    return read;
+  }
+
+  askForPage(checked) {
+    return this.takeTurn(() => {
+      if (Date.now() < this.toldUntil) throw this.slowDown(Date.now());
+    }, () => this.sendForPage(checked));
+  }
+
+  async sendForPage(checked) {
+    const now = Date.now();
+    this.readsAt.push(now);
+    if (this.readsAt.length > MANY_READS) this.slowUntil = Math.max(this.slowUntil, now + MINUTE_MS);
+    try {
+      return await sendRead(this.env, checked);
+    } catch (error) {
+      if (error.code !== 'slow_down') throw error;
+      this.noteSlowDown(error);
+      throw this.slowDown(Date.now());
+    }
+  }
+
+  noteSlowDown({ retryAfter }) {
+    const ms = Math.min(retryAfter * SECOND_MS, MAX_HOLD_MS);
+    this.toldUntil = Math.max(this.toldUntil, Date.now() + ms);
+    this.hold(ms);
+  }
+
+  slowDown(now) {
+    return new ClickUpError('slow_down', 429, Math.max(1, Math.ceil((this.toldUntil - now) / SECOND_MS)));
+  }
+
+  // The ticks
 
   async answer(since) {
     const config = readConfig(this.env);
@@ -254,18 +365,22 @@ export class LiveHub {
   // Reading. Nothing kept changes here except the times that pace the requests, so an answer never holds half a tick.
 
   async ask(run, name, params) {
-    if (run.stop) throw run.stop;
     const request = requestFor(name, params, run.config, run.now);
     if (!request) throw new ClickUpError('bad_request');
-    countRequest(run);
-    try {
-      return await clickup(this.env, 'GET', request.path, { query: request.query });
-    } catch (error) {
-      if (error.code === 'slow_down') this.hold(Math.min(error.retryAfter * SECOND_MS, MAX_HOLD_MS));
-      // A refused key says more, whichever of the two comes first.
-      if (error.code === 'key_refused' || (error.code === 'slow_down' && !run.stop)) run.stop = error;
-      throw error;
-    }
+    return this.takeTurn(() => {
+      if (!run.stop && Date.now() < this.toldUntil) run.stop = this.slowDown(Date.now()); // a page was told so meanwhile
+      if (run.stop) throw run.stop;
+    }, async () => {
+      countRequest(run);
+      try {
+        return await clickup(this.env, 'GET', request.path, { query: request.query });
+      } catch (error) {
+        if (error.code === 'slow_down') this.noteSlowDown(error);
+        // A refused key says more, whichever of the two comes first.
+        if (error.code === 'key_refused' || (error.code === 'slow_down' && !run.stop)) run.stop = error;
+        throw error;
+      }
+    });
   }
 
   /** No request for this long, or longer when that was already so. */
@@ -403,11 +518,13 @@ export class LiveHub {
   /** The error that says most, and how long to leave ClickUp alone. */
   saveErrors({ good, errors, stop }) {
     const error = stop ?? errors[0];
-    this.error = error ? { code: error.code } : null;
+    // `until`: when there would have been a turn. When ClickUp itself said "slow down", toldUntil says it.
+    const until = error?.code === 'slow_down' && error.status === null ? Date.now() + error.retryAfter * SECOND_MS : 0;
+    this.error = error ? { code: error.code, until } : null;
     if (stop?.code === 'key_refused') this.hold(KEY_REFUSED_MS);
     if (good) {
       this.downs = 0;
-    } else if (errors.length) {
+    } else if (errors.some(({ code, status }) => code !== 'slow_down' || status !== null)) { // not only for want of a turn
       this.hold(DOWN_MS[Math.min(this.downs, DOWN_MS.length - 1)]);
       this.downs += 1;
     }
@@ -423,12 +540,15 @@ export class LiveHub {
   }
 
   view(since, now) {
-    const { users, timers, today, error } = this;
+    const { users, timers, today } = this;
+    const isTold = now < this.toldUntil && this.error?.code !== 'key_refused';
+    const code = isTold ? 'slow_down' : this.error?.code;
+    const slowUntil = isTold ? this.toldUntil : this.error?.until;
     const number = this.knownNumber(since);
     const isNew = (version) => number === null || version > number;
     const ofKnown = (pick) => Object.fromEntries(users.filter((user) => timers.has(user)).map((user) => [user, pick(timers.get(user))]));
     const wait = Math.max(this.dueAt(), this.holdUntil) - now;
-    const retryAfter = Math.max(1, Math.ceil((this.holdUntil - now) / SECOND_MS));
+    const retryAfter = Math.max(1, Math.ceil((slowUntil - now) / SECOND_MS));
 
     const answer = {
       version: `${this.boot}.${this.number}`,
@@ -441,7 +561,7 @@ export class LiveHub {
       todayUsers: today?.users ?? null, // someone shown but not in here is not known, which is not "no entries"
       changesAt: this.changesAt,
       changesFrom: this.changesFrom,
-      error: error?.code === 'slow_down' ? { ...error, retryAfter } : error,
+      error: code ? { code, ...(code === 'slow_down' && { retryAfter }) } : null,
     };
     if (this.timersText !== null && isNew(this.timersVersion)) answer.timers = ofKnown(({ entry }) => entry);
     if (today && isNew(this.todayVersion)) answer.today = today.entries;

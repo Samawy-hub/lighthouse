@@ -2650,7 +2650,7 @@ describe('when the leave on the page was read', () => {
     await clock.advance(9000);
     release();
     await clock.flush();
-    expect(sources.snapshot().status.leave).toMatchObject({ at: START + 9000, from: START });
+    expect(sources.snapshot().status.leave).toMatchObject({ at: START, from: START });
     sources.stop();
   });
 
