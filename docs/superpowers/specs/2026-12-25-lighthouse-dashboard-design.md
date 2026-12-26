@@ -292,13 +292,13 @@ Checked in this order:
   exactly after spaces are tidied. No match or more than one: no date.
 
 ### Leave
-- Type names are ClickUp's own: Sick, Without Cause, Family Affairs, Other. Sick uses the sick balance, the rest use the
-  annual balance. There is no "Annual" type and no "Bonus". Read the option's name, never its position.
+- Type names are ClickUp's own: Sick, Without Cause, Family Affairs, Other. Every type, Sick too, comes
+  out of one yearly number. There is no "Annual" type and no "Bonus". Read the option's name, never its position.
 - Days are working days inside the range, without holidays. ClickUp's own field counts calendar days, so it is not used.
 - A request across two years is split by day, each day in its own year.
 - A day covered by two requests counts once. If one of them is Sick, it counts as Sick. Only approved requests use balance.
-- Each person has three numbers in Settings: annual days a year (including days carried over), sick days a year, and days
-  at home a month. The most that carries over is a setting, and Leaves shows who loses days on 31 December.
+- Each person has two numbers in Settings: leave days a year (including days carried over) and days at home a month. How
+  many of the used days were sick is shown, for information only. A rejected request uses nothing. The most that carries over is a setting, and Leaves shows who loses days on 31 December.
 - Days at home are shown apart against their monthly number and never use leave balance.
 
 ### Messages

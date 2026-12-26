@@ -325,7 +325,7 @@ test('/api/store on an empty store gives the defaults and shows the configured p
   const res = await send('store');
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'no-store');
-  const person = { show: true, nameAr: '', form: '', annual: 30, sick: 10, home: 2 };
+  const person = { show: true, nameAr: '', form: '', annual: 30, home: 2 };
   assert.deepEqual(await res.json(), {
     now: NOW,
     settings: { ...DEFAULT_SETTINGS, people: { 1: person, 2: person } },

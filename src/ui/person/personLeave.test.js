@@ -7,9 +7,9 @@ const TODAY = '2026-12-24';
 function makeSettings(overrides = {}) {
   return withDefaults({
     people: {
-      '101': { show: true, annual: 30, sick: 10, home: 2 },
-      '103': { show: true, annual: 20, sick: 8, home: 2 },
-      '108': { show: true, annual: 30, sick: 10, home: 2 },
+      '101': { show: true, annual: 30, home: 2 },
+      '103': { show: true, annual: 20, home: 2 },
+      '108': { show: true, annual: 30, home: 2 },
     },
     holidays: [{ day: '2026-12-27', name: 'Sample Holiday' }],
     leave: { carryMax: 10, formUrl: '' },
@@ -43,10 +43,10 @@ describe('personLeave', () => {
     expect(res.year).toBe('2026');
     expect(res.monthShort).toBe('Dec');
     expect(res.balance).toEqual({
-      annual: { total: 30, used: 3, left: 27 },
-      sick: { total: 10, used: 1, left: 9 },
+      annual: { total: 30, used: 4, left: 26 },
+      sick: { used: 1 },
       home: { total: 2, used: 1 },
-      loses: 17,
+      loses: 16,
     });
     expect(res.upcoming).toEqual([]);
     expect(res.backOn).toBeNull();
@@ -96,7 +96,7 @@ describe('personLeave', () => {
     const leaves = [
       { id: 'over', user: '103', type: 'Other', from: '2026-12-20', to: '2026-12-24', state: 'approved', home: false, problem: null },
     ];
-    const s = makeSettings({ people: { '103': { show: true, annual: 3, sick: 5, home: 2 } } });
+    const s = makeSettings({ people: { '103': { show: true, annual: 3, home: 2 } } });
     const res = personLeave('103', leaves, [], TODAY, s);
     expect(res.balance.annual.left).toBe(-2);
     expect(res.balance.loses).toBe(0);

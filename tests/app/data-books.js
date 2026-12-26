@@ -94,7 +94,6 @@ export function withRichBooks(ws) {
     nameAr: '',
     form: '',
     annual: 30,
-    sick: 10,
     home: 2,
   };
 

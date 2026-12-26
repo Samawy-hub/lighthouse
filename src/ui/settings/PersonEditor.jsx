@@ -4,8 +4,7 @@ import { Reason, useTyped } from './fields.jsx';
 import { FORMS, missingOf } from './person.js';
 
 const DAYS = [
-  ['annual', 'Annual', 'days a year'],
-  ['sick', 'Sick', 'days a year'],
+  ['annual', 'Leave', 'days a year'],
   ['home', 'Home', 'days a month'],
 ];
 

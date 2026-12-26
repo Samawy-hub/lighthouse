@@ -108,7 +108,7 @@ Leave     new request and in review = waiting; approved = approved; rejected = r
             services: { /* by Current Action, the ten values in §6 Stuck */ } },
   holidays: [ {day, name} ],
   leave: { carryMax: 10, formUrl: '' },
-  people: { [userId]: { show, nameAr: '', form: ''|'f'|'m', annual: 30, sick: 10, home: 2 } },
+  people: { [userId]: { show, nameAr: '', form: ''|'f'|'m', annual: 30, home: 2 } },
   hiddenLists: [],
   texts: { [key]: { f, m } },                    // only texts the lead changed
   rules: { on: false, seen: {on:false, at:630, mode:'auto'}, unexplained: {on:false, at:660, mode:'auto'},
@@ -367,9 +367,9 @@ expect(cleanTitle('Notes - from the Delta')).toBe('Notes - from the Delta');   /
 **Produces:**
 - `leaveDaysOf(user, leaves, s) → Map<Day, type>`: approved, not home, working days only; Sick wins a shared day
 - `workDaysIn(leave, s) → number`; `overlapping(leave, leaves) → Leave[]` (same person, waiting or approved, not home)
-- `balance(user, leaves, today, s) → {annual:{total,used,left}, sick:{total,used,left}, home:{total,used}, loses}`; `used`
-  covers the whole calendar year of `today`, booked days included; home covers the month
-- `balanceAfter(leave, leaves, today, s) → {kind:'annual'|'sick', left}`
+- `balance(user, leaves, today, s) → {annual:{total,used,left}, sick:{used}, home:{total,used}, loses}`; `used`
+  counts leave of every type, `sick.used` is the part of it that is Sick; it covers the whole calendar year of `today`, booked days included; home covers the month
+- `balanceAfter(leave, leaves, today, s) → {left}`
 - `unexplained({users, today, done, leaves, dismissed}, s) → [{user, day}]`, newest first
 - `dueWhileAway(leave, tasks) → Task[]`; `othersOff(leave, leaves) → [{user, days}]`
 
@@ -381,7 +381,7 @@ expect(cleanTitle('Notes - from the Delta')).toBe('Notes - from the Delta');   /
 | Thursday to Sunday | 2 days |
 | two requests on one day, one of them Sick | one day, Sick |
 | waiting or rejected | uses no balance |
-| Family Affairs, Other, Without Cause, an unknown type | annual |
+| Family Affairs, Other, Without Cause, an unknown type | annual, from the same number as Sick |
 | 30 days a year, 3 used, carry 10 | left 27, loses 17 |
 | 30 days, 25 used | left 5, loses 0 |
 | more used than allowed | `left` negative, shown as it is |

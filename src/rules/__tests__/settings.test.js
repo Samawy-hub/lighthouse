@@ -140,7 +140,6 @@ describe('settings rules', () => {
         nameAr: 'نور',
         form: 'f',
         annual: 30,
-        sick: 10,
         home: 2,
       });
       expect(merged.people['102']).toEqual({
@@ -148,7 +147,6 @@ describe('settings rules', () => {
         nameAr: '',
         form: '',
         annual: 21,
-        sick: 10,
         home: 2,
       });
       expect(merged.limits.digitization).toEqual({
@@ -188,10 +186,30 @@ describe('settings rules', () => {
         nameAr: 'نور',
         form: 'f',
         annual: 30,
-        sick: 10,
         home: 2,
       });
       expect(res.value.limits.services['Awaiting Client']).toBe(7);
+    });
+
+    it('accepts the old sick number, checks it as before, and drops it and nothing else', () => {
+      const old = {
+        hours: { weekly: 35 },
+        leave: { carryMax: 4 },
+        people: { '123': { show: true, nameAr: 'نور', form: 'f', annual: 40, sick: 0, home: 3 } },
+        texts: { seenA: { f: 'a' } },
+      };
+      const { sick: _sick, ...kept } = old.people['123'];
+      const res = validateSettings(old);
+      expect(res.ok).toBe(true);
+      expect(res.value).toEqual(withDefaults({ ...old, people: { '123': kept } }));
+      expect(res.value.people['123']).toEqual(kept);
+      expect(res.value.hours.weekly).toBe(35);
+
+      for (const sick of [-1, 366, 1.5, '7']) {
+        const r = validateSettings({ people: { '123': { sick } } });
+        expect(r.ok).toBe(false);
+        expect(paths(r)).toEqual(['people.123.sick']);
+      }
     });
 
     it('rejects every invalid case from the plan test table with its dotted path', () => {

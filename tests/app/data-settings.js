@@ -9,7 +9,7 @@ export const LEFT = '110';
 
 export function withNewcomer(ws) {
   ws.members.team.members.push({ user: { id: Number(NEWCOMER.id), username: NEWCOMER.name, profilePicture: null } });
-  ws.store.settings.people[LEFT] = { show: true, nameAr: '', form: '', annual: 30, sick: 10, home: 2 };
+  ws.store.settings.people[LEFT] = { show: true, nameAr: '', form: '', annual: 30, home: 2 };
 }
 
 /** Everyone can get a rule's message but Tessa, who has no form. */
@@ -23,7 +23,7 @@ export function withArabicNames(ws) {
 
 /** In the workspace and in the settings, but not in the team. */
 export const RETURNER = {
-  id: '111', name: 'Lina Frost', saved: { nameAr: 'لينا', form: 'f', annual: 15, sick: 5, home: 4 },
+  id: '111', name: 'Lina Frost', saved: { nameAr: 'لينا', form: 'f', annual: 15, home: 4 },
 };
 
 /** Eight people in the team; Tessa Holt has no Arabic name and no form, Gavin Shaw no form. Two more can be added. */
@@ -34,7 +34,7 @@ export function withTeam(ws) {
   const ready = {
     101: ['نور سالم', 'f'], 102: ['نور حامد', 'm'], 105: ['سناء', 'f'], 106: ['فيلكس', 'm'], 107: ['مينا', 'm'], 108: ['إليوت', 'm'],
   };
-  for (const [id, [nameAr, form]] of Object.entries(ready)) Object.assign(people[id], { nameAr, form, annual: 21, sick: 7, home: 0 });
+  for (const [id, [nameAr, form]] of Object.entries(ready)) Object.assign(people[id], { nameAr, form, annual: 21, home: 0 });
   people['104'].nameAr = 'جافين';
   people[RETURNER.id] = { show: false, ...RETURNER.saved };
 }

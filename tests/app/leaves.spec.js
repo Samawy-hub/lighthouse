@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { installFakeApi, DEFAULT_NOW } from './fake-api.js';
-import { withRequests, withoutRequests, withBroken, withLogged } from './data-leaves.js';
+import { withRequests, withoutRequests, withBroken, withLogged, withSickDays } from './data-leaves.js';
 
 const SHOTS_DIR = join(process.cwd(), 'test-results', 'shots');
 
@@ -196,7 +196,7 @@ test.describe('Leaves', () => {
     const bars = page.locator('.lb[data-open="103"]');
     await expect(bars).toHaveText('Home, 2 days');
     await expect(page.locator('.bl', { hasText: 'Tessa Holt' })).toContainText('16 of 16 left');
-    await expect(page.locator('.bl', { hasText: 'Tessa Holt' })).toContainText('0 sick, 2 of 2 at home in Dec');
+    await expect(page.locator('.bl', { hasText: 'Tessa Holt' })).toContainText('0 used · 2 of 2 at home in Dec');
   });
 
   test('the calendar covers four weeks with approved, waiting and home bars, the holiday, and people off', async ({
@@ -298,16 +298,30 @@ test.describe('Leaves', () => {
 
   test('balances: who loses days on 31 December comes first', async ({ page }) => {
     await openLeaves(page);
-    await expect(page.locator('#bal h2')).toHaveText('Annual days left in 2026');
+    await expect(page.locator('#bal h2')).toHaveText('Leave days left in 2026');
     const rows = page.locator('#bal .bl');
     await expect(rows).toHaveCount(8);
     // The days at home come from a list of their own, which can arrive later.
-    await expect.poll(() => plain(rows.nth(0))).toContain('Tessa Holt 0 sick, 0 of 2 at home in Dec 16 of 16 left 6 lost on 31 Dec');
-    await expect.poll(() => plain(rows.nth(1))).toContain('Eliot Marsh 0 sick, 0 of 2 at home in Dec 11 of 13 left 1 lost on 31 Dec');
+    await expect.poll(() => plain(rows.nth(0))).toContain('Tessa Holt 0 used · 0 of 2 at home in Dec 16 of 16 left 6 lost on 31 Dec');
+    await expect.poll(() => plain(rows.nth(1))).toContain('Eliot Marsh 2 used · 0 of 2 at home in Dec 11 of 13 left 1 lost on 31 Dec');
     await expect(page.locator('#bal .warn')).toHaveCount(2);
     await expect(rows.filter({ hasText: 'Gavin Shaw' }).getByRole('img', { name: '0 days used, 4 booked' })).toBeVisible();
     await expect(page.locator('footer')).toContainText('Up to 10 unused days move to next year.');
   });
+
+  for (const [name, size] of [['1440', WIDE], ['820', TABLET], ['390', PHONE]]) {
+    test(`sick days come out of the one number, ${name}`, async ({ page }) => {
+      await openLeaves(page, { size, workspace: withSickDays });
+      const row = (who) => page.locator('#bal .bl', { hasText: who });
+      await expect.poll(() => plain(row('Nour Salem'))).toContain('Nour Salem 30 used, 7 of them sick · 0 of 2 at home in Dec 10 of 40 left');
+      await expect.poll(() => plain(row('Nour Hamed'))).toContain('Nour Hamed 28 used, 2 booked, 7 of them sick · 0 of 2 at home in Dec 10 of 40 left');
+      await expect(row('Nour').locator('.warn')).toHaveCount(0);
+      expect(await plain(request(page, 'Tessa Holt'))).toContain('16 days left now, 13 after this. 6 days are lost on 31 Dec, approving saves 3.');
+      const cut = await page.locator('#bal, #bal .bl, #bal .bl *').evaluateAll((all) =>
+        all.filter((el) => getComputedStyle(el).display !== 'inline' && el.scrollWidth > el.clientWidth + 1).map((el) => el.outerHTML.slice(0, 90)));
+      expect(cut).toEqual([]);
+    });
+  }
 
   test('a name opens the person', async ({ page }) => {
     await openLeaves(page);

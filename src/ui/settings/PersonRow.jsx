@@ -4,7 +4,10 @@ import Photo from '../parts/Photo.jsx';
 import Text from '../parts/Text.jsx';
 import { FORMS, lacksName, missingOf } from './person.js';
 
-const DAYS = ['annual', 'sick', 'home'];
+const DAYS = [
+  ['annual', 'leave'],
+  ['home', 'home'],
+];
 const zero = (value) => (value === 0 ? ' zero' : '');
 
 /** The Arabic name and the form, what is missing first. */
@@ -54,17 +57,17 @@ export default function PersonRow({ member, person, isOpen, onToggle, children }
           <Text className="pp-name" text={name} />
           <Sub person={person} />
         </span>
-        {DAYS.map((key) => (
+        {DAYS.map(([key, word]) => (
           <span key={key} className={`pp-num${zero(person[key])}`}>
             {person[key]}
-            <span className="vh"> {key}</span>
+            <span className="vh"> {word}</span>
           </span>
         ))}
         <ChevIcon className="ic pp-chev" />
         <span className="pp-nums">
-          {DAYS.map((key) => (
+          {DAYS.map(([key, word]) => (
             <span key={key}>
-              <b className={zero(person[key])}>{person[key]}</b> {key}
+              <b className={zero(person[key])}>{person[key]}</b> {word}
             </span>
           ))}
         </span>

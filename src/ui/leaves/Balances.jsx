@@ -14,7 +14,10 @@ function Balance({ row, person, month, homeKnown }) {
         <span>
           <b>{person.name}</b>{' '}
           <span className="sm mut">
-            {sick.used} sick, {homeKnown ? home.used : '?'} of {home.total} at home in {month}
+            {used} used{booked > 0 ? `, ${booked} booked` : ''}
+            {sick.used > 0 ? `, ${sick.used} of them sick` : ''}
+            {' · '}
+            {homeKnown ? home.used : '?'} of {home.total} at home in {month}
           </span>
         </span>
       </button>
@@ -43,7 +46,7 @@ export default function Balances({ balances, byId, today, homeKnown }) {
   return (
     <div className="pn pjs" id="bal">
       <div className="ph2">
-        <h2 tabIndex={-1}>Annual days left in {today.slice(0, 4)}</h2>
+        <h2 tabIndex={-1}>Leave days left in {today.slice(0, 4)}</h2>
       </div>
       {balances.map((row) => (
         <Balance

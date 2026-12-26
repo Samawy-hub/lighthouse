@@ -256,9 +256,8 @@ function PersonBody({ person, team, books, data, status, settings, now, screen }
       ) : (
         <>
           <p className="sm mut" style={{ marginBottom: 10 }}>
-            {leaveInfo.year}: {leaveInfo.balance.annual.used} of {leaveInfo.balance.annual.total} annual
-            {' · '}
-            {leaveInfo.balance.sick.left} of {leaveInfo.balance.sick.total} sick left
+            {leaveInfo.year}: {leaveInfo.balance.annual.used} of {leaveInfo.balance.annual.total} used
+            {leaveInfo.balance.sick.used > 0 ? `, ${leaveInfo.balance.sick.used} of them sick` : ''}
             {' · '}
             {homeKnown ? leaveInfo.balance.home.used : '?'} of {leaveInfo.balance.home.total} at home in{' '}
             {leaveInfo.monthShort}

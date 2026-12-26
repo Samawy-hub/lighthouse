@@ -10,7 +10,6 @@ const DEFAULT_PERSON = Object.freeze({
   nameAr: '',
   form: '',
   annual: 30,
-  sick: 10,
   home: 2,
 });
 
@@ -94,7 +93,6 @@ function mergePerson(raw) {
     nameAr: pickStr(raw.nameAr, DEFAULT_PERSON.nameAr),
     form: VALID_FORMS.has(raw.form) ? raw.form : DEFAULT_PERSON.form,
     annual: pickNum(raw.annual, DEFAULT_PERSON.annual),
-    sick: pickNum(raw.sick, DEFAULT_PERSON.sick),
     home: pickNum(raw.home, DEFAULT_PERSON.home),
   };
 }
@@ -372,6 +370,7 @@ export function validateSettings(input) {
         if (person.annual !== undefined && !isIntInRange(person.annual, 0, 365)) {
           err(`people.${id}.annual`, 'must be an integer between 0 and 365');
         }
+        // No longer a setting: old saves and old pages still have it. Checked here, dropped by withDefaults.
         if (person.sick !== undefined && !isIntInRange(person.sick, 0, 365)) {
           err(`people.${id}.sick`, 'must be an integer between 0 and 365');
         }

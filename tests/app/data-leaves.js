@@ -69,6 +69,22 @@ export function withoutRequests(ws) {
   base(ws);
 }
 
+/** Sick days come out of the one number. Nour Salem: 23 days and 7 sick of 40. Nour Hamed: the same, with 2 days still to come. */
+export function withSickDays(ws) {
+  base(ws);
+  const { people } = ws.store.settings;
+  people['101'].annual = 40;
+  people['102'].annual = 40;
+  ws.tasks.leave.push(
+    leaveTask({ id: 'lv_spring_1', user: '101', from: '2026-03-01', to: '2026-03-31' }), // 23 working days
+    leaveTask({ id: 'lv_sick_1', user: '101', type: 'Sick', from: '2026-05-03', to: '2026-05-11' }), // 7
+    leaveTask({ id: 'lv_spring_2', user: '102', from: '2026-03-01', to: '2026-03-29' }), // 21
+    leaveTask({ id: 'lv_sick_2', user: '102', type: 'Sick', from: '2026-05-03', to: '2026-05-11' }), // 7
+    leaveTask({ id: 'lv_booked_2', user: '102', from: '2026-12-28', to: '2026-12-29' }), // 2
+    leaveTask({ id: 'lv_ask_sick', user: '103', type: 'Sick', from: '2026-12-29', to: '2026-12-31', status: 'new request' }),
+  );
+}
+
 /** Two good requests and three that miss something. */
 export function withBroken(ws) {
   withRequests(ws);
