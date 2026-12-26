@@ -12,7 +12,7 @@ import {
   formatFew,
   weekdayShort,
 } from '../parts/format.js';
-import { axisTicks, segmentMinutes } from './axis.js';
+import { axisTicks, filterOf, segmentMinutes } from './axis.js';
 import { openStuckWith } from './StuckList.jsx';
 import { openServicesWith } from './ServiceList.jsx';
 
@@ -88,8 +88,10 @@ function ActivityChart({ team, teamLoaded, hoursKnown, todayStart, tomorrowStart
     (p.timeline || []).map((seg) => segmentMinutes(seg, todayStart, tomorrowStart)),
   );
   const clampedNow = Math.max(axis.a, Math.min(nowMin, axis.b));
+  // Now, only a running timer counts: who stopped in this same minute is not working.
+  const runningNow = team.filter((p) => p.state === 'working' || p.alsoTimer).length;
   const countAt = (m) =>
-    allSegments.filter((e) => e.a <= m && (m < e.b || (m === clampedNow && e.b === clampedNow))).length;
+    m === clampedNow ? runningNow : allSegments.filter((e) => e.a <= m && m < e.b).length;
 
   const points = [];
   let maxActive = 0;
@@ -225,7 +227,9 @@ export default function Hero({
   const working = teamLoaded ? team.filter((p) => p.state === 'working') : [];
   const hoursKnown = teamLoaded && team.every((p) => p.state !== null && p.timeline !== null);
   const catchingUp = teamLoaded && isOff ? team.filter((p) => (p.minutesToday || 0) > 0) : [];
-  const finishedCatchingUp = catchingUp.length - catchingUp.filter((p) => p.state === 'working').length;
+  const onBreakCatchingUp = catchingUp.filter((p) => filterOf(p.state) === 'break').length;
+  const finishedCatchingUp =
+    catchingUp.length - onBreakCatchingUp - catchingUp.filter((p) => p.state === 'working').length;
   const anyWorkedToday = teamLoaded && team.some((p) => (p.minutesToday || 0) > 0);
 
   const statesKnown = teamLoaded && team.every((p) => p.state !== null);
@@ -383,6 +387,7 @@ export default function Hero({
                 <>
                   {[
                     working.length ? `${working.length} working now` : '',
+                    onBreakCatchingUp ? `${onBreakCatchingUp} on break` : '',
                     finishedCatchingUp ? `${finishedCatchingUp} finished` : '',
                   ]
                     .filter(Boolean)

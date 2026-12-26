@@ -50,12 +50,12 @@ export function liveState({ now, entries, onLeave }, s) {
   }
 
   if (lastAt !== null) {
-    const gapMs = now - lastAt;
+    const gapMs = Math.max(0, now - lastAt); // the clocks of ClickUp and the device differ a little
     const breakMs = s.live.breakAfter * MS_PER_MINUTE;
     const finishedMs = s.live.finishedAfter * MS_PER_MINUTE;
 
     let state = 'finished';
-    if (gapMs < breakMs) state = 'working';
+    if (gapMs < breakMs) state = 'stopped';
     else if (gapMs < finishedMs) state = 'break';
 
     return {

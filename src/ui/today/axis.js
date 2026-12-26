@@ -1,14 +1,18 @@
 import { cairoMinutes } from '../../rules/time.js';
-import { formatHM } from '../parts/format.js';
+import { formatClock, formatHM } from '../parts/format.js';
 
 export const STATE_LABELS = {
   working: ['Working', 'work'],
+  stopped: ['Stopped', 'break'],
   break: ['On break', 'break'],
   finished: ['Finished', 'off'],
   none: ['Not started', 'none'],
   leave: ['On leave', 'leave'],
   off: ['Day off', 'off'],
 };
+
+/** The People filter a state is under: who just stopped is with who is on break. */
+export const filterOf = (state) => (state === 'stopped' ? 'break' : state);
 
 export function segmentMinutes(seg, todayStart, tomorrowStart) {
   const a = seg.from <= todayStart ? 0 : cairoMinutes(seg.from);
@@ -68,9 +72,11 @@ export function stateMeta(person, now) {
   const [label, tone] = STATE_LABELS[st];
   const color = st === 'none' && !person.red ? 'var(--off)' : `var(--${tone})`;
   let pill = label;
-  if (st === 'break' && person.lastAt != null) {
-    const mins = Math.max(1, Math.floor((now - person.lastAt) / 60_000));
-    pill = `On break, ${formatHM(mins)}`;
+  if (st === 'stopped' && person.lastAt != null) {
+    pill = `Stopped ${formatClock(person.lastAt)}`;
+  } else if (st === 'break' && person.lastAt != null) {
+    const mins = Math.floor((now - person.lastAt) / 60_000);
+    if (mins >= 1) pill = `On break, ${formatHM(mins)}`;
   } else if (st === 'leave' && person.alsoTimer) {
     pill = 'On leave · timer';
   }

@@ -278,6 +278,28 @@ describe('settings rules', () => {
       expect(r.ok).toBe(true);
     });
 
+    it('accepts live.breakAfter from 0 to 1439, whole numbers only', () => {
+      const check = (breakAfter, finishedAfter = 1440) => validateSettings({ live: { breakAfter, finishedAfter } });
+      for (const good of [0, 5, 1439]) {
+        expect(check(good).ok).toBe(true);
+        expect(check(good).value.live.breakAfter).toBe(good);
+      }
+      for (const bad of [-1, 0.5, 1440, '0', null]) {
+        expect(check(bad).errors).toEqual([{ path: 'live.breakAfter', reason: 'must be an integer between 0 and 1439' }]);
+      }
+    });
+
+    it('keeps live.finishedAfter at 1 or more, and greater than breakAfter, also when that is 0', () => {
+      const check = (breakAfter, finishedAfter) => validateSettings({ live: { breakAfter, finishedAfter } });
+      expect(check(0, 1).ok).toBe(true);
+      expect(paths(check(0, 0))).toEqual(['live.finishedAfter']);
+      expect(paths(check(5, 5))).toEqual(['live.finishedAfter']);
+    });
+
+    it('withDefaults keeps a saved breakAfter of 0', () => {
+      expect(withDefaults({ live: { breakAfter: 0 } }).live).toEqual({ breakAfter: 0, finishedAfter: 60 });
+    });
+
     it('collects all errors across multiple fields in one call', () => {
       const r = validateSettings({
         hours: { weekly: 0, workDays: [], from: 700, to: 600 },

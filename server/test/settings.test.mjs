@@ -103,6 +103,16 @@ test('bad settings are refused with every path, and nothing is saved', async () 
   assert.deepEqual(await saved(), { settings: settings(), version: 1 });
 });
 
+test('on break at once (0 minutes) is saved, and a time below 0 is refused', async () => {
+  await saveRow();
+  const live = (breakAfter) => ({ ...settings(), live: { breakAfter, finishedAfter: 60 } });
+  const refused = await put({ version: 1, settings: live(-1) });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(refused.body.error.errors.map((error) => error.path), ['live.breakAfter']);
+  assert.equal((await put({ version: 1, settings: live(0) })).status, 200);
+  assert.deepEqual((await saved()).settings.live, { breakAfter: 0, finishedAfter: 60 });
+});
+
 test('a body that is not {version, settings} is refused', async () => {
   await saveRow();
   const good = settings();

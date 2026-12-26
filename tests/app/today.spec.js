@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { installFakeApi, DEFAULT_NOW, LONG_BOOK_TITLE } from './fake-api.js';
+import { cairoMs, installFakeApi, stopTimer, DEFAULT_NOW, LONG_BOOK_TITLE } from './fake-api.js';
+import { FRIDAY_NOW, withFridayDayOff } from './data-week.js';
 
 const SHOTS_DIR = join(process.cwd(), 'test-results', 'shots');
 
@@ -429,6 +430,66 @@ test.describe('Today: blue panel, counters, people, feed, search, filters, panel
     await page.clock.runFor(5 * 60_000);
     await expect(page.locator('.hero .ch .nw')).toContainText('13:35');
     await expect(page.locator('.cd', { hasText: 'Felix Grant' }).locator('.pl')).toContainText('On break, 30m');
+  });
+
+  test('a timer that stops while the page is open says so at once, then On break after 5 minutes', async ({ page }) => {
+    const { workspace } = await setupClockAndApi(page);
+    await page.goto('/');
+    const card = page.locator('.cd', { hasText: 'Tessa Holt' });
+    const pill = card.locator('.pl');
+    await expect(pill).toHaveText('Working');
+    await expect(card.locator('.bk')).toContainText('Working on');
+    await expect(page.locator('.fl [data-f="break"] em')).toHaveText('1');
+
+    stopTimer(workspace, '103', DEFAULT_NOW);
+    await page.clock.fastForward(31_000); // the next look at the timers
+    await expect(pill).toHaveText('Stopped 13:30');
+    await expect(card.locator('.hd p')).toHaveText('Started 9:10, last seen 13:30');
+    await expect(card.locator('.bk')).toContainText('Last book today');
+    await expect(card.locator('.bk')).not.toContainText('Working on');
+    await expect(card.locator('.tl')).toHaveAttribute('aria-label', /10:35 to 13:30 on The Salt Lantern$/);
+    await expect(page.locator('#feed li').first()).toContainText('stopped the timer');
+    const colorOf = (name) => page.locator('.cd', { hasText: name }).locator('.pl').evaluate((el) => getComputedStyle(el).color);
+    expect(await colorOf('Tessa Holt')).toBe(await colorOf('Felix Grant'));
+
+    // Counted and shown under On break, without a button of its own, and not among who is working
+    await expect(page.locator('.hero h2')).toHaveText('3 working now');
+    await expect(page.locator('.fl [data-f="working"] em')).toHaveText('3');
+    await expect(page.locator('.fl [data-f="break"]')).toContainText('On break 2');
+    await expect(page.locator('.fl [data-f="stopped"]')).toHaveCount(0);
+    await page.click('.fl [data-f="break"]');
+    await expect(page.locator('.cd h3')).toHaveText(['Tessa Holt', 'Felix Grant']);
+
+    await page.clock.fastForward(5 * 60_000);
+    await expect(pill).toHaveText('On break, 5m');
+  });
+
+  test('with On break at 0 a stopped timer is on break at once, without minutes in the first one', async ({ page }) => {
+    await setupClockAndApi(page, {
+      workspace: (ws) => {
+        ws.store.settings.live.breakAfter = 0;
+        stopTimer(ws, '103', DEFAULT_NOW - 10_000);
+      },
+    });
+    await page.goto('/');
+    const pill = page.locator('.cd', { hasText: 'Tessa Holt' }).locator('.pl');
+    await expect(pill).toHaveText('On break');
+    await page.clock.runFor(61_000);
+    await expect(pill).toHaveText('On break, 1m');
+  });
+
+  test('on a day off, who just stopped is on break in the blue panel, not finished', async ({ page }) => {
+    await setupClockAndApi(page, {
+      now: FRIDAY_NOW,
+      workspace: (ws) => {
+        withFridayDayOff(ws, { catchingUp: true });
+        stopTimer(ws, '101', cairoMs('2026-12-25', '13:28'));
+      },
+    });
+    await page.goto('/');
+    await expect(page.locator('.cd', { hasText: 'Nour Salem' }).locator('.pl')).toHaveText('Stopped 13:28');
+    await expect(page.locator('.hero .a')).toContainText('1 on break, 1 finished');
+    await expect(page.locator('.hero .a')).not.toContainText('working now');
   });
 
   test('phone tabs at <=1080px, no sideways scroll at 390, 820, 1440 in dark and light, and saves screenshots', async ({
