@@ -15,6 +15,15 @@ crons = ["*/10 * * * *"]
 binding = "DB"
 database_name = "lighthouse"
 
+# Reads ClickUp once for every open device. The free plan allows only the SQLite kind; nothing is stored in it.
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveHub"]
+
 [observability]
 enabled = true
 
