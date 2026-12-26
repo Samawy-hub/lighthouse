@@ -857,3 +857,35 @@ describe('outbox', () => {
     expect(outbox.snapshot()).not.toBe(before);
   });
 });
+
+describe('when a result came to this page', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(START);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const slow = (answer) => vi.fn(() => new Promise((resolve) => { setTimeout(() => resolve(answer), 40_000); }));
+
+  it('is after a slow write ended, by the clock of the device, while `at` stays when it began', async () => {
+    const began = START + 3_600_000;
+    const { outbox } = openTab(memoryStorage(), slow({ state: 'sent', at: began }), () => Date.now() + 3_600_000);
+    outbox.queue(leaveAnswer);
+    await pass(45_000);
+    expect(outbox.snapshot().results).toMatchObject([{ state: 'sent', at: began, cameAt: START + 45_000 }]);
+  });
+
+  it('is now for what a closed page left, whether it is asked about again or too old for that', async () => {
+    for (const [away, state] of [[10_000, 'sent'], [3_600_000, 'unknown']]) {
+      const storage = memoryStorage();
+      const first = openTab(storage, vi.fn(() => new Promise(() => {})));
+      first.outbox.queue(leaveAnswer);
+      await pass(5000);
+      first.crash();
+      await pass(away);
+      const second = openTab(storage);
+      await pass(0);
+      expect(second.outbox.snapshot().results).toMatchObject([{ state, cameAt: Date.now() }]);
+    }
+  });
+});

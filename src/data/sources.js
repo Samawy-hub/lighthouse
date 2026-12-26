@@ -175,11 +175,33 @@ function kept(make) {
   };
 }
 
+const listOr = (value) => (Array.isArray(value) ? value : []);
+const plainOr = (value) => (isPlain(value) ? value : {});
+
+/** Every field that the page reads is there, with an empty value of its type when the store has none. */
 function normalizeStorePayload(raw) {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!isPlain(raw)) return null;
+  const config = plainOr(raw.config);
   return {
     ...raw,
     settings: withDefaults(raw.settings),
+    version: Number.isFinite(raw.version) ? raw.version : 0,
+    config: {
+      ...config,
+      team: config.team ?? null,
+      owner: config.owner ?? null,
+      people: listOr(config.people),
+      fields: plainOr(config.fields),
+      lists: listOr(config.lists),
+    },
+    actions: listOr(raw.actions),
+    counts: listOr(raw.counts),
+    jobs: listOr(raw.jobs),
+    dismissed: listOr(raw.dismissed),
+    skips: listOr(raw.skips),
+    trials: listOr(raw.trials),
+    writes: listOr(raw.writes),
+    loggedLeaveIds: listOr(raw.loggedLeaveIds),
   };
 }
 
@@ -200,6 +222,11 @@ export function readLeave() {
   current?.readLeave();
 }
 
+/** Reads the earlier hours again at once. False when that is not possible now, or a read is on its way or waits after a failure. */
+export function readOlder() {
+  return current?.readOlder() ?? false;
+}
+
 /** Reads what is due for 2 minutes although the tab is hidden. True when that begins now. */
 export function wake() {
   return current?.wake() ?? false;
@@ -209,13 +236,14 @@ export function createSources({
   api,
   device,
   now: deviceNow = () => Date.now(),
+  pageNow = neverBack(deviceNow), // for the waits, and for what came before what
   clock = createClock(deviceNow), // the server's, for all that is compared with times from there
   setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimer = (id) => globalThis.clearTimeout(id),
   onChange = () => {},
   isVisible = () => (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'),
 }) {
-  const now = neverBack(deviceNow); // for the waits, and for what came before what
+  const now = pageNow;
   let started = false;
   let visible = Boolean(isVisible());
   let hiddenAt = null;
@@ -247,6 +275,7 @@ export function createSources({
   let tasksByKind = { books: {}, services: {}, projects: {} };
   let leavesByKind = { leave: null, home: null };
   const leaveUpdatedAt = new Map();
+  let leaveFrom = null; // when the read began that the leave on the page is as new as, by `now`; null = only a kept copy, or none
   let sinceData = {};
   const sinceEmptyAt = new Map();
   let sinceError = null; // why the last read of the time in status failed
@@ -300,6 +329,7 @@ export function createSources({
     for (const name of SOURCE_NAMES) {
       statusCopy[name] = { ...status[name] };
     }
+    statusCopy.leave.from = leaveFrom;
     return {
       data: dataOf(
         membersData,
@@ -342,7 +372,8 @@ export function createSources({
     }
   }
 
-  const canRead = () => visible || now() < awakeUntil;
+  /** Not before the saved copy is on the page: it would take the place of what was read. */
+  const canRead = () => hydrated && (visible || now() < awakeUntil);
 
   function canRunRequest(myGen, isClickUp) {
     if (!started || myGen !== gen || !canRead() || signedOut) return false;
@@ -572,6 +603,8 @@ export function createSources({
             changed = true;
           } else {
             sinceEmptyAt.set(id, now());
+            if (next[id] !== null) changed = true;
+            next[id] = null; // asked, and there is none: not the same as not known
           }
         }
         if (changed) sinceData = next;
@@ -685,6 +718,8 @@ export function createSources({
     await safeSave('older', { entries, users }, at);
     emit();
   }
+
+  const leaveReadFrom = (from) => { leaveFrom = Math.max(leaveFrom ?? from, from); };
 
   /** What a full read of `kind` missed: it may have begun before a change that is on the page already. */
   function settleFullRead(kind) {
@@ -814,6 +849,7 @@ export function createSources({
     leavesByKind = { ...leavesByKind, [kind]: collected };
     for (const [id, upd] of updatedMap) leaveUpdatedAt.set(id, upd);
     settleFullRead(kind);
+    if (kind === 'leave') leaveReadFrom(active.get(kind).from);
     fullReadOk[kind] = true;
     status[kind] = { at, state: 'ok', code: null };
     failures[kind] = 0;
@@ -936,13 +972,14 @@ export function createSources({
 
   /**
    * The lists that were read in full are as new as `at`, when the changes that came reach back to what each had.
-   * After a longer gap only a full read makes a list new.
+   * After a longer gap only a full read makes a list new. `from` is when the look for them began, by `now`.
    */
-  function moveLists(at, reachesTo) {
+  function moveLists(at, reachesTo, from) {
     for (const kind of LIST_KINDS) {
       if (!fullReadOk[kind]) continue;
       const own = status[kind].at;
       status[kind] = { at: own >= reachesTo ? Math.max(own, at) : own, state: 'ok', code: null };
+      if (kind === 'leave' && own >= reachesTo) leaveReadFrom(from);
       if (kind === 'books' && sinceError !== null) status.books = { ...status.books, state: 'failed', code: sinceError };
     }
   }
@@ -955,6 +992,7 @@ export function createSources({
   async function runChanges(myGen) {
     const lookAt = clock.now();
     lookedAt = now();
+    const from = lookedAt; // a retry clears the other
     const gapTo = heardFrom; // the server said so before this look, whatever the clocks say
     const since = Math.max(lookAt - CHANGES_MAX_WINDOW_MS, (knownTo ?? lookAt) - CHANGES_LOOKBACK_MS);
     const rawTasks = await fetchPaged(myGen, (page) => api.read('changes', { since, page }));
@@ -965,7 +1003,7 @@ export function createSources({
     closedGap = { from: gapTo, lookAt };
     failures.changes = 0;
     nextDue.changes = null;
-    moveLists(lookAt, since);
+    moveLists(lookAt, since, from);
     wantSince();
     emit();
     saveLists(touched);
@@ -1005,7 +1043,7 @@ export function createSources({
   }
 
   /** Puts all parts of an answer on the page together. A part that is left out did not change. */
-  function applyLive(answer, askedAt) {
+  function applyLive(answer, { askedAt, from }) {
     checkLive(answer);
     hear(answer.now, askedAt);
     rollover();
@@ -1053,8 +1091,10 @@ export function createSources({
         }
       } else if (knownTo !== null) {
         knownTo = Math.max(knownTo, answer.changesAt);
+        // The server may give a look from before the question. Its age is by one clock, so no other clock matters.
+        const lookFrom = from - Math.max(0, answer.now - answer.changesAt);
         const isClosed = closedGap !== null && answer.changesFrom <= closedGap.from;
-        moveLists(notAhead(answer.changesAt), isClosed ? Math.min(closedGap.lookAt, answer.changesFrom) : answer.changesFrom);
+        moveLists(notAhead(answer.changesAt), isClosed ? Math.min(closedGap.lookAt, answer.changesFrom) : answer.changesFrom, lookFrom);
       }
     }
     wantSince();
@@ -1088,7 +1128,7 @@ export function createSources({
     setTimer,
     clearTimer,
     readsUntil: () => {
-      if (!started || signedOut) return 0;
+      if (!started || signedOut || !hydrated) return 0;
       return visible ? Infinity : awakeUntil;
     },
     onAsk: () => {
@@ -1096,7 +1136,7 @@ export function createSources({
         emit();
         schedule();
       }
-      return deviceNow();
+      return { askedAt: deviceNow(), from: now() };
     },
     onAnswer: applyLive,
     onError: liveFailed,
@@ -1380,10 +1420,38 @@ export function createSources({
       dropRunning();
       emit();
     }
-    if (!started || signedOut) return;
+    if (!started) return;
+    if (signedOut) {
+      askForSession();
+      return;
+    }
     if (nextDue.store != null) nextDue.store = Math.min(nextDue.store, now());
     comeBack();
     schedule();
+  }
+
+  let sessionAsk = null; // {gen, isAgain}: the question under way, and whether the page came back since it went
+
+  /** Someone may have signed in meanwhile, on an iPhone in a sheet over the page. One question for each return, one at a time. */
+  async function askForSession() {
+    if (sessionAsk?.gen === gen) {
+      sessionAsk.isAgain = true;
+      return;
+    }
+    const own = { gen, isAgain: false };
+    sessionAsk = own;
+    let isThere = false;
+    try {
+      await api.store();
+      isThere = true;
+    } catch {
+      // Still signed out, or not reached: the next return asks again.
+    }
+    if (sessionAsk !== own) return;
+    sessionAsk = null;
+    if (!started || own.gen !== gen || !signedOut) return;
+    if (isThere) retry();
+    else if (own.isAgain && visible) askForSession();
   }
 
   /** The page is on the screen or on the network again: what it shows may be old, and what failed may work now. */
@@ -1398,7 +1466,7 @@ export function createSources({
   }
 
   function wakeHere() {
-    if (!started || signedOut || canRead()) return false;
+    if (!started || signedOut || !hydrated || canRead()) return false;
     awakeUntil = now() + AWAKE_MS;
     live.askNow();
     schedule();
@@ -1452,6 +1520,13 @@ export function createSources({
     if (started && canRead()) schedule();
   }
 
+  function readOlderHere() {
+    if (!started || !storeBootstrapped || !canRead() || active.has('older') || failures.older > 0) return false;
+    nextDue.older = now();
+    schedule();
+    return true;
+  }
+
   function readLeaveHere() {
     leaveAsks += 1;
     if (storeBootstrapped) nextDue.changes = now(); // before that, leave was not read at all yet
@@ -1472,6 +1547,7 @@ export function createSources({
     applySettings: applySettingsHere,
     readStore: readStoreHere,
     readLeave: readLeaveHere,
+    readOlder: readOlderHere,
   };
   return sources;
 }

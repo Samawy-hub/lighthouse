@@ -130,6 +130,7 @@ describe('personItems', () => {
       action: 'Awaiting Client',
       since: cairoMs('2026-12-13', '10:00'),
       exact: false,
+      days: 9,
       stage: 'client',
       kindName: 'Typesetting',
     };
@@ -142,6 +143,7 @@ describe('personItems', () => {
       action: null,
       since: null,
       exact: false,
+      days: null,
       stage: 'none',
       kindName: 'Typesetting',
     };
@@ -156,6 +158,7 @@ describe('personItems', () => {
     expect(res.services).toHaveLength(2);
     expect(res.services[0].task.id).toBe('s1');
     expect(res.services[0].exact).toBe(false);
+    expect(res.services[0].days).toBe(9);
     expect(res.services[1].task.id).toBe('s2');
     expect(res.services[1].since).toBeNull();
     expect(res.services[1].days).toBeNull();

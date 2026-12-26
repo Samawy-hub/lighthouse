@@ -225,7 +225,7 @@ export default function Today() {
         ? safeTeam.filter((p) => p.minutesToday > 0).length
         : '?'
       : safeTeam.length;
-  const stuckCount = books?.stuck ? books.stuck.length : '?';
+  const stuckCount = books?.stuck && !books.stuckGaps ? books.stuck.length : '?';
   const projectsCount = books?.projects ? books.projects.length : '';
   const servicesCount = books?.services
     ? books.services.work.length +

@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { clock as serverClock } from '../../data/clock.js';
 import { discard, hold, queue, resume, sendNow, undo } from '../../data/outbox.js';
-import { readLeave, readStore, wake } from '../../data/sources.js';
+import { readLeave, readOlder, readStore, wake } from '../../data/sources.js';
 import { booksModel } from '../../model/books.js';
 import { preparedMessages, teamModel } from '../../model/team.js';
 import { ruleDue } from '../../rules/standing.js';
@@ -14,11 +14,11 @@ import Photo, { PhotoStack } from './Photo.jsx';
 import { formatDayShort, formatNames } from './format.js';
 import { langOf } from './helpers.js';
 import {
-  isRuleDataRecent, lastRuleMessage, PAGE_RULES, queueFrom, RULE_REASONS, ruleAction, settle, takeKeyboardPress, useWriting,
+  isRuleDataRecent, lastRuleMessage, needsOlder, PAGE_RULES, queueFrom, RULE_REASONS, ruleAction, settle, takeKeyboardPress, useWriting,
 } from './writing.js';
 
 const SENT_MS = 2500;
-const WAKE_EVERY_MS = 5 * 60_000;
+const ASK_EVERY_MS = 5 * 60_000; // for new data, when a rule is due and its own is old
 const HIDDEN_LOOK_MS = 60_000;
 const OLD_MODEL_MS = 10_000; // the time on the page moves in such steps while someone works
 
@@ -223,12 +223,12 @@ function focusSlot(items) {
 
 /**
  * Behind and Stuck by themselves: any open screen sends them at their time, each once. What the server answers is final.
- * Never from old data, because the server does not check them again: a hidden tab first reads anew.
+ * Never from old data, because the server does not check them again: a hidden tab first reads anew, and any tab the earlier hours.
  */
 function useRulesByThemselves() {
   const { now, data, status, settings, team, books } = useModel();
   const { off, outbox } = useWriting();
-  const wokenAt = useRef(0); // by the device's clock
+  const askedAt = useRef(0); // by the device's clock
   const [looks, setLooks] = useState(0);
 
   // The time of the page stands still in a hidden tab, and a rule must not miss its own there.
@@ -248,13 +248,18 @@ function useRulesByThemselves() {
     );
     const ready = due.filter((rule) => isRuleDataRecent(rule, status, at));
     // Also when nobody is prepared: someone may be behind or stuck only since the last reading.
-    if (ready.length < due.length && Math.abs(Date.now() - wokenAt.current) >= WAKE_EVERY_MS && wake()) wokenAt.current = Date.now();
+    if (ready.length < due.length && Math.abs(Date.now() - askedAt.current) >= ASK_EVERY_MS) {
+      const isWoken = wake(); // first, because a hidden tab can't ask for the hours before
+      const isAsked = due.some((rule) => needsOlder(rule, status, at)) && readOlder();
+      if (isWoken || isAsked) askedAt.current = Date.now();
+    }
     if (off || ready.length === 0) return;
     // The same entries say something else later on: a timer that runs counts up to now.
     const isOld = Math.abs(at - now) > OLD_MODEL_MS;
     const people = isOld ? teamModel(data, settings, at) : team;
     const items = isOld ? booksModel(data, settings, at) : books;
     for (const { rule, user, text, why } of preparedMessages(people, items, data, settings, at)) {
+      if (rule === 'stuck' && items?.stuckGaps) continue; // a book that is missing now could not be named today any more
       if (!ready.includes(rule) || user === null || why || lastRuleMessage(outbox, rule, user, at)) continue;
       // Left unsent today: the toast asks the lead about it.
       if (outbox.unsent.some(({ body }) => body.user === user && body.rule?.name === rule && body.rule.day === cairoDay(at))) continue;

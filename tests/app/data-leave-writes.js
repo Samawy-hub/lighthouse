@@ -83,6 +83,8 @@ export function leaveServer(answers = {}) {
     calls.push({ path, body });
     const given = answers[path];
     const attempt = calls.filter((call) => call.path === path).length;
+    // When the write began, by the server's clock, as server/src/writes.js answers it. ClickUp has it only at the end.
+    const at = (await route.request().frame().evaluate(() => Date.now())) + (ws.serverAhead ?? 0);
     const answer = typeof given === 'function' ? await given(attempt) : given;
     const { status = 200, ...rest } = answer ?? {};
     let reply;
@@ -90,8 +92,8 @@ export function leaveServer(answers = {}) {
       if (status === 200) ws.store.dismissed = [...ws.store.dismissed, { user: body.user, day: body.day }];
       reply = status === 200 ? { ok: true } : rest;
     } else if (status !== 200) reply = rest;
-    else if (rest.state && rest.state !== 'sent') reply = { at: DEFAULT_NOW, ...rest };
-    else reply = { state: 'sent', at: DEFAULT_NOW, ...APPLY[path](body, ws), ...rest };
+    else if (rest.state && rest.state !== 'sent') reply = { at, ...rest };
+    else reply = { state: 'sent', at, ...APPLY[path](body, ws), ...rest };
     await route.fulfill({
       status,
       headers: { 'content-type': 'application/json; charset=utf-8' },

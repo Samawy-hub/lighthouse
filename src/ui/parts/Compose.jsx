@@ -13,7 +13,7 @@ import Panel from './Panel.jsx';
 import Photo from './Photo.jsx';
 import { formatClock, formatHM } from './format.js';
 import { langOf } from './helpers.js';
-import { behindText, lastMessage, messageAction, queueFrom, suggestText, useWriting } from './writing.js';
+import { behindText, isTextKnown, lastMessage, messageAction, queueFrom, suggestText, useWriting } from './writing.js';
 
 const MAX_TEXT = 2000; // the server refuses more
 
@@ -133,7 +133,7 @@ export default function Compose({ person }) {
 
 /** A person's button: Message, then Sending, then Sent with a way to write again. */
 export function MessageButton({ person }) {
-  const { now, settings, off, outbox } = useWriting();
+  const { now, settings, status, off, outbox } = useWriting();
   const last = lastMessage(outbox, { person: person.id }, now);
 
   if (last?.state === 'waiting') return <span className="bt wt">Sending…</span>;
@@ -159,7 +159,7 @@ export function MessageButton({ person }) {
   const press = (event) => {
     if (off) return;
     const { text, complete, seen } = suggestText(person, null, settings, now);
-    if (complete) queueFrom(event, [messageAction(person, text, { seen })]);
+    if (complete && isTextKnown(person, status)) queueFrom(event, [messageAction(person, text, { seen })]);
     else openCompose(person.id);
   };
 

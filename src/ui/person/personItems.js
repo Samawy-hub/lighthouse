@@ -1,30 +1,11 @@
-import { cairoDay, addDays } from '../../rules/time.js';
-import { isWorkDay } from '../../rules/hours.js';
-import { openStatuses, stuckInfo } from '../../rules/stuck.js';
+import { cairoDay } from '../../rules/time.js';
+import { openStatuses, stuckInfo, workingDaysSince } from '../../rules/stuck.js';
 import { DEFAULT_SETTINGS } from '../../rules/settings.js';
 
 const SERVICE_STAGES = ['send', 'reply', 'work', 'client', 'none'];
 
 function norm(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
-}
-
-function workingDaysSince(sinceMs, today, s) {
-  if (sinceMs == null || !Number.isFinite(sinceMs)) return null;
-  if (!s?.hours?.workDays?.length) return null;
-
-  let arrival = cairoDay(sinceMs);
-  let guard = 0;
-  while (!isWorkDay(arrival, s) && guard < 400) {
-    arrival = addDays(arrival, 1);
-    guard += 1;
-  }
-
-  let days = 0;
-  for (let d = addDays(arrival, 1); d <= today; d = addDays(d, 1)) {
-    if (isWorkDay(d, s)) days += 1;
-  }
-  return days;
 }
 
 function compareBooks(a, b) {
@@ -108,12 +89,7 @@ export function personItems(userId, data, books, settings, now) {
     services = [];
     for (const stage of SERVICE_STAGES) {
       for (const item of books.services[stage] || []) {
-        if (!item?.people?.some((p) => p && String(p.id) === uid)) continue;
-        const days = item.info?.days ?? workingDaysSince(item.since, today, s);
-        services.push({
-          ...item,
-          days,
-        });
+        if (item?.people?.some((p) => p && String(p.id) === uid)) services.push(item);
       }
     }
   }

@@ -137,7 +137,7 @@ export default function Services({ active = false }) {
                     {desc}
                   </span>
                 </span>
-                {stuckInStage > 0 ? <em>{stuckInStage} stuck</em> : null}
+                {stuckInStage > 0 ? <em>{books.isWithoutProjects ? 'at least ' : ''}{stuckInStage} stuck</em> : null}
               </button>
 
               <div className="sl">

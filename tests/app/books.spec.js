@@ -50,6 +50,20 @@ async function timeOpening(page, button, rows) {
   return best;
 }
 
+/** One open book, inside its limit until the 28th. */
+function withOneBook(ws) {
+  const book = ws.tasks.digitization.find(({ id }) => id === 'tsk_dig_3');
+  withQuietBooks(ws);
+  ws.tasks.digitization = [book];
+}
+
+/** The tab is hidden, or on the screen again. */
+const setHidden = (page, isHidden) =>
+  page.evaluate((state) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, isHidden ? 'hidden' : 'visible');
+
 test.describe('Today: stuck books, projects, and services', () => {
   test('short stuck list, hidden/unassigned/multi-assignee rows, and full StuckList search and filters', async ({
     page,
@@ -354,6 +368,123 @@ test.describe('Today: stuck books, projects, and services', () => {
     await openTabIfNarrow(page, 'svc');
     const stageCounts = await page.locator('.sh2 > b').allInnerTexts();
     expect(stageCounts).toEqual(['0', '0', '0', '0']);
+  });
+
+  test('while how long books are in their step is not known, no list, number or green text says that nothing is stuck', async ({ page }) => {
+    const fail = { since: 'clickup_down' };
+    await setup(page, { workspace: withOneBook, fail });
+    await page.goto('/');
+    await expect(page.locator('.cd')).toHaveCount(8);
+    await openTabIfNarrow(page, 'stuck');
+    const box = page.locator('.sb');
+    await expect(box).toContainText('Not known if a book is stuck');
+    await expect(box).toContainText('Not known: how long 1 book has been in its step.');
+    await expect(box).not.toContainText('Nothing is stuck');
+    await expect(box.locator('.ph2 .mut')).toHaveText(/^\?/);
+    await expect(page.locator('.hero .k > *', { hasText: 'stuck today' }).locator('b')).toHaveText('?');
+
+    delete fail.since;
+    await box.locator('[data-try]').click();
+    await expect(box).toContainText('Nothing is stuck');
+  });
+
+  test('known stuck books stay on the page while other times are not known, under a count that says so', async ({ page }) => {
+    await setup(page, { fail: { since: 'clickup_down' } });
+    await page.goto('/');
+    await expect(page.locator('.cd')).toHaveCount(8);
+    await openTabIfNarrow(page, 'stuck');
+    const box = page.locator('.sb');
+    await expect(box).toContainText('Copper Bridges'); // due today
+    await expect(box.locator('.ph2 .mut')).toContainText('?, newest first');
+    await expect(box.locator('.sbn')).toContainText('Not known: how long');
+
+    await page.goto('/?list=stuck');
+    await expect(page.locator('#sn')).toHaveText('? books, newest first');
+    await expect(page.locator('#tp')).toContainText('Copper Bridges');
+    await expect(page.locator('#tp .sfh')).toContainText('Not known: how long');
+    await expect(page.locator('.tdy:visible em').first()).toHaveText('?');
+  });
+
+  test('a tab that is hidden before the times came does not say that nothing is stuck', async ({ page }) => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    let isHeld = true;
+    await setup(page, {
+      workspace: withOneBook,
+      delay: (url) => (isHeld && url.pathname === '/api/read/since' ? held : undefined),
+    });
+    await page.goto('/');
+    await expect(page.locator('.cd')).toHaveCount(8);
+    await openTabIfNarrow(page, 'stuck');
+    await setHidden(page, true);
+    isHeld = false;
+    release();
+    await expect(page.locator('.sb .ph2 .mut')).toHaveText('?');
+    await expect(page.locator('.sb')).not.toContainText('Nothing is stuck');
+    await setHidden(page, false);
+    await expect(page.locator('.sb')).toContainText('Nothing is stuck');
+  });
+
+  test('without the projects, the due dates of services are not known, so the stuck list is not complete', async ({ page }) => {
+    await setup(page, { workspace: withQuietBooks, fail: { projects: 'clickup_down' } });
+    await page.goto('/');
+    await expect(page.locator('.cd')).toHaveCount(8);
+    await openTabIfNarrow(page, 'stuck');
+    await expect(page.locator('.sb')).toContainText('Not known: the due dates of services.');
+    await expect(page.locator('.sb')).not.toContainText('Nothing is stuck');
+  });
+
+  test('stuck services are a least count while the projects are missing, also before the books are there', async ({ page }) => {
+    await setup(page, { fail: { projects: 'clickup_down', books: 'clickup_down' } });
+    await page.goto('/');
+    await expect(page.locator('.cd')).toHaveCount(8);
+    await openTabIfNarrow(page, 'svc');
+    const counts = page.locator('.svs .sh2 em');
+    await expect(counts.first()).toHaveText(/^at least \d+ stuck$/);
+    for (const text of await counts.allInnerTexts()) expect(text).toMatch(/^at least \d+ stuck$/);
+  });
+
+  for (const [missing, here, services] of [
+    ['since', /^At least \d+ books? (is|are) stuck here\. \d+ more (is|are) in Services\.$/, /^\d+ stuck$/],
+    ['projects', /^\d+ books? (is|are) stuck here\. At least \d+ more (is|are) in Services\.$/, /^at least \d+ stuck$/],
+  ]) {
+    test(`without ${missing}, only the stuck count that rests on it is a least count`, async ({ page }) => {
+      await setup(page, { workspace: withRichBooks, fail: { [missing]: 'clickup_down' } });
+      await page.goto('/');
+      await expect(page.locator('.cd')).toHaveCount(8);
+      await openTabIfNarrow(page, 'proj');
+      await expect(page.locator('.pjs .pjn')).toHaveText(here);
+      await expect(page.locator('.pjs .ps small').first()).toHaveText(missing === 'since' ? /^at least \d+ stuck$/ : /^\d+ stuck$/);
+      await openTabIfNarrow(page, 'svc');
+      await expect(page.locator('.svs .sh2 em').first()).toHaveText(services);
+    });
+  }
+
+  test('a search while some are not known says that only the known ones were searched', async ({ page }) => {
+    await setup(page, { fail: { since: 'clickup_down' } });
+    await page.goto('/?list=stuck');
+    await page.fill('#sq', 'copper');
+    await expect(page.locator('#sn')).toHaveText('2 match among the known ones');
+    await page.fill('#sq', 'no such book');
+    await expect(page.locator('#sn')).toHaveText('0 match among the known ones');
+  });
+
+  test('a service has one waiting time, in working days, on Today and in the panel of its person', async ({ page }) => {
+    // From Thursday 17 to Sunday 20: four days by the calendar, one working day. Its limit is 3.
+    await setup(page, {
+      now: cairoMs('2026-12-20', '13:30'),
+      workspace: (ws) => {
+        ws.store.actions = ws.store.actions.map((row) =>
+          row.task_id === 'tsk_ts_2' ? { ...row, first_seen: cairoMs('2026-12-17', '10:00') } : row);
+      },
+    });
+    await page.goto('/');
+    await expect(page.locator('.cd')).toHaveCount(8);
+    await openTabIfNarrow(page, 'svc');
+    const row = page.locator('.svs li', { hasText: 'ليالي المطر' });
+    await expect(row.locator('> span').last()).toHaveText('1 day');
+    await page.goto('/?person=107');
+    await expect(page.locator('#dlg .se', { hasText: 'ليالي المطر' }).locator('b').last()).toHaveText('1 day');
   });
 
   test('300 stuck books and 300 services open fast and scroll smoothly', async ({ page }) => {

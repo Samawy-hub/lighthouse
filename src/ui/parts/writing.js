@@ -28,7 +28,7 @@ function offReason(status, signedOut) {
 
 export function useWriting() {
   const { now, settings, status, signedOut } = useModel();
-  return { now, settings, off: offReason(status, signedOut), outbox: useOutbox() };
+  return { now, settings, status, off: offReason(status, signedOut), outbox: useOutbox() };
 }
 
 // Which "not started" text the person got last, so the two take turns.
@@ -47,6 +47,27 @@ function saveSeen(id, key) {
   } catch {
     // Without it the first text is used again.
   }
+}
+
+/** Whether all that picks the text for a person is known now. If not, the lead reads the text before it goes. */
+export function isTextKnown(person, status) {
+  return (
+    person.state !== null &&
+    person.week?.behind != null &&
+    ['today', 'older', 'timers', 'leave'].every((name) => status?.[name]?.state === 'ok')
+  );
+}
+
+/** Whether the read of the leave on the page began after this result came, so that it shows what became of it. */
+export const isLeaveReadSince = (status, { cameAt }) => status?.leave?.from > cameAt;
+
+/**
+ * Why leave can't be written now, or null. `off` is why nothing can be sent.
+ * What an earlier page wrote is not known here, so its saved list is not enough.
+ */
+export function leaveOffReason(off, status) {
+  if (off || status?.leave?.from != null) return off;
+  return status?.leave?.state === 'failed' ? NOT_LOADED.leave : 'Leave is still being read.';
 }
 
 /** {text, complete, seen?}. `item` is the stuck book it is about. */
@@ -116,7 +137,7 @@ const RULE_SOURCES = {
   seen: ['today', 'timers', 'leave'],
   unexplained: HOURS,
   behind: HOURS,
-  stuck: ['books', 'services', 'leave'],
+  stuck: ['books', 'services', 'projects', 'leave'],
 };
 const NOT_LOADED = {
   store: "Settings didn't load.",
@@ -127,18 +148,24 @@ const NOT_LOADED = {
   leave: "Leave didn't load.",
   books: "Books didn't load.",
   services: "Services didn't load.",
+  projects: "Projects didn't load.",
 };
 
 const LATE_MS = 3 * 60_000;
+const OLDER_MS = 5 * 60_000; // read once an hour, but hours may be added to an earlier day at any time
 const sourcesOf = (rule) => ['store', 'members', ...RULE_SOURCES[rule]];
 
-/** Whether all that a rule rests on is as new as the page keeps it. Nothing goes by itself without this. */
-export function isRuleDataRecent(rule, status, now) {
-  return sourcesOf(rule).every((name) => {
-    const { state, at } = status?.[name] ?? {};
-    return state === 'ok' && at !== null && at <= now && now - at <= readEvery(name) + LATE_MS;
-  });
+function isRecent(name, status, now) {
+  const { state, at } = status?.[name] ?? {};
+  const oldest = name === 'older' ? OLDER_MS : readEvery(name) + LATE_MS;
+  return state === 'ok' && at !== null && at <= now && now - at <= oldest;
 }
+
+/** Whether all that a rule rests on is as new as the page keeps it, and the earlier hours newer. Nothing goes by itself without this. */
+export const isRuleDataRecent = (rule, status, now) => sourcesOf(rule).every((name) => isRecent(name, status, now));
+
+/** Whether a rule waits for a new read of the earlier hours. */
+export const needsOlder = (rule, status, now) => sourcesOf(rule).includes('older') && !isRecent('older', status, now);
 
 /** Null when all that a rule rests on was read today. Otherwise which part failed, or '' while it is still being read. */
 export function ruleTrouble(rule, status, now) {

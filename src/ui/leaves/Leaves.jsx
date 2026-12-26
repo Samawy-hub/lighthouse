@@ -3,6 +3,7 @@ import { addDays, cairoDay, eachDay, weekStart } from '../../rules/time.js';
 import { isWorkDay } from '../../rules/hours.js';
 import { leavesModel, leaveCalendar } from '../../model/leaves.js';
 import { useModel } from '../useModel.js';
+import { pickTrouble } from '../parts/Notes.jsx';
 import { NARROW, PHONE, useMediaMatches } from '../parts/useMediaMatches.js';
 import LeavesHero from './LeavesHero.jsx';
 import Requests from './Requests.jsx';
@@ -104,11 +105,13 @@ function Screen({ model, team, data, settings, status, today }) {
 }
 
 export default function Leaves() {
-  const { now, data, status, settings, team, retry } = useModel();
+  const { now, data, status, settings, team, signedOut, retry } = useModel();
   const today = cairoDay(now);
   const model = useMemo(() => leavesModel(data, settings, now), [data, settings, now]);
 
   if (model.requests === null) {
+    // The note above says the real reason, and what to do.
+    if (['signed_out', 'key_refused'].includes(pickTrouble(status, signedOut)?.kind)) return null;
     const missing = NEEDED.filter(([, key]) => data?.[key] == null);
     const failed = missing.map(([name]) => status[name]).filter((s) => s?.state === 'failed');
     if (failed.length > 0) {

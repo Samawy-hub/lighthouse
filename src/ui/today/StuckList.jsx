@@ -46,6 +46,15 @@ export function formatStatusOption(status) {
   return s[0].toUpperCase() + s.slice(1);
 }
 
+/** What is not known, so that the list may lack books, or null. `gaps` is `stuckGaps` of booksModel. */
+export function stuckNote(gaps) {
+  if (!gaps) return null;
+  const parts = [];
+  if (gaps.times > 0) parts.push(`how long ${gaps.times === 1 ? '1 book has been in its step' : `${gaps.times} books have been in their step`}`);
+  if (gaps.projects) parts.push('the due dates of services');
+  return `Not known: ${parts.join(', and ')}.`;
+}
+
 function whyText(item, today) {
   const info = item.info;
   if (!info) return '';
@@ -227,6 +236,8 @@ export default function StuckList({ onClose = closePanel }) {
   const listStatusColors = useMemo(() => buildListStatusColors(data?.lists), [data?.lists]);
 
   const stuck = Array.isArray(books?.stuck) ? books.stuck : null;
+  const note = stuckNote(books?.stuckGaps);
+  const withCount = (label, count) => (note ? label : `${label}, ${count}`);
 
   const filterOptions = useMemo(() => {
     if (!stuck) return { people: [], projects: [], statuses: [], stuckToday: 0 };
@@ -324,8 +335,10 @@ export default function StuckList({ onClose = closePanel }) {
   const statusLine = !stuck
     ? 'Not known'
     : hasFilters
-      ? `${filtered.length} of ${total} match`
-      : `${total} ${total === 1 ? 'book' : 'books'}, newest first`;
+      ? note
+        ? `${filtered.length} match among the known ones`
+        : `${filtered.length} of ${total} match`
+      : `${note ? '?' : total} ${total === 1 && !note ? 'book' : 'books'}, newest first`;
 
   const clearFilters = () => {
     setFilter(EMPTY_FILTER);
@@ -340,7 +353,7 @@ export default function StuckList({ onClose = closePanel }) {
       aria-pressed={filter.td}
       onClick={() => setFilter((f) => ({ ...f, td: !f.td }))}
     >
-      Stuck today <em>{filterOptions.stuckToday}</em>
+      Stuck today <em>{note ? '?' : filterOptions.stuckToday}</em>
     </button>
   );
 
@@ -380,7 +393,7 @@ export default function StuckList({ onClose = closePanel }) {
             <option value="">{isPhone ? 'Person' : 'Any person'}</option>
             {filterOptions.people.map(([val, label, count]) => (
               <option key={val} value={val}>
-                {label}, {count}
+                {withCount(label, count)}
               </option>
             ))}
           </select>
@@ -396,7 +409,7 @@ export default function StuckList({ onClose = closePanel }) {
             <option value="">{isPhone ? 'Project' : 'Any project'}</option>
             {filterOptions.projects.map(([val, count]) => (
               <option key={val} value={val}>
-                {val}, {count}
+                {withCount(val, count)}
               </option>
             ))}
           </select>
@@ -412,7 +425,7 @@ export default function StuckList({ onClose = closePanel }) {
             <option value="">{isPhone ? 'Step' : 'Any step'}</option>
             {filterOptions.statuses.map(([val, count]) => (
               <option key={val} value={val}>
-                {formatStatusOption(val)}, {count}
+                {withCount(formatStatusOption(val), count)}
               </option>
             ))}
           </select>
@@ -437,6 +450,7 @@ export default function StuckList({ onClose = closePanel }) {
             Clear filters
           </button>
         </div>
+        {note ? <p className="mut sm">{note}</p> : null}
       </div>
 
       <div id="sl" ref={listRef} tabIndex={-1}>
@@ -458,7 +472,7 @@ export default function StuckList({ onClose = closePanel }) {
           ))
         ) : (
           <div className="nil">
-            <b>No stuck book matches</b>
+            <b>{note ? 'No known stuck book matches' : 'No stuck book matches'}</b>
             <p>Try fewer filters or another word.</p>
             <button type="button" className="bt" data-sclr="1" onClick={clearFilters}>
               Clear filters

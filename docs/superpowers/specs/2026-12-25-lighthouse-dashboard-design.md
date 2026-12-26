@@ -74,7 +74,9 @@ Changed on 2026-12-25 (D-27, D-28): Cloudflare Access asks for a payment method,
   in the one allowed, verified email. Anything missing or unclear is refused.
 - The session is a random token in an HttpOnly cookie for 30 days, and its SHA-256 in D1. Every request checks the row,
   its time and that its email is still the allowed one. Signing out deletes the row; deleting all rows signs out every device.
-- Without a session the answer is 401 `signed_out`. The page says "Sign in again", never "no connection".
+- Without a session the answer is 401 `signed_out`. The page says "Sign in again", never "no connection". Each time it is
+  shown again it asks the server once whether there is a session now, and goes on if there is: on an iPhone the sign-in can
+  happen in a sheet over the installed app.
 - Signing out ends the session first, then removes the data from the device, in every open tab.
 
 ### 5.2 Store
@@ -89,7 +91,7 @@ or the page. The workspace, the leave list and the services folder are server co
 | Running timers, today's time entries, changed tasks | `GET /api/live`, about every 6 seconds: the server says when |
 | Settings and history (the store) | every 60 seconds |
 | Open books, services, projects, leave requests, days at home, in full | on opening, then hourly. Changed tasks keep them new in between |
-| Older time entries, back to the start of last week | on opening, then hourly, for late edits |
+| Older time entries, back to the start of last week | on opening, then hourly, for late edits. Also before Behind is sent "by itself": then they are at most 5 minutes old |
 | Members | on opening, then hourly |
 | Changed tasks, asked for by the page itself | after a gap in the live answers, and after a leave was written |
 
@@ -101,7 +103,9 @@ or the page. The workspace, the leave list and the services folder are server co
 - Every list is read to its last page. (The old code stops at the first 100 leave requests.)
 - Each source stands alone. One failing source never blanks the others.
 - The page keeps the last good data of each source on the device, with its time. It opens on that data, marked as old,
-  while new data loads. `Sign out` deletes it.
+  while new data loads. `Sign out` deletes it. The copy carries the number of its shape: one with another number, or none, is
+  dropped. If the page breaks, it drops the copy and reloads, once an hour at most; if it breaks again within the hour, it says so with a `Reload` button.
+  Messages not sent yet and typed text are kept apart and stay.
 - When ClickUp says "slow down", the page waits as told and shows the age of its data. ClickUp allows 100 requests a minute
   for the key. The live updates take about 60 a minute for 7 people, however many devices are open. The full lists, older
   entries and members are read by each device on its own and come on top.
@@ -193,6 +197,8 @@ The rule "read-only toward ClickUp" in `CLAUDE.md` changes to "exactly three wri
 - If ClickUp's answer never arrives, the write is marked "unknown" and never repeated blindly. For leave the server
   reads ClickUp again to find out. For a message the page says "Not sure it was sent", with a link to the chat.
 - The page shows success only after ClickUp confirms.
+- After an answer about leave, "Approved", "Logged" or "Not sure" stays in place of the buttons until a read of leave that began after the answer came. After a reload the buttons are off until the page has read leave.
+  Then the list decides, so a second press cannot repeat a write.
 - The log keeps kind, person, task, time and result. It never keeps the text of a message.
 - A message to several people is one write per person. The result names anyone it did not reach.
 
@@ -249,6 +255,10 @@ and services On Hold. A step marked "none" has no time limit, but its due date s
 "Stuck today" counts books that became stuck today, by either reason. One list, most recently stuck first (D-13), then
 earlier due date, then title.
 
+While the project lists, or the time some book reached its step, are not known, the known stuck books are shown but no
+count is, and the page says what is missing. It never says "Nothing is stuck" then. A book for which ClickUp has no such
+time is judged by its due date alone.
+
 | Where | Step: limit in working days |
 |---|---|
 | Digitization | in progress 3, qc 2, help 1 |
@@ -298,6 +308,8 @@ formal words. The lead can edit each one in Settings.
 - **Two forms.** Arabic verbs change with the person, so each text has a feminine and a masculine version. Settings holds,
   per person, the Arabic name used in messages and the form. Both are typed once by the lead and never guessed from a name.
 - **Until both are filled in**, no rule sends to that person, and `Message` opens the text for the lead to complete.
+- **While something that decides the text is not known** (timers, hours or leave), `Message` sends nothing by itself either: it
+  opens the person panel with the text ready to edit.
 - **The right person.** A message is addressed by ClickUp user ID, never by name. The full name and photo show beside
   `Send` and in the Undo toast. When two people share a first name, their full names show everywhere.
 - The greeting is صباح الفل before 12:00 Cairo time and مساء الفل after.
@@ -364,6 +376,7 @@ All as in prototype 15. Points a builder must not lose:
 
 - **Today.** Blue panel with five counters in a fixed place: not started, behind, stuck today, services that need us,
   leave requests. Each opens its list. Then people, stuck books, projects, services. On a phone these four are tabs.
+  A service shows how long it waits in working days, the same number here and in the person panel.
 - **Week.** Five days per person, total against target, last week read-only.
 - **Leaves.** Requests first when any wait, with who else is off and what the balance becomes; four-week calendar; books
   due while someone is away; balances.
@@ -423,6 +436,7 @@ request. It will also fire for leave the lead logs. Changing it is the owner's c
 | ClickUp does not answer | Last data, grey, with its time. Writing is off |
 | The key is refused | A red note with the steps to replace it |
 | The page cannot reach the server | Same as no answer, with a different sentence |
+| Nothing could be read and something failed | "Not connected" or "Offline" in the header, also over saved data. "Live" needs at least one ClickUp source that was read: the store is the server's own |
 | The session ended | "Sign in again". Typed text stays on the device |
 | The recording run stopped | A note in Settings and beside the services' waiting times |
 | A write failed | It says so, nothing changes on screen, and the text is kept |

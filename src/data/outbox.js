@@ -6,12 +6,13 @@
  * An item is an action with {id, state, owner, beat}: `waiting`, `calling`, or `unsent` when its page was closed or it
  * stood still for too long.
  * `began` is when its first request went. It stays `calling`, and is asked about again, until the server knows how it ended.
- * A result is an item whose state is `sent`, `failed` or `unknown`, with {at, code, why, link, days}. `why` comes with a refused rule message.
+ * A result is an item whose state is `sent`, `failed` or `unknown`, with {at, cameAt, code, why, link, days}. `why` comes with a refused rule message.
+ * `at` is when the write began, by the server's clock. `cameAt` is when this page heard of its end, by `pageNow`.
  */
 
 import { useSyncExternalStore } from 'react';
 import { api } from './api.js';
-import { clock } from './clock.js';
+import { clock, pageNow as thisPage } from './clock.js';
 
 export const OUTBOX_KEY = 'lh-outbox';
 
@@ -51,9 +52,9 @@ function readError(error, isRepeat) {
 
 /**
  * `now` is the device's clock, which every wait and what two tabs say to each other go by. `serverNow` may jump when an
- * answer sets it, so it only gives the time of a result.
+ * answer sets it, so it only gives the time of a result. `pageNow` is the one the reads of the page are timed by.
  */
-export function createOutbox({ send, storage, now, serverNow = now, setTimer, clearTimer, newId, onChange }) {
+export function createOutbox({ send, storage, now, serverNow = now, pageNow = now, setTimer, clearTimer, newId, onChange }) {
   const owner = newId(); // this page: two open tabs share the storage
   const mine = new Map(); // id → {item, left, from, timer, isStored}. `from` is when its clock last started or stopped.
   let results = [];
@@ -159,7 +160,7 @@ export function createOutbox({ send, storage, now, serverNow = now, setTimer, cl
     const { state, code = null, why = null, link = null, days = null, trial = false, at = serverNow() } = answer;
     // The page may still think that the trial was another day.
     const after = trial ? { ...item.after, trial } : item.after;
-    results = [...results, { ...item, after, state, code, why, link, days, at }];
+    results = [...results, { ...item, after, state, code, why, link, days, at, cameAt: pageNow() }];
     const next = item.after?.next;
     if (next && state === 'sent') call(next);
     else changed();
@@ -183,7 +184,7 @@ export function createOutbox({ send, storage, now, serverNow = now, setTimer, cl
     mine.delete(item.id);
     if (isTakenOver(entry) || save({ ...item, state: 'unsent' })) return;
     // The device keeps nothing, so it can't be listed. It must not vanish without a word.
-    results = [...results, { ...item, state: 'failed', code: null, link: null, at: serverNow() }];
+    results = [...results, { ...item, state: 'failed', code: null, link: null, at: serverNow(), cameAt: pageNow() }];
   }
 
   function leave(id) {
@@ -222,7 +223,7 @@ export function createOutbox({ send, storage, now, serverNow = now, setTimer, cl
       else if (item.state === 'calling' && isRecent(item)) call(item);
       else if (item.state === 'calling') {
         forget(item.id);
-        results = [...results, { ...item, state: 'unknown', code: null, link: null, at: beganAt(item) }];
+        results = [...results, { ...item, state: 'unknown', code: null, link: null, at: beganAt(item), cameAt: pageNow() }];
       } else save({ ...item, state: 'unsent' });
     }
     if (isAnotherOpen) setTimer(lookBehind, GONE_MS);
@@ -328,6 +329,7 @@ const shared = createOutbox({
   storage: globalThis.localStorage ?? null,
   now: () => Date.now(),
   serverNow: clock.now,
+  pageNow: thisPage,
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (timer) => clearTimeout(timer),
   newId: () => crypto.randomUUID(),

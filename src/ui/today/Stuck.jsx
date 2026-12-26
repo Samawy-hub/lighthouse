@@ -5,7 +5,7 @@ import { TickIcon, WarnIcon } from '../parts/Icons.jsx';
 import { Bar } from '../parts/Shapes.jsx';
 import { formatClock } from '../parts/format.js';
 import { canOfferRetry, buildListStatusColors } from '../parts/helpers.js';
-import { StuckRow, openStuckWith } from './StuckList.jsx';
+import { StuckRow, openStuckWith, stuckNote } from './StuckList.jsx';
 import './lower.css';
 
 export default function Stuck({ active = false }) {
@@ -23,12 +23,12 @@ export default function Stuck({ active = false }) {
   const svcSt = status?.services;
   const storeSt = status?.store;
 
+  const note = stuckNote(books?.stuckGaps);
+  const needed = [booksSt, svcSt, storeSt, ...(note ? [status?.projects] : [])];
   const isLoading =
-    books?.stuck == null &&
-    (booksSt?.state === 'loading' || svcSt?.state === 'loading' || storeSt?.state === 'loading') &&
-    booksSt?.state !== 'failed' &&
-    svcSt?.state !== 'failed' &&
-    storeSt?.state !== 'failed';
+    (books?.stuck == null || (note && books.stuck.length === 0)) &&
+    needed.some((one) => one?.state === 'loading') &&
+    needed.every((one) => one?.state !== 'failed');
 
   const isStale =
     Array.isArray(books?.stuck) &&
@@ -96,7 +96,7 @@ export default function Stuck({ active = false }) {
       <div className="ph2">
         <h2>Stuck books</h2>
         <span className="mut">
-          {stuck.length ? `${stuck.length}, newest first` : '0'}
+          {stuck.length ? `${note ? '?' : stuck.length}, newest first` : note ? '?' : '0'}
           {staleAt != null ? ` · at ${formatClock(staleAt)}` : ''}
         </span>
       </div>
@@ -111,7 +111,20 @@ export default function Stuck({ active = false }) {
         />
       ))}
 
-      {stuck.length === 0 ? (
+      {note && stuck.length > 0 ? <p className="mut sm sbn">{note}</p> : null}
+
+      {note && stuck.length === 0 ? (
+        <div className="nil">
+          <WarnIcon />
+          <b>Not known if a book is stuck</b>
+          <p>{note}</p>
+          {canOfferRetry(status, signedOut) ? (
+            <button type="button" className="bt" data-try="1" onClick={retry}>
+              Try again
+            </button>
+          ) : null}
+        </div>
+      ) : stuck.length === 0 ? (
         <div className="nil">
           <TickIcon />
           <b>Nothing is stuck</b>
@@ -126,7 +139,7 @@ export default function Stuck({ active = false }) {
           data-more="1"
           onClick={() => openStuckWith({})}
         >
-          See all {stuck.length}
+          See all{note ? '' : ` ${stuck.length}`}
         </button>
       ) : null}
     </section>

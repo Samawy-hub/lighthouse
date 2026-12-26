@@ -46,25 +46,45 @@ export function openStatuses(listStatuses, waiting = []) {
   return out;
 }
 
-export function stuckInfo(task, { since, today }, s) {
-  if (!task) return null;
-  if (task.listKind !== 'books' && task.listKind !== 'services') return null;
-
+/** Whether a task is one that can be stuck at all: a book or a service that is neither finished nor parked. */
+function isMoving(task) {
+  if (task?.listKind !== 'books' && task?.listKind !== 'services') return false;
   const status = norm(task.status);
   const statusType = norm(task.statusType);
-  const action = norm(task.action);
-
-  if (!ALWAYS_OPEN.has(status)) {
-    if (statusType === 'closed' || statusType === 'done' || FINISHED_STATUSES.has(status)) {
-      return null;
-    }
+  if (!ALWAYS_OPEN.has(status) && (statusType === 'closed' || statusType === 'done' || FINISHED_STATUSES.has(status))) {
+    return false;
   }
-  if (PARKED_STATUSES.has(status) || action === 'on hold') return null;
+  return !PARKED_STATUSES.has(status) && norm(task.action) !== 'on hold';
+}
 
-  const limit =
-    task.listKind === 'services'
-      ? lookupLimit(s?.limits?.services, action)
-      : lookupLimit(s?.limits?.[task.listKey], status);
+/** The working days a task may stay in the step it is in, or null when nothing limits it there. */
+export function stepLimit(task, s) {
+  if (!isMoving(task)) return null;
+  return task.listKind === 'services'
+    ? lookupLimit(s?.limits?.services, norm(task.action))
+    : lookupLimit(s?.limits?.[task.listKey], norm(task.status));
+}
+
+/** The day itself, or the next working day: waiting begins there. */
+function firstWorkDay(day, s) {
+  let first = day;
+  for (let guard = 0; !isWorkDay(first, s) && guard < 400; guard += 1) first = addDays(first, 1);
+  return first;
+}
+
+/** How many working days came after `since`, or null when that is not known. */
+export function workingDaysSince(since, today, s) {
+  if (since == null || !Number.isFinite(since) || !s?.hours?.workDays?.length) return null;
+  let days = 0;
+  for (let d = addDays(firstWorkDay(cairoDay(since), s), 1); d <= today; d = addDays(d, 1)) {
+    if (isWorkDay(d, s)) days += 1;
+  }
+  return days;
+}
+
+export function stuckInfo(task, { since, today }, s) {
+  if (!isMoving(task)) return null;
+  const limit = stepLimit(task, s);
 
   const dueStuckSince =
     typeof task.due === 'string' && task.due !== '' && task.due <= today ? task.due : null;
@@ -72,15 +92,8 @@ export function stuckInfo(task, { since, today }, s) {
   let days = null;
   let stepStuckSince = null;
   if (since != null && Number.isFinite(since) && s?.hours?.workDays?.length > 0) {
-    let arrivalDay = cairoDay(since);
-    let guard = 0;
-    while (!isWorkDay(arrivalDay, s) && guard < 400) {
-      arrivalDay = addDays(arrivalDay, 1);
-      guard += 1;
-    }
-
     days = 0;
-    for (let d = addDays(arrivalDay, 1); d <= today; d = addDays(d, 1)) {
+    for (let d = addDays(firstWorkDay(cairoDay(since), s), 1); d <= today; d = addDays(d, 1)) {
       if (isWorkDay(d, s)) {
         days += 1;
         if (limit !== null && stepStuckSince === null && days >= limit) {

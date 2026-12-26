@@ -18,11 +18,11 @@ import {
   clockFromMinutes,
   formatClock,
   formatDayShort,
-  formatDateMonth,
   formatDateRange,
   formatDays,
   formatDue,
   formatNames,
+  formatWait,
   weekdayShort,
 } from '../parts/format.js';
 import { buildListStatusColors, previousWorkDayInWeek, priorityInfo } from '../parts/helpers.js';
@@ -42,13 +42,6 @@ const STAGE_LABELS = {
   reply: 'Client replied',
   none: 'No Current Action',
 };
-
-function formatWait(since, exact, days) {
-  if (since == null) return '?';
-  if (!exact) return `since at least ${formatDateMonth(cairoDay(since))}`;
-  if (days == null) return '?';
-  return days === 0 ? 'Today' : formatDays(days);
-}
 
 function leaveTone(type) {
   return typeof type === 'string' && type.trim().toLowerCase() === 'sick'
@@ -479,7 +472,7 @@ function PersonBody({ person, team, books, data, status, settings, now, screen }
               const statusColorVal = item.status
                 ? listStatusColors.get(`${item.list.key}\0${item.status.toLowerCase()}`)
                 : null;
-              const waitText = formatWait(item.since, item.exact, item.days);
+              const waitText = formatWait(item);
               return (
                 <div className="se" key={item.task.id}>
                   <div>
@@ -522,7 +515,7 @@ function PersonBody({ person, team, books, data, status, settings, now, screen }
               svc.list?.key && svc.status
                 ? listStatusColors.get(`${svc.list.key}\0${svc.status.toLowerCase()}`)
                 : null;
-            const waitText = formatWait(svc.since, svc.exact, svc.days);
+            const waitText = formatWait(svc);
             return (
               <div className="se" key={svc.task.id}>
                 <div>

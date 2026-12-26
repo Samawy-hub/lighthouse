@@ -1,4 +1,4 @@
-import { cairoMinutes, weekday } from '../../rules/time.js';
+import { cairoDay, cairoMinutes, weekday } from '../../rules/time.js';
 
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -101,6 +101,13 @@ export function formatAgo(atMs, nowMs) {
 export function formatDays(n) {
   if (n == null || !Number.isFinite(n)) return '?';
   return `${n} ${n === 1 ? 'day' : 'days'}`;
+}
+
+/** How long something waits: `days` are working days since `since`, and not `exact` means it can be longer. */
+export function formatWait({ since, exact, days }) {
+  if (since == null) return '?';
+  if (!exact) return `since at least ${formatDateMonth(cairoDay(since))}`;
+  return days === 0 ? 'Today' : formatDays(days);
 }
 
 export function formatDue(dueDay, todayDay, isService = false) {

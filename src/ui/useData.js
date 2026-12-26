@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { api } from '../data/api.js';
-import { clock } from '../data/clock.js';
+import { clock, pageNow } from '../data/clock.js';
 import { device } from '../data/device.js';
 import { createSources } from '../data/sources.js';
 
@@ -17,6 +17,7 @@ function getShared() {
       api,
       device,
       clock,
+      pageNow,
       onChange: notify,
     });
   }
