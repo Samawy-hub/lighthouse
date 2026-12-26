@@ -62,6 +62,16 @@ test('a saved copy that breaks the page is dropped once, what the lead typed sta
   expect(await page.evaluate(() => localStorage.getItem('lh-invented'))).toBe('typed');
 });
 
+test('a storage that never answers does not keep the page from reading the server', async ({ page }) => {
+  await page.addInitScript(() => { IDBFactory.prototype.open = () => ({}); });
+  await page.clock.install({ time: DEFAULT_NOW });
+  await installFakeApi(page);
+  await page.goto('/');
+  await expect(page.locator('.cd h3 button')).toHaveCount(8, { timeout: 15_000 });
+  await page.goto('/settings');
+  await expect(page.locator('#cus')).toContainText('Connected', { timeout: 15_000 });
+});
+
 test('a second broken copy, much later in the same window, is dropped as well', async ({ page }) => {
   await openOnce(page);
   await page.route('**/blank', (route) => route.fulfill({ contentType: 'text/html', body: '' }));

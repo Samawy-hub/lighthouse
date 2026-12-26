@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { api } from '../../data/api.js';
-import { wipe } from '../../data/device.js';
-import { leave, tellOtherTabs } from '../../data/signedOut.js';
+import { leave, tellOtherTabs, wipeInTime } from '../../data/signedOut.js';
 import Panel from '../parts/Panel.jsx';
 import { useModel } from '../useModel.js';
 import { Box, Reason, Row } from './fields.jsx';
@@ -34,7 +33,7 @@ export default function Account() {
     tellOtherTabs();
     window.stop(); // an answer still on its way would be stored again
     try {
-      await wipe();
+      await wipeInTime();
     } catch {
       return "You are signed out, but the data on this device couldn't be removed. Try again.";
     }
