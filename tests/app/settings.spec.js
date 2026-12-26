@@ -276,7 +276,7 @@ test.describe('Settings', () => {
     await addPerson(page, NEWCOMER.name);
     await expect(person(page, NEWCOMER.name)).toHaveCount(1);
     await expect(note(page)).toHaveText('Saved');
-    expect(saves[0].settings.people[NEWCOMER.id]).toEqual({ show: true, nameAr: '', form: '', annual: 30, sick: 10, home: 2 });
+    expect(saves[0].settings.people[NEWCOMER.id]).toEqual({ show: true, nameAr: '', form: '', annual: 30, home: 2 });
     expect(saves[0].settings.people[LEFT].show).toBe(true);
     await page.click('header .tabs a[href="/"]');
     await expect(page.locator('.cd', { hasText: 'Zain' })).toHaveCount(1);
@@ -337,7 +337,7 @@ test.describe('Settings', () => {
     await expect(page.locator('.cd', { hasText: 'Not known' })).toHaveCount(0);
 
     gate = new Promise((resolve) => { release = resolve; });
-    workspace.store.settings.people[NEWCOMER.id] = { show: true, nameAr: '', form: '', annual: 30, sick: 10, home: 2 };
+    workspace.store.settings.people[NEWCOMER.id] = { show: true, nameAr: '', form: '', annual: 30, home: 2 };
     workspace.store.version += 1;
     await page.clock.fastForward(60_000);
     const card = page.locator('.cd', { hasText: NEWCOMER.name });
@@ -352,21 +352,21 @@ test.describe('Settings', () => {
     const { saves } = await openSettings(page);
     await person(page, 'Tessa Holt').click();
     const row = page.getByRole('region', { name: 'Tessa Holt settings' });
-    for (const [label, value] of [['Annual', '21'], ['Sick', '7'], ['Home', '3']]) {
+    for (const [label, value] of [['Leave', '21'], ['Home', '3']]) {
       await row.getByLabel(label).fill(value);
       await row.getByLabel(label).press('Tab');
     }
     await row.getByLabel('Arabic name').fill(' تيسا ');
     await row.getByLabel('Arabic name').press('Tab');
     await row.getByRole('button', { name: 'Feminine' }).click();
-    await expect.poll(() => saves.at(-1).settings.people['103']).toEqual({ show: true, nameAr: 'تيسا', form: 'f', annual: 21, sick: 7, home: 3 });
+    await expect.poll(() => saves.at(-1).settings.people['103']).toEqual({ show: true, nameAr: 'تيسا', form: 'f', annual: 21, home: 3 });
     await expect(row.getByLabel('Arabic name')).toHaveAttribute('dir', 'rtl');
     await row.getByLabel('Home').fill('32');
     await row.getByLabel('Home').press('Tab');
     await expect(row.locator('.bad')).toContainText('between 0 and 31');
-    await row.getByLabel('Sick').fill('8');
-    await row.getByLabel('Sick').press('Tab');
-    await expect.poll(() => saves.at(-1).settings.people['103'].sick).toBe(8);
+    await row.getByLabel('Leave').fill('22');
+    await row.getByLabel('Leave').press('Tab');
+    await expect.poll(() => saves.at(-1).settings.people['103'].annual).toBe(22);
     await expect(row.locator('.bad')).toContainText('between 0 and 31');
   });
 
@@ -991,7 +991,7 @@ test.describe('Settings', () => {
         const small = await page.locator('#app button, #app input, #app select').evaluateAll((els) =>
           els.filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.outerHTML.slice(0, 90)));
         expect(small).toEqual([]);
-        await expect(person(page, 'Nour Salem').locator('.pp-nums')).toHaveText('30 annual10 sick2 home');
+        await expect(person(page, 'Nour Salem').locator('.pp-nums')).toHaveText('30 leave2 home');
       }
     });
   }

@@ -97,11 +97,11 @@ describe('leave rules', () => {
       expect(map2.get('2026-12-21')).toBe('sick');
 
       const bal = balance('101', [annual, sick], '2026-12-25', base);
-      expect(bal.sick.used).toBe(1);
-      expect(bal.annual.used).toBe(0);
+      expect(bal.annual.used).toBe(1);
+      expect(bal.sick).toEqual({ used: 1 });
     });
 
-    it('compares type names trimmed and lower-cased; only sick uses sick, others and null use annual', () => {
+    it('compares type names trimmed and lower-cased; only sick is sick, and every type is used from the one number', () => {
       const leaves = [
         mkLeave({ id: '1', type: 'Family Affairs', from: '2026-12-20', to: '2026-12-20' }),
         mkLeave({ id: '2', type: 'Other', from: '2026-12-21', to: '2026-12-21' }),
@@ -120,7 +120,7 @@ describe('leave rules', () => {
       expect(map.get('2026-12-27')).toBe('sick');
 
       const bal = balance('101', leaves, '2026-12-25', base);
-      expect(bal.annual.used).toBe(5);
+      expect(bal.annual.used).toBe(6);
       expect(bal.sick.used).toBe(1);
     });
 
@@ -145,9 +145,23 @@ describe('leave rules', () => {
       const bal = balance('101', leaves, '2026-12-25', base);
       expect(bal).toEqual({
         annual: { total: 30, used: 3, left: 27 },
-        sick: { total: 10, used: 0, left: 10 },
+        sick: { used: 0 },
         home: { total: 2, used: 0 },
         loses: 17,
+      });
+    });
+
+    it('40 days, 23 used and 7 sick -> 30 used, 10 left, none lost', () => {
+      const s = withDefaults({ people: { '101': { show: true, annual: 40 } } });
+      const leaves = [
+        mkLeave({ id: '1', from: '2026-03-01', to: '2026-03-31' }), // 23 working days
+        mkLeave({ id: '2', type: 'Sick', from: '2026-05-03', to: '2026-05-11' }), // 7 working days
+      ];
+      expect(balance('101', leaves, '2026-12-25', s)).toEqual({
+        annual: { total: 40, used: 30, left: 10 },
+        sick: { used: 7 },
+        home: { total: 2, used: 0 },
+        loses: 0,
       });
     });
 
@@ -167,21 +181,21 @@ describe('leave rules', () => {
 
     it('more used than allowed -> left is negative, shown as it is, loses 0', () => {
       const s = withDefaults({
-        people: { '101': { show: true, annual: 2, sick: 1, home: 2 } },
+        people: { '101': { show: true, annual: 2, home: 2 } },
       });
       const leaves = [
-        mkLeave({ id: '1', type: 'Other', from: '2026-12-20', to: '2026-12-23' }), // 4 annual
+        mkLeave({ id: '1', type: 'Other', from: '2026-12-20', to: '2026-12-23' }), // 4 days
         mkLeave({ id: '2', type: 'Sick', from: '2026-12-27', to: '2026-12-29' }), // 3 sick
       ];
       const bal = balance('101', leaves, '2026-12-25', s);
-      expect(bal.annual).toEqual({ total: 2, used: 4, left: -2 });
-      expect(bal.sick).toEqual({ total: 1, used: 3, left: -2 });
+      expect(bal.annual).toEqual({ total: 2, used: 7, left: -5 });
+      expect(bal.sick).toEqual({ used: 3 });
       expect(bal.loses).toBe(0);
     });
 
     it('includes future booked approved days in the same year and counts home only in today month', () => {
       const s = withDefaults({
-        people: { '101': { show: true, annual: 21, sick: 7, home: 3 } },
+        people: { '101': { show: true, annual: 21, home: 3 } },
       });
       const leaves = [
         mkLeave({ id: '1', from: '2026-11-01', to: '2026-11-02' }), // 2 days in Nov 2026
@@ -194,7 +208,7 @@ describe('leave rules', () => {
       ];
       const bal = balance('101', leaves, '2026-12-15', s);
       expect(bal.annual).toEqual({ total: 21, used: 4, left: 17 });
-      expect(bal.sick).toEqual({ total: 7, used: 0, left: 7 });
+      expect(bal.sick).toEqual({ used: 0 });
       expect(bal.home).toEqual({ total: 3, used: 2 });
       expect(bal.loses).toBe(7);
     });
@@ -203,7 +217,7 @@ describe('leave rules', () => {
       const bal = balance('999', [], '2026-12-25', base);
       expect(bal).toEqual({
         annual: { total: 30, used: 0, left: 30 },
-        sick: { total: 10, used: 0, left: 10 },
+        sick: { used: 0 },
         home: { total: 2, used: 0 },
         loses: 20,
       });
@@ -218,19 +232,17 @@ describe('leave rules', () => {
       // Waiting request crosses 2026 -> 2027 (3 working days in 2026, 2 in 2027)
       const req = mkLeave({ id: '2', state: 'waiting', from: '2026-12-29', to: '2027-01-04' });
       expect(balanceAfter(req, [...existing, req], '2026-12-25', base)).toEqual({
-        kind: 'annual',
         left: 25, // 30 - (2 + 3)
       });
 
       // Waiting request starting in 2027 uses 2027's balance, not 2026's
       const nextYearReq = mkLeave({ id: '3', state: 'waiting', from: '2027-01-03', to: '2027-01-05' });
       expect(balanceAfter(nextYearReq, [...existing, nextYearReq], '2026-12-25', base)).toEqual({
-        kind: 'annual',
         left: 27, // 30 - 3
       });
     });
 
-    it('does not count days already covered by approved leave twice, and Sick wins over annual', () => {
+    it('does not count days already covered by approved leave twice, of whatever type', () => {
       const approvedAnnual = mkLeave({ id: '1', type: 'Other', from: '2026-12-20', to: '2026-12-21' });
       const approvedSick = mkLeave({ id: '2', type: 'Sick', from: '2026-12-22', to: '2026-12-22' });
 
@@ -242,13 +254,12 @@ describe('leave rules', () => {
         from: '2026-12-21',
         to: '2026-12-23',
       });
-      // Annual days in 2026 become: 20, 21, 23 (22 stays sick) -> 3 used -> 27 left
+      // Days in 2026 become: 20, 21, 22, 23 -> 4 used -> 26 left
       expect(balanceAfter(reqAnnual, [approvedAnnual, approvedSick, reqAnnual], '2026-12-25', base)).toEqual({
-        kind: 'annual',
-        left: 27,
+        left: 26,
       });
 
-      // Sick request overlapping approved annual (20-21) -> Sick wins both days plus existing sick (22) = 3 sick
+      // Sick request for days that are approved already (20-21) takes nothing more: 20, 21, 22
       const reqSick = mkLeave({
         id: '4',
         state: 'waiting',
@@ -257,8 +268,7 @@ describe('leave rules', () => {
         to: '2026-12-21',
       });
       expect(balanceAfter(reqSick, [approvedAnnual, approvedSick, reqSick], '2026-12-25', base)).toEqual({
-        kind: 'sick',
-        left: 7, // 10 - 3
+        left: 27, // 30 - 3
       });
     });
   });
@@ -444,7 +454,7 @@ describe('leave rules', () => {
       expect(leaveDaysOf('101', broken, base).size).toBe(0);
       expect(balance('101', broken, '2026-12-25', base)).toEqual({
         annual: { total: 30, used: 0, left: 30 },
-        sick: { total: 10, used: 0, left: 10 },
+        sick: { used: 0 },
         home: { total: 2, used: 0 },
         loses: 20,
       });
@@ -454,7 +464,6 @@ describe('leave rules', () => {
         expect(overlapping(b, [valid, ...broken])).toEqual([]);
         expect(overlapping(valid, [b])).toEqual([]);
         expect(balanceAfter(b, [valid, ...broken], '2026-12-25', base)).toEqual({
-          kind: 'annual',
           left: b.user === '101' ? 29 : 30,
         });
         expect(dueWhileAway(b, [mkTask()])).toEqual([]);

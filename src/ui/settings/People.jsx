@@ -19,8 +19,7 @@ function Columns() {
   return (
     <div className="pp-cols" aria-hidden="true">
       <span />
-      <span>Annual</span>
-      <span>Sick</span>
+      <span>Leave</span>
       <span>Home</span>
       <span />
     </div>
@@ -41,7 +40,6 @@ function Loading() {
             <Bar width={name} height={13} />
             <Bar width={sub} height={11} />
           </div>
-          <Bar width={24} height={13} />
           <Bar width={24} height={13} />
           <Bar width={18} height={13} />
         </div>
@@ -230,8 +228,8 @@ function Team({ s, members, save, change }) {
         })}
       </ul>
       <p className="pp-note">
-        Annual and sick are days a year. Home is days a month. Removed people are hidden on every screen, and their
-        numbers are kept if they come back.
+        Leave is days a year, and sick days come out of it. Home is days a month. Removed people are hidden on every
+        screen, and their numbers are kept if they come back.
       </p>
       <AddPerson isOpen={isAdding} onClose={() => setAdding(false)} members={members} people={s.people} onAdd={add} />
       {removed ? (

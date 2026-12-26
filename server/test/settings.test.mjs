@@ -103,6 +103,24 @@ test('bad settings are refused with every path, and nothing is saved', async () 
   assert.deepEqual(await saved(), { settings: settings(), version: 1 });
 });
 
+test('the old sick number, saved or sent, is accepted and checked, and is gone after the save; the rest stays', async () => {
+  const now = settings({ hours: { weekly: 28 }, texts: { check: { f: 'أهلا' } } });
+  now.people[NOUR] = { ...now.people[NOUR], nameAr: 'نور', form: 'f', annual: 40, home: 3 };
+  const old = structuredClone(now);
+  for (const person of Object.values(old.people)) person.sick = 0;
+  await saveRow(1, old);
+  const read = await worker.fetch(new Request(`${APP}/api/store`, { headers: { Cookie: cookie } }), env);
+  assert.deepEqual((await read.json()).settings, now);
+
+  assert.deepEqual(await put({ version: 1, settings: old }), { status: 200, body: { version: 2 } });
+  assert.deepEqual(await saved(), { settings: now, version: 2 });
+
+  old.people[NOUR].sick = 400;
+  const refused = await put({ version: 2, settings: old });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(refused.body.error.errors.map((error) => error.path), [`people.${NOUR}.sick`]);
+});
+
 test('on break at once (0 minutes) is saved, and a time below 0 is refused', async () => {
   await saveRow();
   const live = (breakAfter) => ({ ...settings(), live: { breakAfter, finishedAfter: 60 } });

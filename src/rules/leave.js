@@ -30,7 +30,6 @@ function personQuotas(user, s) {
       : null;
   return {
     annual: p && typeof p.annual === 'number' ? p.annual : DEFAULT_PERSON.annual,
-    sick: p && typeof p.sick === 'number' ? p.sick : DEFAULT_PERSON.sick,
     home: p && typeof p.home === 'number' ? p.home : DEFAULT_PERSON.home,
   };
 }
@@ -85,6 +84,7 @@ export function overlapping(leave, leaves) {
   return out;
 }
 
+/** One number a year for leave of every type. `sick.used` is the part of `annual.used` that is Sick. */
 export function balance(user, leaves, today, s) {
   const year = isDay(today) ? today.slice(0, 4) : '';
   const month = isDay(today) ? today.slice(0, 7) : '';
@@ -96,8 +96,8 @@ export function balance(user, leaves, today, s) {
   if (uid !== null && year) {
     for (const [day, kind] of leaveDaysOf(uid, leaves, s)) {
       if (day.slice(0, 4) !== year) continue;
+      annualUsed += 1;
       if (kind === 'sick') sickUsed += 1;
-      else annualUsed += 1;
     }
   }
 
@@ -116,7 +116,6 @@ export function balance(user, leaves, today, s) {
   }
 
   const annualLeft = quotas.annual - annualUsed;
-  const sickLeft = quotas.sick - sickUsed;
   const carryMax =
     s && s.leave && typeof s.leave.carryMax === 'number'
       ? s.leave.carryMax
@@ -124,38 +123,27 @@ export function balance(user, leaves, today, s) {
 
   return {
     annual: { total: quotas.annual, used: annualUsed, left: annualLeft },
-    sick: { total: quotas.sick, used: sickUsed, left: sickLeft },
+    sick: { used: sickUsed },
     home: { total: quotas.home, used: homeDays.size },
     loses: Math.max(0, annualLeft - carryMax),
   };
 }
 
 export function balanceAfter(leave, leaves, today, s) {
-  const kind = leaveKind(leave && leave.type);
   if (!isUsableLeave(leave)) {
-    return { kind, left: balance(leave && leave.user, leaves, today, s)[kind].left };
+    return { left: balance(leave && leave.user, leaves, today, s).annual.left };
   }
 
   const year = leave.from.slice(0, 4);
-  const days = leaveDaysOf(leave.user, leaves, s);
+  const days = new Set(leaveDaysOf(leave.user, leaves, s).keys());
   if (!leave.home) {
     for (const day of eachDay(leave.from, leave.to)) {
-      if (!isWorkDay(day, s)) continue;
-      if (!days.has(day) || kind === 'sick') {
-        days.set(day, kind);
-      }
+      if (isWorkDay(day, s)) days.add(day);
     }
   }
 
-  let used = 0;
-  for (const [day, dayKind] of days) {
-    if (day.slice(0, 4) === year && dayKind === kind) {
-      used += 1;
-    }
-  }
-
-  const quotas = personQuotas(leave.user, s);
-  return { kind, left: quotas[kind] - used };
+  const used = [...days].filter((day) => day.slice(0, 4) === year).length;
+  return { left: personQuotas(leave.user, s).annual - used };
 }
 
 export function unexplained({ users, today, done, leaves, dismissed }, s) {

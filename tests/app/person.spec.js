@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { cairoMs, installFakeApi, stopTimer, DEFAULT_NOW } from './fake-api.js';
 import { applyPersonFixture, withArabicClickUpFields, EMPTY_PERSON, HIDDEN_PERSON } from './data-person.js';
+import { withSickDays } from './data-leaves.js';
 import { FRIDAY_NOW, SUNDAY_NOW, withFridayDayOff, withSundayStart } from './data-week.js';
 
 const SHOTS_DIR = join(process.cwd(), 'test-results', 'shots');
@@ -115,7 +116,7 @@ test.describe('Person panel', () => {
     // Leave section: balances for the year + days at home this month + Log leave
     const leaveSection = page.locator('#dlg section', { has: page.locator('h3', { hasText: 'Leave' }) });
     await expect(leaveSection).toContainText('30 of 30 days left');
-    await expect(leaveSection).toContainText('1 of 2 at home in Dec');
+    await expect(leaveSection).toContainText('2026: 0 of 30 used · 1 of 2 at home in Dec');
     await expect(leaveSection).toContainText('20 days will be lost on 31 Dec.');
     const logLeaveBtn = leaveSection.locator('button', { hasText: 'Log leave' });
     await expect(logLeaveBtn).toBeVisible();
@@ -314,6 +315,15 @@ test.describe('Person panel', () => {
 
     releaseSlow();
     await expect(leaveSection).toContainText('30 of 30 days left');
+  });
+
+  test('sick days come out of the one number', async ({ page }) => {
+    await setupPersonPage(page, { workspace: withSickDays });
+    await page.goto('/?person=101');
+    const leave = page.locator('#dlg section', { has: page.locator('h3', { hasText: 'Leave' }) });
+    await expect(leave.locator('h3')).toHaveText('Leave, 10 of 40 days left');
+    await expect(leave).toContainText('2026: 30 of 40 used, 7 of them sick · 0 of 2 at home in Dec');
+    await expect(leave).not.toContainText('lost on 31 Dec');
   });
 
   test('week section shows quiet "–" for future days, holiday names, and "Off" on a day-off column', async ({

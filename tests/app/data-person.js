@@ -31,7 +31,6 @@ export function applyPersonFixture(ws) {
     nameAr: 'رامي',
     form: 'm',
     annual: 30,
-    sick: 10,
     home: 2,
   };
   ws.store.settings.people[HIDDEN_PERSON.id] = {
@@ -39,7 +38,6 @@ export function applyPersonFixture(ws) {
     nameAr: 'كرم',
     form: 'm',
     annual: 30,
-    sick: 10,
     home: 2,
   };
 

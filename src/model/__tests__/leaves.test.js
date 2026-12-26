@@ -23,10 +23,10 @@ const MEMBERS = [
 const settingsWith = (over = {}) =>
   withDefaults({
     people: {
-      1: { show: true, annual: 30, sick: 10, home: 2 },
-      2: { show: true, annual: 16, sick: 10, home: 2 },
-      3: { show: true, annual: 10, sick: 10, home: 2 },
-      4: { show: false, annual: 30, sick: 10, home: 2 },
+      1: { show: true, annual: 30, home: 2 },
+      2: { show: true, annual: 16, home: 2 },
+      3: { show: true, annual: 10, home: 2 },
+      4: { show: false, annual: 30, home: 2 },
       9: { show: true }, // left the workspace
     },
     ...over,
@@ -203,7 +203,7 @@ describe('leavesModel: requests', () => {
     expect(tessa.othersOff).toEqual([{ user: '3', days: ['2026-12-29', '2026-12-30', '2026-12-31'] }]);
     expect(tessa.alsoAsked).toEqual(['1']);
     expect(tessa.before).toBe(16);
-    expect(tessa.after).toEqual({ kind: 'annual', left: 13 });
+    expect(tessa.after).toEqual({ left: 13 });
     expect(tessa.lost).toBe(6);
     expect(tessa.saves).toBe(3);
     expect(tessa.crowd).toEqual({ people: 3, day: '2026-12-30', allDays: null, waiting: 2 });
@@ -223,18 +223,18 @@ describe('leavesModel: requests', () => {
   });
 
   it('saves no more than what would be lost', () => {
-    const settings = settingsWith({ people: { 1: { show: true, annual: 11, sick: 10, home: 2 } } });
+    const settings = settingsWith({ people: { 1: { show: true, annual: 11, home: 2 } } });
     const m = model([waiting('1', '2026-12-28', '2026-12-30')], {}, settings);
     expect(m.requests[0]).toMatchObject({ lost: 1, saves: 1 });
   });
 
-  it('sick leave uses the sick balance and saves nothing', () => {
+  it('sick leave comes out of the same number, and can save days too', () => {
     const m = model([waiting('1', '2026-12-28', '2026-12-28', { type: 'Sick' })]);
     expect(m.requests[0]).toMatchObject({
-      before: 10,
-      after: { kind: 'sick', left: 9 },
-      lost: null,
-      saves: null,
+      before: 30,
+      after: { left: 29 },
+      lost: 20,
+      saves: 1,
     });
   });
 
@@ -242,7 +242,7 @@ describe('leavesModel: requests', () => {
     const m = model([leave('1', '2026-12-23', '2026-12-24'), waiting('1', '2027-01-04', '2027-01-05')]);
     expect(m.requests[0]).toMatchObject({
       before: 30,
-      after: { kind: 'annual', left: 28 },
+      after: { left: 28 },
       lost: null,
       saves: null,
     });
@@ -425,17 +425,34 @@ describe('leavesModel: balances', () => {
       waiting('2', '2026-12-29', '2026-12-31'),
     ]);
     expect(m.balances.map((b) => [b.user, b.loses])).toEqual([
-      ['1', 15],
+      ['1', 14],
       ['2', 6],
       ['3', 0],
     ]);
     expect(m.balances[0]).toEqual({
       user: '1',
-      annual: { total: 30, used: 5, left: 25 },
+      annual: { total: 30, used: 6, left: 24 },
       booked: 3,
-      sick: { total: 10, used: 1, left: 9 },
+      sick: { used: 1 },
       home: { total: 2, used: 1 },
-      loses: 15,
+      loses: 14,
     });
+  });
+
+  it('40 days, 23 used and 7 sick, two of those still to come: 30 used, 10 left, none lost', () => {
+    const settings = settingsWith({ people: { 1: { show: true, annual: 40 } } });
+    const m = model([
+      leave('1', '2026-03-01', '2026-03-31'), // 23 working days
+      leave('1', '2026-05-03', '2026-05-07', { type: 'Sick' }),
+      leave('1', '2026-12-28', '2026-12-29', { type: 'Sick' }),
+    ], {}, settings);
+    expect(m.balances).toEqual([{
+      user: '1',
+      annual: { total: 40, used: 30, left: 10 },
+      booked: 2,
+      sick: { used: 7 },
+      home: { total: 2, used: 0 },
+      loses: 0,
+    }]);
   });
 });

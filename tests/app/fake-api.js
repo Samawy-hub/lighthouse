@@ -196,7 +196,7 @@ export function createDefaultStore(now = DEFAULT_NOW) {
   const people = Object.fromEntries(
     TEAM.map((member) => [
       member.id,
-      { show: true, nameAr: '', form: '', annual: 30, sick: 10, home: 2 },
+      { show: true, nameAr: '', form: '', annual: 30, home: 2 },
     ]),
   );
 

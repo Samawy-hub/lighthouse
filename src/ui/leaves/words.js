@@ -29,10 +29,9 @@ export function othersText(offNames, askedNames, oneDay) {
 }
 
 export function balanceText({ leave, before, after, lost, saves }, thisYear) {
-  const kind = after.kind === 'sick' ? 'sick ' : '';
   const year = leave.from.slice(0, 4);
   const when = year === thisYear ? 'now' : `in ${year}`;
-  const left = `${before} ${kind}${before === 1 ? 'day' : 'days'} left ${when}, ${after.left} after this.`;
+  const left = `${before} ${before === 1 ? 'day' : 'days'} left ${when}, ${after.left} after this.`;
   if (lost === null) return left;
   if (lost === 0) return `${left} None are lost on 31 Dec.`;
 

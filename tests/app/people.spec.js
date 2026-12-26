@@ -5,7 +5,7 @@ import { LEFT, NEWCOMER, RETURNER, settingsRoute, withTeam } from './data-settin
 
 const WIDE = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
-const DEFAULTS = { show: true, nameAr: '', form: '', annual: 30, sick: 10, home: 2 };
+const DEFAULTS = { show: true, nameAr: '', form: '', annual: 30, home: 2 };
 
 async function open(page, { size = WIDE, workspace = withTeam, ...overrides } = {}) {
   await page.setViewportSize(size);
@@ -43,7 +43,7 @@ test.describe('People: the list', () => {
     await expect(box(page).locator('.ph2')).toContainText('8 in team');
     await expect(box(page).locator('input, select, [role=switch]')).toHaveCount(0);
     const first = row(page, 'Nour Salem');
-    await expect(first).toHaveAccessibleName(/Nour Salem.*نور سالم.*Feminine.*21 annual.*7 sick.*0 home/);
+    await expect(first).toHaveAccessibleName(/Nour Salem.*نور سالم.*Feminine.*21 leave.*0 home/);
     await expect(first.locator('.pp-num').first()).toBeVisible();
     await expect(first.locator('.pp-nums')).toBeHidden();
     await expect(first.locator('[lang=ar]')).toHaveText('نور سالم');
@@ -52,9 +52,52 @@ test.describe('People: the list', () => {
   test('on a phone the numbers stand under the name', async ({ page }) => {
     await open(page, { size: PHONE });
     const first = row(page, 'Nour Salem');
-    await expect(first.locator('.pp-nums')).toHaveText('21 annual7 sick0 home');
+    await expect(first.locator('.pp-nums')).toHaveText('21 leave0 home');
     await expect(first.locator('.pp-num').first()).toBeHidden();
-    await expect(first).toHaveAccessibleName(/21 annual.*7 sick.*0 home/);
+    await expect(first).toHaveAccessibleName(/21 leave.*0 home/);
+  });
+
+  for (const width of [1440, 820, 390]) {
+    test(`Leave and Home are the only numbers, and they close up, ${width}`, async ({ page }) => {
+      await open(page, { size: { width, height: 900 } });
+      await expect(box(page)).not.toContainText(/sick(?! days come out of it)|annual/i);
+      await expect(box(page).locator('.pp-note')).toContainText('Leave is days a year, and sick days come out of it. Home is days a month.');
+      const edges = (locator) => locator.evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map(({ left, right, top }) => ({ left, right, top })));
+      if (width > 640) {
+        await expect(page.locator('.pp-cols')).toHaveText('LeaveHome');
+        const [, leave, home, end] = await edges(page.locator('.pp-cols > span'));
+        const [leaveNum, homeNum] = await edges(row(page, 'Nour Salem').locator('.pp-num'));
+        const [chevron] = await edges(row(page, 'Nour Salem').locator('.pp-chev'));
+        expect(Math.abs(leave.right - leaveNum.right)).toBeLessThan(1);
+        expect(Math.abs(home.right - homeNum.right)).toBeLessThan(1);
+        expect(Math.abs(end.right - chevron.right)).toBeLessThan(1);
+        const [inside] = await edges(row(page, 'Nour Salem'));
+        expect(inside.right - chevron.right).toBeLessThan(21); // no empty column at the end
+      }
+      await row(page, 'Nour Salem').click();
+      const fields = await edges(page.locator('.pp-days > .pp-field'));
+      const [days] = await edges(page.locator('.pp-days'));
+      expect(fields).toHaveLength(2);
+      expect(fields[0].top).toBe(fields[1].top);
+      expect(Math.abs(fields[1].right - days.right)).toBeLessThan(1);
+    });
+  }
+
+  test('settings saved with the old sick number load, and a save loses nothing else', async ({ page }) => {
+    let before;
+    const { saves } = await open(page, {
+      workspace: (ws) => {
+        withTeam(ws);
+        before = structuredClone(ws.store.settings);
+        for (const person of Object.values(ws.store.settings.people)) person.sick = 0;
+      },
+    });
+    await row(page, 'Nour Salem').click();
+    await field(page, 'Nour Salem', 'Leave').fill('40');
+    await field(page, 'Nour Salem', 'Leave').press('Enter');
+    await expect(note(page)).toHaveText('Saved');
+    before.people['101'].annual = 40;
+    expect(saves[0].settings).toEqual(before);
   });
 
   test('a new ClickUp person is not in the team, and one who left ClickUp breaks nothing and is kept', async ({ page }) => {
@@ -62,8 +105,8 @@ test.describe('People: the list', () => {
     await expect(rows(page)).toHaveCount(8);
     await expect(row(page, NEWCOMER.name)).toHaveCount(0);
     await row(page, 'Nour Salem').click();
-    await field(page, 'Nour Salem', 'Annual').fill('22');
-    await field(page, 'Nour Salem', 'Annual').press('Enter');
+    await field(page, 'Nour Salem', 'Leave').fill('22');
+    await field(page, 'Nour Salem', 'Leave').press('Enter');
     await expect(note(page)).toHaveText('Saved');
     expect(saves[0].settings.people[LEFT]).toEqual(DEFAULTS);
     expect(saves[0].settings.people[NEWCOMER.id]).toBeUndefined();
@@ -103,39 +146,39 @@ test.describe('People: the editor', () => {
     await row(page, 'Nour Salem').click();
     await expect(page.locator('.pp-ed')).toHaveCount(0);
     await row(page, 'Nour Salem').click();
-    await field(page, 'Nour Salem', 'Sick').fill('9');
+    await field(page, 'Nour Salem', 'Home').fill('9');
     await page.keyboard.press('Escape');
     await expect(page.locator('.pp-ed')).toHaveCount(0);
     await expect(row(page, 'Nour Salem')).toBeFocused();
-    await expect.poll(() => saves.at(-1)?.settings.people['101'].sick).toBe(9);
+    await expect.poll(() => saves.at(-1)?.settings.people['101'].home).toBe(9);
   });
 
   test('saves on leaving a field, on Enter, on choosing a form, and on Done, never while typing', async ({ page }) => {
     const { saves } = await open(page);
     const saved = () => saves.at(-1)?.settings.people['103'];
     await row(page, 'Tessa Holt').click();
-    await field(page, 'Tessa Holt', 'Annual').fill('21');
+    await field(page, 'Tessa Holt', 'Leave').fill('21');
     await page.waitForTimeout(150);
     expect(saves).toHaveLength(0);
-    await field(page, 'Tessa Holt', 'Annual').press('Tab');
+    await field(page, 'Tessa Holt', 'Leave').press('Tab');
     await expect.poll(saved).toMatchObject({ annual: 21 });
-    await field(page, 'Tessa Holt', 'Sick').fill('6');
-    await field(page, 'Tessa Holt', 'Sick').press('Enter');
-    await expect.poll(saved).toMatchObject({ sick: 6 });
-    await expect(field(page, 'Tessa Holt', 'Sick')).toBeFocused();
+    await field(page, 'Tessa Holt', 'Home').fill('6');
+    await field(page, 'Tessa Holt', 'Home').press('Enter');
+    await expect.poll(saved).toMatchObject({ home: 6 });
+    await expect(field(page, 'Tessa Holt', 'Home')).toBeFocused();
     await form(page, 'Tessa Holt').first().click();
     await expect(form(page, 'Tessa Holt').first()).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(saved).toMatchObject({ form: 'f' });
     await field(page, 'Tessa Holt', 'Arabic name').fill(' تيسا ');
     await button(page, 'Done').click();
-    await expect.poll(saved).toEqual({ show: true, nameAr: 'تيسا', form: 'f', annual: 21, sick: 6, home: 2 });
+    await expect.poll(saved).toEqual({ show: true, nameAr: 'تيسا', form: 'f', annual: 21, home: 6 });
     await expect(row(page, 'Tessa Holt')).toContainText('تيسا');
   });
 
   test('the numbers bring up the number keyboard', async ({ page }) => {
     await open(page, { size: PHONE });
     await row(page, 'Nour Salem').click();
-    for (const label of ['Annual', 'Sick', 'Home']) {
+    for (const label of ['Leave', 'Home']) {
       await expect(field(page, 'Nour Salem', label)).toHaveAttribute('inputmode', 'numeric');
     }
     await expect(field(page, 'Nour Salem', 'Home')).toHaveAccessibleDescription('days a month');
@@ -144,7 +187,7 @@ test.describe('People: the editor', () => {
   test('a refused value stays with its reason, is announced, and nothing saves it', async ({ page }) => {
     const { saves } = await open(page);
     await row(page, 'Nour Salem').click();
-    const annual = field(page, 'Nour Salem', 'Annual');
+    const annual = field(page, 'Nour Salem', 'Leave');
     for (const wrong of ['400', '-1', '1.5', 'ten', '']) {
       await annual.fill(wrong);
       await annual.press('Tab');
@@ -172,20 +215,20 @@ test.describe('People: the editor', () => {
     expect(saves).toHaveLength(0);
 
     // Another change goes out without it.
-    await field(page, 'Nour Salem', 'Sick').fill('8');
-    await field(page, 'Nour Salem', 'Sick').press('Enter');
+    await field(page, 'Nour Salem', 'Home').fill('8');
+    await field(page, 'Nour Salem', 'Home').press('Enter');
     await expect.poll(() => saves.length).toBe(1);
-    expect(saves[0].settings.people['101']).toMatchObject({ annual: 21, sick: 8, nameAr: 'نور سالم' });
+    expect(saves[0].settings.people['101']).toMatchObject({ annual: 21, home: 8, nameAr: 'نور سالم' });
   });
 
   for (const size of [WIDE, PHONE]) {
     test(`one press on a button works while a wrong value is being typed, ${size.width}`, async ({ page }) => {
       const { saves } = await open(page, { size });
       await row(page, 'Nour Salem').click();
-      await field(page, 'Nour Salem', 'Annual').fill('400');
+      await field(page, 'Nour Salem', 'Leave').fill('400');
       await form(page, 'Nour Salem').last().click(); // the reason that comes up must not move it away
       await expect(form(page, 'Nour Salem').last()).toHaveAttribute('aria-pressed', 'true');
-      await field(page, 'Nour Salem', 'Annual').fill('500');
+      await field(page, 'Nour Salem', 'Leave').fill('500');
       await button(page, 'Remove from team').click();
       await expect(row(page, 'Nour Salem')).toHaveCount(0);
       await expect.poll(() => saves.at(-1).settings.people['101'].show).toBe(false);
@@ -204,8 +247,8 @@ test.describe('People: the sign that it is saved', () => {
     };
     await row(page, 'Nour Salem').click();
     await expect(sign(page)).toHaveText('');
-    await field(page, 'Nour Salem', 'Annual').fill('24');
-    await field(page, 'Nour Salem', 'Annual').press('Enter');
+    await field(page, 'Nour Salem', 'Leave').fill('24');
+    await field(page, 'Nour Salem', 'Leave').press('Enter');
     await expect(sign(page)).toHaveText('Saving…');
     release();
     await expect(sign(page)).toHaveText('Saved');
@@ -217,8 +260,8 @@ test.describe('People: the sign that it is saved', () => {
     const { next } = await open(page);
     next.answer = () => [502, { code: 'clickup_down' }];
     await row(page, 'Nour Salem').click();
-    await field(page, 'Nour Salem', 'Annual').fill('24');
-    await field(page, 'Nour Salem', 'Annual').press('Enter');
+    await field(page, 'Nour Salem', 'Leave').fill('24');
+    await field(page, 'Nour Salem', 'Leave').press('Enter');
     await expect(page.locator('#save-toast')).toContainText('Not saved');
     await expect(sign(page)).toHaveText('');
     await page.locator('#save-toast').getByRole('button', { name: 'Try again' }).click();
@@ -229,13 +272,13 @@ test.describe('People: the sign that it is saved', () => {
     const { next, workspace } = await open(page);
     await row(page, 'Nour Salem').click();
     workspace.store.version = 6;
-    await field(page, 'Nour Salem', 'Annual').fill('24');
-    await field(page, 'Nour Salem', 'Annual').press('Enter');
+    await field(page, 'Nour Salem', 'Leave').fill('24');
+    await field(page, 'Nour Salem', 'Leave').press('Enter');
     await expect(note(page)).toHaveText('Changed on another device');
     await expect(sign(page)).toHaveText('');
     next.answer = () => [400, { code: 'bad_request', errors: [] }];
-    await field(page, 'Nour Salem', 'Annual').fill('25');
-    await field(page, 'Nour Salem', 'Annual').press('Enter');
+    await field(page, 'Nour Salem', 'Leave').fill('25');
+    await field(page, 'Nour Salem', 'Leave').press('Enter');
     await expect(note(page)).toHaveText('Not saved');
     await expect(sign(page)).toHaveText('');
     await page.fill('#n-keep', '4');
@@ -247,11 +290,11 @@ test.describe('People: the sign that it is saved', () => {
   test('a refused value takes it away', async ({ page }) => {
     await open(page);
     await row(page, 'Nour Salem').click();
-    await field(page, 'Nour Salem', 'Annual').fill('24');
-    await field(page, 'Nour Salem', 'Annual').press('Tab');
+    await field(page, 'Nour Salem', 'Leave').fill('24');
+    await field(page, 'Nour Salem', 'Leave').press('Tab');
     await expect(sign(page)).toHaveText('Saved');
-    await field(page, 'Nour Salem', 'Sick').fill('999');
-    await field(page, 'Nour Salem', 'Sick').press('Tab');
+    await field(page, 'Nour Salem', 'Home').fill('999');
+    await field(page, 'Nour Salem', 'Home').press('Tab');
     await expect(sign(page)).toHaveText('');
   });
 });
@@ -404,11 +447,11 @@ test.describe('People: removing', () => {
     await expect(row(page, 'Mina Porter')).toBeFocused();
     await expect(toast(page)).toContainText('Removed Felix Grant');
     await expect(page.locator('#toasts[aria-live=polite] > #pp-toast')).toHaveCount(1);
-    await expect.poll(() => saves.at(-1)?.settings.people['106']).toEqual({ show: false, nameAr: 'فيلكس', form: 'm', annual: 21, sick: 7, home: 0 });
+    await expect.poll(() => saves.at(-1)?.settings.people['106']).toEqual({ show: false, nameAr: 'فيلكس', form: 'm', annual: 21, home: 0 });
 
     await row(page, 'Nour Salem').press('Enter');
-    await field(page, 'Nour Salem', 'Annual').fill('25');
-    await field(page, 'Nour Salem', 'Annual').press('Enter');
+    await field(page, 'Nour Salem', 'Leave').fill('25');
+    await field(page, 'Nour Salem', 'Leave').press('Enter');
     await page.fill('#n-keep', '4');
     await toast(page).getByRole('button', { name: 'Undo' }).click();
     await expect(toast(page)).toHaveCount(0);
@@ -421,7 +464,7 @@ test.describe('People: removing', () => {
   test('a number typed just before removing is kept', async ({ page }) => {
     const { saves } = await open(page);
     await row(page, 'Nour Salem').click();
-    await field(page, 'Nour Salem', 'Annual').fill('25');
+    await field(page, 'Nour Salem', 'Leave').fill('25');
     await button(page, 'Remove from team').click();
     await expect.poll(() => saves.at(-1)?.settings.people['101']).toMatchObject({ show: false, annual: 25 });
   });
@@ -547,13 +590,13 @@ test.describe('People: every state fits and can be seen, dark and light', () => 
   const STATES = {
     'a wrong value': async (page) => {
       await row(page, 'Tessa Holt').click();
-      await field(page, 'Tessa Holt', 'Annual').fill('400');
-      await field(page, 'Tessa Holt', 'Annual').press('Tab');
+      await field(page, 'Tessa Holt', 'Leave').fill('400');
+      await field(page, 'Tessa Holt', 'Leave').press('Tab');
     },
     saved: async (page) => {
       await row(page, 'Nour Salem').click();
-      await field(page, 'Nour Salem', 'Annual').fill('365');
-      await field(page, 'Nour Salem', 'Annual').press('Enter');
+      await field(page, 'Nour Salem', 'Leave').fill('365');
+      await field(page, 'Nour Salem', 'Leave').press('Enter');
       await expect(sign(page)).toHaveText('Saved');
       await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 500); // so that the sign stays
     },

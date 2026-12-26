@@ -11,9 +11,9 @@
  *     othersOff: [{ user, days: [Day] }],              // approved leave of others on the same days
  *     alsoAsked: [user],                               // others whose waiting request touches the same days
  *     crowd: { people, day, allDays, waiting } | null, // fullest working day if everything that waits is approved
- *     before: number,                                  // days left now, of the same kind and year as `after`
- *     after: { kind: 'annual' | 'sick', left },
- *     lost: number | null,                             // days lost on 31 December now; null unless annual and this year
+ *     before: number,                                  // days left now, in the same year as `after`
+ *     after: { left },
+ *     lost: number | null,                             // days lost on 31 December now; null unless this year
  *     saves: number | null,                            // how many of them approving saves
  *     dueBooks: Task[] | null,
  *     alreadyLogged: boolean,                          // the lead already logged every working day of it
@@ -21,7 +21,8 @@
  *   broken: [Leave],                                   // waiting requests with a problem; in no number
  *   calendar,                                          // leaveCalendar for 28 days from this week's Sunday
  *   dueWhileAway: [{ leave, task }],                   // open books due inside approved leave that is not over
- *   balances: [{ user, annual, booked, sick, home, loses }], // most lost first; booked = part of annual.used after today
+ *   balances: [{ user, annual, booked, sick, home, loses }], // most lost first; booked = part of annual.used after today,
+ *                                                      // sick.used = part of annual.used that is Sick, booked or not
  * }
  *
  * Only people shown in settings. Every part is null while members, leave or the store never loaded;
@@ -139,8 +140,8 @@ function toRequest(leave, { leaves, live, books, today, s }) {
   const after = balanceAfter(leave, leaves, today, s);
   // The balance of the year the leave starts in, the same year balanceAfter counts.
   const now = balance(leave.user, leaves, leave.from, s);
-  const before = now[after.kind].left;
-  const countsThisYear = after.kind === 'annual' && leave.from.slice(0, 4) === today.slice(0, 4);
+  const before = now.annual.left;
+  const countsThisYear = leave.from.slice(0, 4) === today.slice(0, 4);
   const touching = live.filter(
     (l) => l.state === 'waiting' && l.user !== leave.user && l.from <= leave.to && l.to >= leave.from,
   );
@@ -161,8 +162,8 @@ function toRequest(leave, { leaves, live, books, today, s }) {
 
 function toBalance(user, leaves, today, s) {
   const { annual, sick, home, loses } = balance(user, leaves, today, s);
-  const booked = [...leaveDaysOf(user, leaves, s)].filter(
-    ([day, kind]) => kind === 'annual' && day > today && day.slice(0, 4) === today.slice(0, 4),
+  const booked = [...leaveDaysOf(user, leaves, s).keys()].filter(
+    (day) => day > today && day.slice(0, 4) === today.slice(0, 4),
   ).length;
   return { user, annual, booked, sick, home, loses };
 }
