@@ -44,6 +44,12 @@ function parseRetryAfter(res, body) {
   return null;
 }
 
+/** How long ago the server asked ClickUp for this answer, in ms. */
+function ageOf(res) {
+  const age = Number(res.headers?.get?.('x-read-age'));
+  return Number.isFinite(age) && age >= 0 ? age : 0;
+}
+
 function buildReadUrl(source, params) {
   const base = `/api/read/${encodeURIComponent(String(source))}`;
   if (!params || typeof params !== 'object') return base;
@@ -95,7 +101,7 @@ function readJsonWithSignal(res, signal) {
 }
 
 export function createApi(fetchFn = (...args) => globalThis.fetch(...args), { timeoutMs = DEFAULT_TIMEOUT_MS, writeTimeoutMs = WRITE_TIMEOUT_MS } = {}) {
-  async function request(url, init = {}, limitMs = timeoutMs) {
+  async function request(url, init = {}, { limitMs = timeoutMs, onResponse } = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), limitMs);
     try {
@@ -130,7 +136,9 @@ export function createApi(fetchFn = (...args) => globalThis.fetch(...args), { ti
       }
 
       try {
-        return await readJsonWithSignal(res, controller.signal);
+        const answer = await readJsonWithSignal(res, controller.signal);
+        onResponse?.(res);
+        return answer;
       } catch (err) {
         if (err instanceof ApiError) throw err;
         throw new ApiError('clickup_down', { status: res.status });
@@ -141,8 +149,9 @@ export function createApi(fetchFn = (...args) => globalThis.fetch(...args), { ti
   }
 
   return {
-    read(source, params) {
-      return request(buildReadUrl(source, params), { method: 'GET' });
+    /** `onAge` hears how old the answer is, in ms, before it is given. */
+    read(source, params, { onAge } = {}) {
+      return request(buildReadUrl(source, params), { method: 'GET' }, { onResponse: (res) => onAge?.(ageOf(res)) });
     },
     store() {
       return request('/api/store', { method: 'GET' });
@@ -156,12 +165,12 @@ export function createApi(fetchFn = (...args) => globalThis.fetch(...args), { ti
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-      }, writeTimeoutMs);
+      }, { limitMs: writeTimeoutMs });
     },
   };
 }
 
 export const api = createApi();
-export const read = (source, params) => api.read(source, params);
+export const read = (source, params, opts) => api.read(source, params, opts);
 export const store = () => api.store();
 export const send = (route, body, opts) => api.send(route, body, opts);

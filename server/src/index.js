@@ -1,8 +1,8 @@
 /** The Lighthouse Worker. Only signing in and out work without a session: every other request is checked first. */
 
 import { fail, guardWrite, json } from './guard.js';
-import { askLive } from './live.js';
-import { failFor, readSource, storeForPage } from './read.js';
+import { askLive, askRead } from './live.js';
+import { failFor, storeForPage } from './read.js';
 import { runScheduled } from './record.js';
 import { postSkip, sendRuleMessage } from './rules.js';
 import { putSettings } from './settings.js';
@@ -39,7 +39,7 @@ async function handle(request, env) {
   } else if (pathname === '/api/store') {
     return storeForPage(env, Date.now());
   } else if (pathname.startsWith(READ)) {
-    return readSource(env, Date.now(), pathname.slice(READ.length), searchParams);
+    return askRead(env, Date.now(), pathname.slice(READ.length), searchParams);
   }
   const route = ROUTES[called];
   return route ? route(request, env, Date.now()) : fail('not_found');

@@ -950,19 +950,22 @@ describe('after the reviews', () => {
   });
 
   it('what was noted while the device clock was an hour ahead comes down to now', async () => {
-    let release;
+    let gate = null; // the store tells the server's time as well, so it waits
     const page = open({
-      handlers: { tasks: ({ key }) => (key === 'covers' ? new Promise((resolve) => { release = () => resolve({ tasks: [], last_page: true }); }) : { tasks: [], last_page: true }) },
+      handlers: { store: async () => { await gate; return { ...structuredClone(page.storeData), now: page.clock.now() + page.server.skew }; } },
     });
     const { clock, server, emitted, snap, sources } = page;
     await clock.flush();
     move(page, HOUR);
-    release();
+    let release;
+    gate = new Promise((resolve) => { release = resolve; });
+    expect(sources.readOlder()).toBe(true); // begins while the clock is ahead
     await clock.flush();
-    expect(emitted.some(({ status }) => status.services.at === START + HOUR)).toBe(true);
+    expect(emitted.some(({ status }) => status.older.at === START + HOUR)).toBe(true);
+    release();
     await clock.advance(6000);
-    expect(snap().status.services.at).toBeLessThanOrEqual(clock.now() + server.skew);
-    expect(snap().status.services.at).toBeGreaterThanOrEqual(START);
+    expect(snap().status.older.at).toBeLessThanOrEqual(clock.now() + server.skew);
+    expect(snap().status.older.at).toBeGreaterThanOrEqual(START);
     sources.stop();
   });
 

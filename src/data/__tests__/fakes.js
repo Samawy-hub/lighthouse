@@ -268,9 +268,9 @@ export function makeHub({ handlers, users, now }) {
 
 /**
  * The page's side of the server. `now` is the server's clock. `handlers[source]` answers one read in another way, and
- * `handlers.live(since)` the whole live route.
+ * `handlers.live(since)` the whole live route. `ageOf(source, params)` is how old the answer of a read is, in ms; undefined = it does not say.
  */
-export function makeStubApi({ storeData, membersData, handlers = {}, now = () => START } = {}) {
+export function makeStubApi({ storeData, membersData, handlers = {}, now = () => START, ageOf = () => 0 } = {}) {
   const calls = [];
   let inFlight = 0;
   let maxInFlight = 0;
@@ -288,6 +288,25 @@ export function makeStubApi({ storeData, membersData, handlers = {}, now = () =>
     }
   }
 
+  function answerOf(source, params) {
+    if (handlers[source]) return handlers[source](params);
+    if (source === 'members') return structuredClone(membersData);
+    if (source === 'entries') return { data: [] };
+    if (source === 'list') {
+      return {
+        statuses: [
+          { status: 'in progress', color: '#3b82f6', type: 'custom' },
+          { status: 'qc', color: '#a855f7', type: 'done' },
+          { status: 'backlog', color: '#9ca3af', type: 'open' },
+          { status: 'complete', color: '#22c55e', type: 'closed' },
+        ],
+      };
+    }
+    if (source === 'tasks' || source === 'changes') return { tasks: [], last_page: true };
+    if (source === 'since') return {};
+    throw new Error(`Unexpected source: ${source}`);
+  }
+
   return {
     calls,
     /** Of the reads that share the pool; the live route is not one of them. */
@@ -301,27 +320,18 @@ export function makeStubApi({ storeData, membersData, handlers = {}, now = () =>
     },
     async store() {
       calls.push({ source: 'store', params: {}, clickup: false });
-      return track(async () => (handlers.store ? handlers.store() : { ...structuredClone(storeData), now: now() }));
+      return track(async () => {
+        const answer = await (handlers.store ? handlers.store() : { ...structuredClone(storeData), now: now() });
+        return answer; // as many steps as a read, so that the two come in the order they went
+      });
     },
-    async read(source, params = {}) {
+    async read(source, params = {}, { onAge } = {}) {
       calls.push({ source, params: structuredClone(params), clickup: true });
       return track(async () => {
-        if (handlers[source]) return handlers[source](params);
-        if (source === 'members') return structuredClone(membersData);
-        if (source === 'entries') return { data: [] };
-        if (source === 'list') {
-          return {
-            statuses: [
-              { status: 'in progress', color: '#3b82f6', type: 'custom' },
-              { status: 'qc', color: '#a855f7', type: 'done' },
-              { status: 'backlog', color: '#9ca3af', type: 'open' },
-              { status: 'complete', color: '#22c55e', type: 'closed' },
-            ],
-          };
-        }
-        if (source === 'tasks' || source === 'changes') return { tasks: [], last_page: true };
-        if (source === 'since') return {};
-        throw new Error(`Unexpected source: ${source}`);
+        const age = ageOf(source, params);
+        const answer = await answerOf(source, params);
+        if (age !== undefined) onAge?.(age);
+        return answer;
       });
     },
   };

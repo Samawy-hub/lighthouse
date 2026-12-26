@@ -184,13 +184,17 @@ function passOn(res) {
   });
 }
 
-/** `search` is the URLSearchParams of the page's request. Throws ClickUpError. */
-export async function readSource(env, now, name, search) {
-  if (!Object.hasOwn(SOURCES, name)) return fail('not_found');
+/** What a page's question asks ClickUp: {request, config}, or {refusal}. `search` is its URLSearchParams. */
+export function checkRead(env, now, name, search) {
+  if (!Object.hasOwn(SOURCES, name)) return { refusal: fail('not_found') };
   const config = readConfig(env);
   const params = takeParams(search, SOURCES[name]);
   const request = params && requestFor(name, params, config, now);
-  if (!request) return fail('bad_request');
+  return request ? { request, config } : { refusal: fail('bad_request') };
+}
+
+/** Throws ClickUpError. */
+export async function sendRead(env, { request, config }) {
   const res = await clickup(env, 'GET', request.path, { query: request.query });
   return request.answer ? json(200, await request.answer(res, config)) : passOn(res);
 }

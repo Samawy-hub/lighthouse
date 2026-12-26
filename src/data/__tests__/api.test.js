@@ -56,6 +56,16 @@ describe('api', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it('tells the age of a read; a missing or senseless one is 0', async () => {
+    const ages = [];
+    for (const [text, age] of [['240000', 240_000], ['0', 0], [undefined, 0], ['', 0], ['old', 0], ['-5', 0], ['Infinity', 0], ['NaN', 0]]) {
+      const api = createApi(async () => makeResponse({ body: { tasks: [] }, headers: text === undefined ? {} : { 'X-Read-Age': text } }));
+      expect(await api.read('tasks', { key: 'covers', page: 0 }, { onAge: (ms) => ages.push(ms) })).toEqual({ tasks: [] });
+      expect(ages.pop(), text).toBe(age);
+      expect(await api.read('members')).toEqual({ tasks: [] });
+    }
+  });
+
   it('asks the live route, with the version when there is one', async () => {
     const fetchMock = vi.fn(async () => makeResponse({ body: { version: 'abcdef012345.7' } }));
     const api = createApi(fetchMock);

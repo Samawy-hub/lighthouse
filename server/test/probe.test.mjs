@@ -8,7 +8,7 @@ import {
   COMMANDS, GAP_MS, createLeaveRequest, makeAsk, makeSend, messageRequest, ownChatRequest, readPrivateConfig,
   resultLine, statusRequest, Stop, supervisorRequest,
 } from '../scripts/probe.mjs';
-import { readSource } from '../src/read.js';
+import { checkRead, sendRead } from '../src/read.js';
 
 const KEY = 'pk_test_invented';
 const NAME = 'Nour Invented';
@@ -413,7 +413,7 @@ test('fresh: asks exactly as the changes source does', async () => {
   const env = { CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG) };
   sent = [];
   stubFetch(() => ({ tasks: [] }));
-  await readSource(env, Number(since), 'changes', new URLSearchParams({ since, page: '0' }));
+  await sendRead(env, checkRead(env, Number(since), 'changes', new URLSearchParams({ since, page: '0' })));
   const sorted = (url) => [url.origin + url.pathname, ...[...url.searchParams].map(String).sort()];
   assert.deepEqual(sorted(asProbe), sorted(sent[0].url));
 });
