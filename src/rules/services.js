@@ -59,6 +59,9 @@ export function serviceStage(task) {
   return WORK_FALLBACK_STATUSES.has(status) ? 'work' : 'none';
 }
 
+/** Whether it waits for us to send it or to answer the client. */
+export const isOurTurn = (task) => ['send', 'reply'].includes(serviceStage(task));
+
 export function cleanTitle(text) {
   return cleanMarksAndSpaces(text).replace(SERVICE_PREFIX_RE, '').trim();
 }

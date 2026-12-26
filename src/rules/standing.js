@@ -40,6 +40,12 @@ export function trialDayFor(rule, now, s) {
   return nearestDay(today, 1, (day) => runsOn(rule, day, s));
 }
 
+/** The trial day in place of one that passed without a trial: today counts until the rule's time is over. */
+export function nextTrialDay(rule, now, s) {
+  const today = cairoDay(now);
+  return ruleDue(rule, now, s, today) === 'due' ? today : trialDayFor(rule, now, s);
+}
+
 /** The messages that reached the person, or may have. The reminder is the owner's own, and counts for nobody. */
 export function messagesTo(user, writes) {
   return writes.filter((write) => write.kind === 'message' && write.user === user && write.rule !== 'reminder'

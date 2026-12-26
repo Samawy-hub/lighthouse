@@ -5,7 +5,7 @@
  * result. `after.next` is an action that goes by itself, at once, when the server said yes to this one.
  * An item is an action with {id, state, owner, beat}: `waiting`, `calling`, or `unsent` when its page was closed or it
  * stood still for too long.
- * `began` is when its first request went.
+ * `began` is when its first request went. It stays `calling`, and is asked about again, until the server knows how it ended.
  * A result is an item whose state is `sent`, `failed` or `unknown`, with {at, code, why, link, days}. `why` comes with a refused rule message.
  */
 
@@ -20,25 +20,33 @@ const LEAST_MS = 900; // what is left after a pause is never shorter
 const LATE_MS = 30_000; // a page that slept past its time by more than this does not send any more
 const HELD_MS = 2 * 60_000; // nor does an action that stood still for longer than this
 const ASK_AGAIN_MS = 2 * 60_000; // later, nobody expects the message to go out
+const ASK_EVERY_MS = 3000;
 const BEAT_MS = 1000;
 const GONE_MS = 3000; // a page that has not said it is open for this long is closed
 
-const RESULT_STATES = ['sent', 'failed', 'unknown'];
-// With these the request may have arrived. Every other code means the server refused it before writing.
-const UNCLEAR_CODES = ['offline', 'clickup_down'];
+const ANSWER_STATES = ['sent', 'failed', 'unknown', 'pending'];
 
 const isSaved = (item) => typeof item?.id === 'string' && typeof item.route === 'string' && Boolean(item.body);
 
 const isSame = (a, b) => a.kind === b.kind && a.route === b.route && JSON.stringify(a.body) === JSON.stringify(b.body);
 
-function readAnswer(answer) {
-  if (RESULT_STATES.includes(answer?.state)) return answer;
-  return { state: 'unknown', code: 'clickup_down' };
+/** `isUnsaved`: the server failed before it saved this write. On a repeat, the first request may still go. */
+function readAnswer(answer, isRepeat) {
+  if (!ANSWER_STATES.includes(answer?.state)) return { state: 'unknown', code: 'clickup_down' };
+  return answer.isUnsaved && isRepeat ? { ...answer, state: 'unknown' } : answer;
 }
 
-function readError(error) {
+/**
+ * `offline`: no answer came, so it is asked about again. `clickup_down`: the request may have arrived.
+ * Every other code means the server refused it before writing. But a refused repeat says nothing about the first request, which
+ * may still be on its way. Only `today` does: another message counts, so the first one is refused as well.
+ */
+function readError(error, isRepeat) {
   const code = error?.code ?? 'clickup_down';
-  return { state: UNCLEAR_CODES.includes(code) ? 'unknown' : 'failed', code, why: error?.body?.error?.why };
+  const why = error?.body?.error?.why;
+  if (code === 'offline') return { state: 'pending', code };
+  const isUnclear = code === 'clickup_down' || (isRepeat && why !== 'today');
+  return { state: isUnclear ? 'unknown' : 'failed', code, why };
 }
 
 /**
@@ -112,19 +120,48 @@ export function createOutbox({ send, storage, now, serverNow = now, setTimer, cl
     mine.set(item.id, entry);
     beat();
     changed();
+    const isRepeat = item.began != null;
     let answer;
     try {
-      answer = readAnswer(await send(item.route, { ...item.body, id: item.id }));
+      answer = readAnswer(await send(item.route, { ...item.body, id: item.id }), isRepeat);
     } catch (error) {
-      answer = readError(error);
+      answer = readError(error, isRepeat);
     }
-    const isGone = isTakenOver(entry);
+    if (answer.state === 'pending') setTimer(() => askAgain(entry, answer.code), ASK_EVERY_MS);
+    else finish(entry, answer);
+  }
+
+  /**
+   * With the same ID, so it can't go twice. One that never arrived goes now, which is right only while it is recent. Without a
+   * `code` the server itself said "pending": it has the write, and ends that after a minute.
+   */
+  function askAgain(entry, code) {
+    const { item } = entry;
+    if (isTakenOver(entry)) drop(item.id);
+    else if (!code || isRecent(item)) call(item);
+    else finish(entry, { state: 'unknown', code, at: beganAt(item) });
+  }
+
+  /** Whoever has the item now tells how it ended. */
+  function drop(id) {
+    mine.delete(id);
+    changed();
+  }
+
+  function finish(entry, answer) {
+    const { item } = entry;
+    if (isTakenOver(entry)) {
+      drop(item.id);
+      return;
+    }
     mine.delete(item.id);
-    if (!isGone) forget(item.id);
-    const { state, code = null, why = null, link = null, days = null, at = serverNow() } = answer;
-    results = [...results, { ...calling, state, code, why, link, days, at }];
+    forget(item.id);
+    const { state, code = null, why = null, link = null, days = null, trial = false, at = serverNow() } = answer;
+    // The page may still think that the trial was another day.
+    const after = trial ? { ...item.after, trial } : item.after;
+    results = [...results, { ...item, after, state, code, why, link, days, at }];
     const next = item.after?.next;
-    if (next && state === 'sent' && !isGone) call(next);
+    if (next && state === 'sent') call(next);
     else changed();
   }
 
@@ -151,12 +188,8 @@ export function createOutbox({ send, storage, now, serverNow = now, setTimer, cl
 
   function leave(id) {
     const entry = mine.get(id);
-    if (isTakenOver(entry)) {
-      mine.delete(id);
-      changed();
-      return;
-    }
-    call(entry.item);
+    if (isTakenOver(entry)) drop(id);
+    else call(entry.item);
   }
 
   function run(entry) {
@@ -176,6 +209,9 @@ export function createOutbox({ send, storage, now, serverNow = now, setTimer, cl
   /** A time that is missing or in the future tells nothing, so it is not recent. */
   const isRecent = ({ began }) => now() >= began && now() - began < ASK_AGAIN_MS;
 
+  /** By the server's clock, for a result that nobody answered. */
+  const beganAt = ({ began }) => serverNow() - (now() - (began ?? now()));
+
   /** What closed pages left behind. The items of a page that is still open are looked at again later. */
   function lookBehind() {
     let isAnotherOpen = false;
@@ -186,8 +222,7 @@ export function createOutbox({ send, storage, now, serverNow = now, setTimer, cl
       else if (item.state === 'calling' && isRecent(item)) call(item);
       else if (item.state === 'calling') {
         forget(item.id);
-        const at = serverNow() - (now() - (item.began ?? now()));
-        results = [...results, { ...item, state: 'unknown', code: null, link: null, at }];
+        results = [...results, { ...item, state: 'unknown', code: null, link: null, at: beganAt(item) }];
       } else save({ ...item, state: 'unsent' });
     }
     if (isAnotherOpen) setTimer(lookBehind, GONE_MS);

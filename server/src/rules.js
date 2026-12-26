@@ -6,17 +6,19 @@
 import { toEntry, toLeave } from '../../src/data/normalize.js';
 import { overlapping } from '../../src/rules/leave.js';
 import { messageFor } from '../../src/rules/messages.js';
-import { serviceStage } from '../../src/rules/services.js';
-import { mayWrite, messagesTo, ruleDue, ruleSubject, ruleWriteId } from '../../src/rules/standing.js';
+import { isOurTurn } from '../../src/rules/services.js';
+import { mayWrite, messagesTo, nextTrialDay, ruleDue, ruleSubject, ruleWriteId } from '../../src/rules/standing.js';
 import { addDays, cairoDay, dayStart, weekStart } from '../../src/rules/time.js';
 import { clickup, ClickUpError } from './clickup.js';
 import { listsOfKind, readConfig } from './config.js';
 import { fail, json } from './guard.js';
 import { parsed, settingsFor } from './read.js';
-import { finishRule, latestActions, readChecked, readRuleState, saveCheck, saveSkip } from './store.js';
 import {
-  codeOf, countRequest, isMessageText, isOneDay, isOneUser, isRule, isShown, MAX_REQUESTS, PERSON_RULES, readAllTasks, readBody,
-  readLeaves, readMembers, respond, sendMessage, settingsNow,
+  findPress, finishRule, moveTrial, pastTrials, readChecked, readRuleState, saveCheck, saveSkip, waitingActions,
+} from './store.js';
+import {
+  codeOf, countRequest, isMessageText, isOneDay, isOneUser, isPageId, isRule, isShown, MAX_REQUESTS, PERSON_RULES, readAllTasks,
+  readBody, readLeaves, readMembers, repeated, respond, sendMessage, settingsNow,
 } from './writes.js';
 
 const SERVER_RULES = ['seen', 'unexplained', 'reminder']; // the others need the books and hours the page holds
@@ -36,6 +38,25 @@ export function isServerDue(rule, now, settings, trials) {
   if (!SERVER_RULES.includes(rule)) return false;
   if (rule !== 'reminder' && settings.rules[rule].mode !== 'auto') return false;
   return ruleDue(rule, now, settings, trialDayOf(rule, trials)) === 'due';
+}
+
+/**
+ * The trial day of a rule that sends by itself moves on until its trial happened: before that it must not reach a member. The
+ * server's rules had it when they finished that day. Those of the page had it when the lead got a message: nobody else knows
+ * whether a page was open.
+ */
+export async function settleTrials(env, now) {
+  const hasHappened = ({ rule, day, lastOk, wasSent }) => (SERVER_RULES.includes(rule)
+    ? lastOk !== null && cairoDay(lastOk) >= day
+    : wasSent === 1);
+  const missed = (await pastTrials(env.DB, cairoDay(now))).filter((trial) => trial.rule !== 'reminder' && !hasHappened(trial));
+  if (!missed.length) return;
+  const settings = await settingsNow(env, readConfig(env));
+  for (const { rule, day } of missed) {
+    const { on, mode } = settings.rules[rule];
+    const next = settings.rules.on && on && mode === 'auto' ? nextTrialDay(rule, now, settings) : null;
+    if (next) await moveTrial(env.DB, { rule, from: day, to: next });
+  }
 }
 
 /** {settings, version, trials, writes, skips, dismissed}: what the store says now about these people. */
@@ -113,18 +134,24 @@ async function isNeeded(env, now, config, run, { rule, user, day }) {
   return !(await isAway(env, config, run, user, day, cairoDay(now)));
 }
 
-/** Throws when the message did not go, but may at the next run. Any other answer is final, also when nobody knows. */
-function assertFinal({ state, code }) {
+/**
+ * Throws when the message did not go, but may at the next run. False while another run is still sending it. Any other answer
+ * is final, also when nobody knows.
+ */
+function isFinal({ state, code }) {
   if (state === 'failed' && PASSING.includes(code)) throw new ClickUpError(code);
+  return state !== 'pending';
 }
 
+const trialId = (id) => `trial-${id}`;
+
 /** Sends to the member, or on the trial day to the owner with the member's name on top. */
-function deliver(env, now, run, { rule, user, subject, text, member, isTrial }) {
+function deliver(env, now, run, { rule, user, subject, text, member, isTrial, press = null }) {
   const day = cairoDay(now);
   const id = ruleWriteId(rule, user, day, subject);
-  const about = { user, rule: { name: rule, day, subject }, member, run };
+  const about = { user, rule: { name: rule, day, subject }, press, member, run };
   if (!isTrial) return sendMessage(env, now, { ...about, id, text });
-  return sendMessage(env, now, { ...about, id: `trial-${id}`, text: `${member.username.trim()}\n${text}`, toSelf: true });
+  return sendMessage(env, now, { ...about, id: trialId(id), text: `${member.username.trim()}\n${text}`, toSelf: true });
 }
 
 const hasFullName = (member) => typeof member.username === 'string' && member.username.trim() !== '';
@@ -139,7 +166,7 @@ function textFor(rule, user, subject, now, { settings, writes }) {
 }
 
 /** True when the person is decided for today, false when the next run must look again, as after an error. */
-async function checkPerson(env, now, config, run, { rule, user, subject, member }) {
+async function checkPerson(env, now, config, run, { rule, user, subject, member, clock }) {
   if (!member) return true;
   if (!(await isNeeded(env, now, config, run, { rule, user, day: subject }))) return true;
 
@@ -153,12 +180,11 @@ async function checkPerson(env, now, config, run, { rule, user, subject, member 
   const isTrial = trialDayOf(rule, state.trials) === cairoDay(now);
   if (isTrial && !hasFullName(member)) throw unclear();
   if (MAX_REQUESTS - run.requests < MESSAGE_REQUESTS) return false;
-  assertFinal(await deliver(env, now, run, { rule, user, subject, text, member, isTrial }));
-  return true;
+  return isFinal(await deliver(env, clock(), run, { rule, user, subject, text, member, isTrial }));
 }
 
 /** True when nobody is left to decide about today. Throws when it went wrong for someone, after trying the others if they may go well. */
-async function checkPeople(env, now, config, run, { rule, settings, version }) {
+async function checkPeople(env, now, config, run, { rule, settings, version, clock }) {
   const today = cairoDay(now);
   const subject = ruleSubject(rule, today, settings);
   if (!subject) return true;
@@ -184,7 +210,7 @@ async function checkPeople(env, now, config, run, { rule, settings, version }) {
     }
     const member = members.find(({ id }) => String(id) === user);
     try {
-      const isDecided = await checkPerson(env, now, config, run, { rule, user, subject, member });
+      const isDecided = await checkPerson(env, now, config, run, { rule, user, subject, member, clock });
       if (isDecided) await saveCheck(env.DB, { rule, day: today, user, version });
       else isDone = false;
     } catch (error) {
@@ -208,16 +234,17 @@ async function countWaiting(env, config, run, settings) {
   return count;
 }
 
-async function remind(env, now, config, run, settings) {
+/** False when another run is still sending it. */
+async function remind(env, now, config, run, { settings, clock }) {
   const requests = await countWaiting(env, config, run, settings);
-  const actions = (await latestActions(env.DB)).filter((row) => !settings.hiddenLists.includes(row.list_key));
-  const stages = actions.map(({ action }) => serviceStage({ action }));
-  const services = stages.filter((stage) => stage === 'send' || stage === 'reply').length; // our turn
-  if (!requests && !services) return;
+  // As on the page: the history also holds lists that are no longer in the config.
+  const lists = listsOfKind(config, 'services').map(({ key }) => key).filter((key) => !settings.hiddenLists.includes(key));
+  const services = (await waitingActions(env.DB)).filter((row) => lists.includes(row.list_key) && isOurTurn(row)).length;
+  if (!requests && !services) return true;
   const { text, complete } = messageFor('reminder', null, { requests, services }, now, settings);
-  if (!complete) return;
+  if (!complete) return true;
   const today = cairoDay(now);
-  assertFinal(await sendMessage(env, now, {
+  return isFinal(await sendMessage(env, clock(), {
     id: ruleWriteId('reminder', config.owner, today, today),
     user: config.owner,
     text,
@@ -235,8 +262,13 @@ export async function runRule(env, now, rule, run = { requests: 0 }) {
   const config = readConfig(env);
   const { settings, version, trials } = await stateOf(env, now, config, []);
   if (!isServerDue(rule, now, settings, trials)) return;
-  if (rule === 'reminder') await remind(env, now, config, run, settings);
-  else if (!(await checkPeople(env, now, config, run, { rule, settings, version }))) return;
+  // A write is saved with the time it is then: the reads before it may take minutes.
+  const began = Date.now();
+  const clock = () => now + Date.now() - began;
+  const isDone = rule === 'reminder'
+    ? await remind(env, now, config, run, { settings, clock })
+    : await checkPeople(env, now, config, run, { rule, settings, version, clock });
+  if (!isDone) return;
   await finishRule(env.DB, { job: ruleJob(rule), now, keepFrom: addDays(cairoDay(now), -KEEP_CHECKS_DAYS), version });
 }
 
@@ -254,19 +286,20 @@ function whyRefused(state, { rule, user, now, subject }) {
   return due === 'missed' && state.settings.rules[rule].mode === 'auto' ? 'missed' : null;
 }
 
-/** POST /api/message with a `rule`. The ID, the limits and the trial are the server's, whatever the page says. */
-export async function sendRuleMessage(env, now, { user, text, rule }) {
-  if (!isRule(rule) || !PERSON_RULES.includes(rule.name) || !isOneUser(user) || !isMessageText(text)) return fail('bad_request');
+/** For a message that failed before it was saved: an earlier request of the same press may still send it. */
+const unsaved = (code, at) => json(200, { state: 'failed', code, isUnsaved: true, at });
+
+/** {no}, the answer when this message must not go, or {member, isTrial, at}. `at` is the time of the last look. */
+async function judge(env, now, config, run, { user, rule }) {
   const { name, day, subject } = rule;
   const today = cairoDay(now);
-  const config = readConfig(env);
-  const about = { rule: name, user, now, subject };
-  const before = await stateOf(env, now, config, [user]);
-  if (day !== today || subject !== ruleSubject(name, today, before.settings)) return refuse('day');
-  const early = whyRefused(before, about);
-  if (early) return refuse(early);
+  const refusalAt = (state, time) => {
+    if (day !== cairoDay(time) || subject !== ruleSubject(name, day, state.settings)) return 'day';
+    return whyRefused(state, { rule: name, user, now: time, subject });
+  };
+  const early = refusalAt(await stateOf(env, now, config, [user]), now);
+  if (early) return { no: refuse(early) };
 
-  const run = { requests: 0 };
   let member;
   try {
     member = (await readMembers(env, config, run)).find(({ id }) => String(id) === user);
@@ -274,20 +307,46 @@ export async function sendRuleMessage(env, now, { user, text, rule }) {
       const isWanted = SERVER_RULES.includes(name)
         ? await isNeeded(env, now, config, run, { rule: name, user, day: subject })
         : !(await isAway(env, config, run, user, today, today));
-      if (!isWanted) return refuse('not_needed');
+      if (!isWanted) return { no: refuse('not_needed') };
     }
   } catch (error) {
     if (!(error instanceof ClickUpError)) throw error;
-    return json(200, { state: 'failed', code: codeOf(error), at: now });
+    return { no: unsaved(codeOf(error), now) };
   }
-  if (!member) return json(200, { state: 'failed', code: 'not_monitored', at: now });
+  if (!member) return { no: unsaved('not_monitored', now) };
 
-  const state = await stateOf(env, now, config, [user]);
-  const late = whyRefused(state, about);
-  if (late) return refuse(late);
-  const isTrial = trialDayOf(name, state.trials) === today;
-  if (isTrial && !hasFullName(member)) return json(200, { state: 'failed', code: 'refused', at: now });
-  const result = await deliver(env, now, run, { rule: name, user, subject, text, member, isTrial });
+  // The reads may take most of a minute, in which the rule's time or the day may end.
+  const at = Date.now();
+  const state = await stateOf(env, at, config, [user]);
+  const late = refusalAt(state, at);
+  if (late) return { no: refuse(late) };
+  const isTrial = trialDayOf(name, state.trials) === day;
+  if (isTrial && !hasFullName(member)) return { no: unsaved('refused', at) };
+  return { member, isTrial, at };
+}
+
+/**
+ * POST /api/message with a `rule`. The ID, the limits and the trial are the server's, whatever the page says. The page's own ID
+ * only tells one press from another: the same press asked again hears how its message went.
+ */
+export async function sendRuleMessage(env, now, { id: press, user, text, rule }) {
+  const isGood = isPageId(press) && isRule(rule) && PERSON_RULES.includes(rule.name) && isOneUser(user) && isMessageText(text);
+  if (!isGood) return fail('bad_request');
+  const { name, day, subject } = rule;
+  const id = ruleWriteId(name, user, day, subject);
+  const answered = async () => {
+    const row = await findPress(env.DB, press, [id, trialId(id)]);
+    return row && respond(repeated(row, { kind: 'message', user, taskId: null }, Date.now()));
+  };
+  const before = await answered();
+  if (before) return before;
+
+  await settleTrials(env, now);
+  const run = { requests: 0 };
+  const { no, member, isTrial, at } = await judge(env, now, readConfig(env), run, { user, rule });
+  // An earlier request of this press may have sent it in the meantime, and may be the very reason for the "no".
+  if (no) return (await answered()) ?? no;
+  const result = await deliver(env, at, run, { rule: name, user, subject, text, member, isTrial, press });
   return result.code === 'today' ? refuse('today') : respond(result); // another message was faster
 }
 

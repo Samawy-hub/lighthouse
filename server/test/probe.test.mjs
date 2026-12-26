@@ -543,6 +543,26 @@ test('chat: a lost answer is never repeated, and a channel that is not private g
   assert.equal(writes().length, 1);
 });
 
+test('chat: a channel the server would refuse gets no message, and the difference is said', async () => {
+  const good = { id: 'c1', type: 'DM' };
+  const wrong = {
+    'not inside data': good,
+    'no ID': { data: { type: 'DM' } },
+    'someone else in it': { data: { ...good, members: [{ id: 1 }, { id: 2 }] } },
+    'only someone else in it': { data: { ...good, members: [{ user: { id: 2 } }] } },
+    'members in another shape': { data: { ...good, members: { 1: true } } },
+  };
+  for (const [name, answer] of Object.entries(wrong)) {
+    sent = [];
+    await assert.rejects(run('chat', ['yes'], () => answer), (error) => error instanceof Stop && /شكل/.test(error.message)
+      && /مفيش رسالة اتبعتت/.test(error.message), name);
+    assert.equal(writes().length, 1, name);
+  }
+  sent = [];
+  await run('chat', ['yes'], () => ({ data: { ...good, members: [{ id: 1 }] } }));
+  assert.equal(writes().length, 2);
+});
+
 // leave
 
 /** An invented leave list holding at most one task. `create(body, count)` may answer in place of creating. */
