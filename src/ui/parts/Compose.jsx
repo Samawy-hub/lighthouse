@@ -2,6 +2,7 @@
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../data/api.js';
+import { clock } from '../../data/clock.js';
 import { readStore } from '../../data/sources.js';
 import { messageFor } from '../../rules/messages.js';
 import { cairoDay } from '../../rules/time.js';
@@ -186,7 +187,7 @@ export function SkipButton({ person, rule = null, className = 'bt', label, onDon
     if (off || state === 'sending') return;
     setState('sending');
     try {
-      await api.send('rules/skip', { user: person.id, day: cairoDay(Date.now()), ...(rule ? { rule } : {}) });
+      await api.send('rules/skip', { user: person.id, day: cairoDay(clock.now()), ...(rule ? { rule } : {}) });
     } catch {
       setState('failed');
       return;

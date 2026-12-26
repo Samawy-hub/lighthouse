@@ -426,8 +426,8 @@ test.describe('Today: blue panel, counters, people, feed, search, filters, panel
     await expect(page.locator('.hero .ch .nw')).toContainText('13:30');
     await expect(page.locator('.cd', { hasText: 'Felix Grant' }).locator('.pl')).toContainText('On break, 25m');
 
-    // Advance virtual clock by 5 minutes
-    await page.clock.runFor(5 * 60_000);
+    // Advance virtual clock by 5 minutes and 10 seconds: the time on the page moves in steps of 10 seconds
+    await page.clock.runFor(5 * 60_000 + 10_000);
     await expect(page.locator('.hero .ch .nw')).toContainText('13:35');
     await expect(page.locator('.cd', { hasText: 'Felix Grant' }).locator('.pl')).toContainText('On break, 30m');
   });

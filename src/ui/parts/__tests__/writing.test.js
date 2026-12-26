@@ -5,12 +5,12 @@ const NOW = Date.parse('2026-12-23T09:00:00Z');
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 
-// How old each source may be: its own reading interval and 3 minutes.
+// How old each source may be: its own reading interval and 3 minutes. The page hears of a newer live time every 30 s.
 const LIMITS = {
   behind: {
-    store: 4 * MINUTE, members: 63 * MINUTE, today: 3.5 * MINUTE, older: 63 * MINUTE, timers: 3.5 * MINUTE, leave: 4 * MINUTE,
+    store: 4 * MINUTE, members: 63 * MINUTE, today: 3.5 * MINUTE, older: 63 * MINUTE, timers: 3.5 * MINUTE, leave: 3.5 * MINUTE,
   },
-  stuck: { store: 4 * MINUTE, members: 63 * MINUTE, books: 4 * MINUTE, services: 4 * MINUTE, leave: 4 * MINUTE },
+  stuck: { store: 4 * MINUTE, members: 63 * MINUTE, books: 3.5 * MINUTE, services: 3.5 * MINUTE, leave: 3.5 * MINUTE },
 };
 
 const statusOf = (rule, own = {}) => ({

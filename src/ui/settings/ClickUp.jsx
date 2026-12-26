@@ -72,9 +72,9 @@ export default function ClickUp({ s, lists, jobs, status, signedOut, now, change
         ))}
       <LastRun jobs={jobs} now={now} />
       <p className="hint foot">
-        Lighthouse reads ClickUp every 30 seconds, and counts the long waiting lists, like the backlog, once a day. It
-        does only three things there: it sends the messages you write, it answers leave requests, and it logs the leave
-        you enter.
+        Lighthouse reads ClickUp every few seconds while it is open, and counts the long waiting lists, like the backlog,
+        once a day. It does only three things there: it sends the messages you write, it answers leave requests, and it
+        logs the leave you enter.
       </p>
     </Box>
   );

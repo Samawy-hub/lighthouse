@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { cairoMs, installFakeApi } from './fake-api.js';
+import { cairoMs, installFakeApi, startTimer } from './fake-api.js';
 import { withRichBooks } from './data-books.js';
 import { messageWrite, rulesServer, WED, withNewlyStuck, withRules, withTrial } from './data-rules.js';
 
@@ -34,8 +34,10 @@ async function settle(page, ready = '.cd') {
 async function start(page, { time = '11:05', path = '/', ready, workspace, answers, skip, fail, shared } = {}) {
   const at = cairoMs(WED, time);
   await page.clock.install({ time: at });
-  const server = shared?.server ?? rulesServer({ answers, skip, clock: () => page.evaluate(() => Date.now()) });
-  const api = await installFakeApi(page, {
+  let api = null;
+  const serverNow = async () => (await page.evaluate(() => Date.now())) + (api?.workspace.serverAhead ?? 0);
+  const server = shared?.server ?? rulesServer({ answers, skip, clock: serverNow });
+  api = await installFakeApi(page, {
     now: at, workspace, fail, ...server.routes, ...(shared ? { '/api/store': shared.store } : {}),
   });
   await page.goto(path);
@@ -50,6 +52,12 @@ async function pass(page, ms) {
     await page.waitForTimeout(100);
   }
 }
+
+const hide = (page) =>
+  page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
 
 const ready = (page) => page.locator('#ready');
 const coming = (page) => page.locator('#coming');
@@ -260,10 +268,7 @@ test.describe('By itself', () => {
     async function startHidden(page, change) {
       const fail = {};
       const all = await start(page, { time: '08:30', fail, workspace: withRules({ behind: AUTO }) });
-      await page.evaluate(() => {
-        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
+      await hide(page);
       change(all.workspace, fail);
       await page.clock.fastForward('02:28:00');
       expect(all.messages()).toEqual([]);
@@ -298,6 +303,21 @@ test.describe('By itself', () => {
       expect(messages()).toEqual([]);
     });
 
+    test('a device clock that is put back an hour meanwhile does not stop the reading', async ({ page }) => {
+      let failing;
+      const { messages, workspace } = await startHidden(page, (_ws, fail) => {
+        failing = fail;
+        fail.older = 'clickup_down';
+      });
+      await pass(page, 180_000); // it read at 11:00, in vain
+      await page.clock.setSystemTime((await page.evaluate(() => Date.now())) - 3_600_000);
+      workspace.serverAhead = 3_600_000;
+      await pass(page, 20_000);
+      delete failing.older;
+      await pass(page, 480_000);
+      expect(users(messages)).toEqual(['101', '102']);
+    });
+
     test('who is behind only in the new answer gets it', async ({ page }) => {
       const { messages } = await startHidden(page, (ws) => {
         ws.entries = ws.entries.filter((entry) => !isOf('103', SUN)(entry));
@@ -305,6 +325,25 @@ test.describe('By itself', () => {
       await pass(page, 600_000);
       expect(users(messages)).toEqual(['101', '102', '103']);
     });
+  });
+
+  test('hidden for 2 minutes: whose running timer has made up for it since gets nothing', async ({ page }) => {
+    const { messages } = await start(page, {
+      time: '10:58',
+      workspace: withRules({ behind: AUTO }, (ws) => {
+        // 3h 1m of the week left at 10:58 and 2h 59m at 11:00: the rule writes from 3h. The hours of today are invented for that.
+        for (const [i, minutes] of [250, 250, 251].entries()) {
+          const from = cairoMs(WED, '04:00');
+          ws.entries.push({
+            id: `today_${i}`, user: { id: 101 }, start: String(from), end: String(from + minutes * 60_000), duration: String(minutes * 60_000), task: null,
+          });
+        }
+        startTimer(ws, '101', cairoMs(WED, '10:00'), null);
+      }),
+    });
+    await hide(page);
+    await pass(page, 180_000);
+    expect(messages().map((body) => body.user)).toEqual(['102']); // so the rule did run
   });
 
   test('what another device already sent has no toast, and its row says why', async ({ page }) => {

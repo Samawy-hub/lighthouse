@@ -2,9 +2,11 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { clock as serverClock } from '../../data/clock.js';
 import { discard, hold, queue, resume, sendNow, undo } from '../../data/outbox.js';
 import { readLeave, readStore, wake } from '../../data/sources.js';
-import { preparedMessages } from '../../model/team.js';
+import { booksModel } from '../../model/books.js';
+import { preparedMessages, teamModel } from '../../model/team.js';
 import { ruleDue } from '../../rules/standing.js';
 import { cairoDay } from '../../rules/time.js';
 import { useModel } from '../useModel.js';
@@ -17,6 +19,8 @@ import {
 
 const SENT_MS = 2500;
 const WAKE_EVERY_MS = 5 * 60_000;
+const HIDDEN_LOOK_MS = 60_000;
+const OLD_MODEL_MS = 10_000; // the time on the page moves in such steps while someone works
 
 /** Where toasts stand, one above the other. The one of Settings stands here too. */
 export const toastPlace = document.createElement('div');
@@ -224,27 +228,41 @@ function focusSlot(items) {
 function useRulesByThemselves() {
   const { now, data, status, settings, team, books } = useModel();
   const { off, outbox } = useWriting();
-  const wokenAt = useRef(0);
+  const wokenAt = useRef(0); // by the device's clock
+  const [looks, setLooks] = useState(0);
+
+  // The time of the page stands still in a hidden tab, and a rule must not miss its own there.
+  useEffect(() => {
+    const look = () => {
+      if (document.visibilityState === 'hidden') setLooks((count) => count + 1);
+    };
+    const timer = setInterval(look, HIDDEN_LOOK_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
-    const at = Date.now(); // `now` can be from before the device slept
+    const at = serverClock.now(); // `now` can be from before the device slept
     const trialDay = (rule) => data?.store?.trials?.find((row) => row.rule === rule)?.day;
     const due = PAGE_RULES.filter(
       (rule) => settings.rules[rule].mode === 'auto' && ruleDue(rule, at, settings, trialDay(rule)) === 'due',
     );
     const ready = due.filter((rule) => isRuleDataRecent(rule, status, at));
     // Also when nobody is prepared: someone may be behind or stuck only since the last reading.
-    if (ready.length < due.length && at - wokenAt.current >= WAKE_EVERY_MS && wake()) wokenAt.current = at;
+    if (ready.length < due.length && Math.abs(Date.now() - wokenAt.current) >= WAKE_EVERY_MS && wake()) wokenAt.current = Date.now();
     if (off || ready.length === 0) return;
-    for (const { rule, user, text, why } of preparedMessages(team, books, data, settings, at)) {
+    // The same entries say something else later on: a timer that runs counts up to now.
+    const isOld = Math.abs(at - now) > OLD_MODEL_MS;
+    const people = isOld ? teamModel(data, settings, at) : team;
+    const items = isOld ? booksModel(data, settings, at) : books;
+    for (const { rule, user, text, why } of preparedMessages(people, items, data, settings, at)) {
       if (!ready.includes(rule) || user === null || why || lastRuleMessage(outbox, rule, user, at)) continue;
       // Left unsent today: the toast asks the lead about it.
       if (outbox.unsent.some(({ body }) => body.user === user && body.rule?.name === rule && body.rule.day === cairoDay(at))) continue;
-      const person = team.find((one) => one.id === user);
+      const person = people.find((one) => one.id === user);
       const group = `${rule}-${cairoDay(at)}`;
       sendNow(queue(ruleAction(person, rule, text, { store: data.store, settings, now: at }, { group, auto: true })));
     }
-  }, [now, data, status, settings, team, books, off, outbox]);
+  }, [now, looks, data, status, settings, team, books, off, outbox]);
 }
 
 export default function Toast() {
@@ -382,7 +400,7 @@ export default function Toast() {
   const tryAgain = (event) => {
     if (off) return;
     close(items);
-    const today = Date.now();
+    const today = serverClock.now();
     queueFrom(
       event,
       failed.map((item) => (oldMessageDay(item, today) ? { ...item, after: { ...item.after, next: undefined } } : item)),
@@ -421,7 +439,7 @@ export default function Toast() {
                     aria-disabled={off ? 'true' : undefined}
                     title={off ?? undefined}
                     onClick={() => {
-                      if (!off) sendNow(item.id, { alone: oldMessageDay(item, Date.now()) !== null });
+                      if (!off) sendNow(item.id, { alone: oldMessageDay(item, serverClock.now()) !== null });
                     }}
                   >
                     {wordsOf(item).now}

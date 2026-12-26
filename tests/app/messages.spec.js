@@ -17,7 +17,7 @@ const NOT_STARTED_B = 'مساء الفل يا نور حامد، فينك الن�
 const BEHIND = 'مساء الفل يا نور سالم\nناقصك ٦ ساعات في الأسبوع ده لحد دلوقتي\nلو فيه حاجة معطلاكي قوليلي نحلها سوا';
 const CHECK = 'مساء الفل يا سناء\nأخبارك إيه؟ الدنيا ماشية معاكي؟\nلو محتاجة حاجة أنا موجود';
 
-const ALL_READS = ['store', 'members', 'timer', 'entries', 'list', 'tasks', 'changes', 'since'];
+const ALL_READS = ['store', 'members', 'live', 'entries', 'list', 'tasks', 'changes', 'since'];
 
 /** Waits until the page is drawn, then stops its clock: from here on time passes only with `pass`. */
 async function settle(page, ready = '.cd') {

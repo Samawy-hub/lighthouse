@@ -51,7 +51,7 @@ export async function start(page, options = {}) {
 
 const all = (...changes) => (ws) => changes.forEach((change) => change(ws));
 const never = () => new Promise(() => {});
-const ALL_READS = ['store', 'members', 'timer', 'entries', 'list', 'tasks', 'changes', 'since'];
+const ALL_READS = ['store', 'members', 'live', 'entries', 'list', 'tasks', 'changes', 'since'];
 const failing = (code) => Object.fromEntries(ALL_READS.map((source) => [source, code]));
 const click = (selector) => (page) => page.locator(selector).first().click();
 /** The tabs of Today are there only when the window is narrow. */

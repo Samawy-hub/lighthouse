@@ -1,4 +1,6 @@
+import { toEntry } from '../../src/data/normalize.js';
 import { withDefaults } from '../../src/rules/settings.js';
+import { cairoDay } from '../../src/rules/time.js';
 
 export const TEAM = Object.freeze([
   { id: '101', name: 'Nour Salem', first: 'Nour', photo: null },
@@ -169,6 +171,18 @@ function rawEntry({ id, user, start, end, task }) {
       : null,
     task_location: task ? { list_name: task.listName } : null,
   };
+}
+
+/** `task` is {id, name, status, listName}. */
+export function startTimer(ws, user, start, task) {
+  ws.timers[user] = rawEntry({ id: `run_${user}_${start}`, user, start, end: null, task });
+}
+
+/** The status of a task changes, or a task is added: ClickUp lists it among the changed ones from then on. */
+export function changeTask(ws, key, task, at) {
+  const changed = { ...task, list: { id: ws.store.config.lists.find((list) => list.key === key).id }, date_updated: String(at) };
+  ws.tasks[key] = [...ws.tasks[key].filter(({ id }) => id !== task.id), changed];
+  ws.changes = [...ws.changes.filter(({ id }) => id !== task.id), changed];
 }
 
 /** The running timer of `user` stops at `end`: it becomes one of the entries. */
@@ -834,16 +848,106 @@ function matchFail(failMap, url, ws) {
       const listCfg = ws.store?.config?.lists?.find((l) => l.key === key);
       if (listCfg && failMap[listCfg.kind]) return failMap[listCfg.kind];
     }
-    if (source === 'timer' && failMap.timers) return failMap.timers;
-    if (source === 'entries') {
-      const from = url.searchParams.get('from');
-      const to = url.searchParams.get('to');
-      if (from && from === to && failMap.today) return failMap.today;
-      if (from && to && from !== to && failMap.older) return failMap.older;
-    }
+    if (source === 'entries' && failMap.older) return failMap.older;
   }
+  if (path === '/api/live' && failMap.live) return failMap.live;
   if (path === '/api/store' && failMap.store) return failMap.store;
   return null;
+}
+
+/** Entries that touch these days or the day before, as ClickUp gives them. */
+function entriesBetween(ws, from, to, users) {
+  const fromMs = from ? cairoMs(from, '00:00') - 86_400_000 : -Infinity;
+  const toMs = to ? cairoMs(to, '23:59') + 60_000 : Infinity;
+  return ws.entries.filter((e) => {
+    if (users && !users.includes(String(e.user?.id ?? ''))) return false;
+    const start = Number(e.start);
+    const end = e.end != null ? Number(e.end) : ws.now;
+    return end >= fromMs && start <= toMs;
+  });
+}
+
+const LIVE_BOOT = '0123456789ab';
+
+/**
+ * GET /api/live from the same workspace, as server/src/live.js answers it: a part that did not change since `since` is
+ * left out, and a part named in `fail` keeps what it had, next to the error. A test may change the workspace meanwhile.
+ */
+function createLive(ws, failMap) {
+  let number = 0;
+  const texts = {};
+  const versions = {};
+  const changes = new Map(); // task ID → {text, version}
+  const kept = { timers: {}, timersAt: {}, today: null, changesAt: null, changesFrom: null };
+
+  const note = (name, value) => {
+    const text = JSON.stringify(value);
+    if (text === texts[name]) return;
+    number += 1;
+    texts[name] = text;
+    versions[name] = number;
+  };
+
+  function read(name, work) {
+    const failure = failSpec(failMap?.[name]);
+    if (failure) return failure.body.error;
+    work();
+    return null;
+  }
+
+  return (since, now) => {
+    const day = cairoDay(now);
+    const people = withDefaults(ws.store.settings).people;
+    const users = Object.keys(people).filter((user) => people[user].show);
+    const ofShown = (map) => Object.fromEntries(users.filter((user) => user in map).map((user) => [user, map[user]]));
+
+    const errors = [
+      read('timers', () => {
+        for (const user of users) {
+          const raw = ws.timers[user] ?? null;
+          kept.timers[user] = raw && { ...toEntry(raw), end: null };
+          kept.timersAt[user] = now;
+        }
+      }),
+      read('today', () => {
+        const entries = entriesBetween(ws, day, day, users).map(toEntry).filter((entry) => entry.end !== null);
+        kept.today = { day, at: now, users, entries };
+      }),
+      read('changes', () => {
+        for (const task of ws.changes) {
+          const text = JSON.stringify(task);
+          if (changes.get(task.id)?.text === text) continue;
+          number += 1;
+          changes.set(task.id, { text, version: number });
+        }
+        kept.changesFrom = Math.max(kept.changesFrom ?? now - 2 * 60_000, now - 10 * 60_000);
+        kept.changesAt = now;
+      }),
+    ].filter(Boolean);
+    const timers = ofShown(kept.timers);
+    if (Object.keys(timers).length > 0 || users.length === 0) note('timers', timers);
+    if (kept.today) note('today', [kept.today.day, kept.today.users, kept.today.entries]);
+
+    const known = since?.startsWith(LIVE_BOOT) ? Number(since.split('.')[1]) : null;
+    const isNew = (version) => version !== undefined && (known === null || version > known);
+    const changed = [...changes.values()].filter(({ version }) => isNew(version)).map(({ text }) => JSON.parse(text));
+    return {
+      version: `${LIVE_BOOT}.${number}`,
+      now,
+      askAgainIn: 6000,
+      day: kept.today?.day ?? null,
+      users,
+      timersAt: ofShown(kept.timersAt),
+      todayAt: kept.today?.at ?? null,
+      todayUsers: kept.today?.users ?? null,
+      changesAt: kept.changesAt,
+      changesFrom: kept.changesFrom,
+      error: errors[0] ?? null,
+      ...(isNew(versions.timers) ? { timers } : {}),
+      ...(isNew(versions.today) ? { today: kept.today.entries } : {}),
+      ...(kept.changesAt !== null && (known === null || changed.length > 0) ? { changes: changed } : {}),
+    };
+  };
 }
 
 /**
@@ -852,7 +956,9 @@ function matchFail(failMap, url, ws) {
  *
  * `overrides` accepts:
  * - Route keys starting with '/api/' (object, {status, body}, or function(route, url))
- * - Optional keys: `now`, `fail` ({ [sourceOrPath]: code | {status, code, retryAfter} }),
+ * - Optional keys: `now`, `fail` ({ [sourceOrPath]: code | {status, code, retryAfter} }). `timers`, `today` and `changes`
+ *   fail inside the answer of /api/live, `live` is the route itself, and the code `offline` is a request that gets lost,
+ *   `serverAhead` (ms the server's clock is ahead of the page's; both move together, and a test may change `serverAhead` of the workspace),
  *   `signedOut` (true: there is no session, as after POST /api/logout),
  *   `delay` (ms or async gate function(url)), `workspace` (function(ws) to mutate workspace).
  */
@@ -860,6 +966,7 @@ export async function installFakeApi(page, overrides = {}) {
   const unknownRequests = [];
   const now = overrides.now ?? DEFAULT_NOW;
   const ws = createWorkspace(now);
+  ws.serverAhead = overrides.serverAhead ?? 0;
   if (typeof overrides.workspace === 'function') {
     overrides.workspace(ws);
   }
@@ -875,6 +982,18 @@ export async function installFakeApi(page, overrides = {}) {
   const failMap = overrides.fail || null;
   const delayOpt = overrides.delay || null;
   let signedOut = Boolean(overrides.signedOut);
+  const live = createLive(ws, failMap);
+  /** The server has the time of the page, which a test may move. */
+  const serverNow = async (route) => {
+    let now = ws.now;
+    try {
+      const target = page.evaluate ? page : route.request().frame(); // `page` may be a whole context
+      now = await target.evaluate(() => Date.now());
+    } catch {
+      // The page is closing: nobody reads the answer.
+    }
+    return now + ws.serverAhead;
+  };
 
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
@@ -886,11 +1005,18 @@ export async function installFakeApi(page, overrides = {}) {
       await new Promise((r) => setTimeout(r, delayOpt));
     }
 
-    const failure = failSpec(matchFail(failMap, url, ws));
+    const spec = matchFail(failMap, url, ws);
+    if (spec === 'offline') {
+      await route.abort('internetdisconnected');
+      return;
+    }
+    const failure = failSpec(spec);
     if (failure) {
       await jsonResponse(route, failure.status, failure.body);
       return;
     }
+
+    if (key === '/api/store') ws.store.now = await serverNow(route);
 
     if (Object.prototype.hasOwnProperty.call(routeOverrides, key)) {
       const handler = routeOverrides[key];
@@ -932,9 +1058,8 @@ export async function installFakeApi(page, overrides = {}) {
       return;
     }
 
-    if (key === '/api/read/timer') {
-      const user = url.searchParams.get('user');
-      await jsonResponse(route, 200, { data: ws.timers[user] ?? null });
+    if (key === '/api/live') {
+      await jsonResponse(route, 200, live(url.searchParams.get('since'), await serverNow(route)));
       return;
     }
 
@@ -942,18 +1067,7 @@ export async function installFakeApi(page, overrides = {}) {
       const from = url.searchParams.get('from');
       const to = url.searchParams.get('to');
       const usersParam = url.searchParams.get('users');
-      const userSet = usersParam ? new Set(usersParam.split(',')) : null;
-      const fromMs = from ? cairoMs(from, '00:00') - 86_400_000 : -Infinity;
-      const toMs = to ? cairoMs(to, '23:59') + 60_000 : Infinity;
-
-      const data = ws.entries.filter((e) => {
-        const uid = String(e.user?.id ?? '');
-        if (userSet && !userSet.has(uid)) return false;
-        const start = Number(e.start);
-        const end = e.end != null ? Number(e.end) : ws.now;
-        return end >= fromMs && start <= toMs;
-      });
-      await jsonResponse(route, 200, { data });
+      await jsonResponse(route, 200, { data: entriesBetween(ws, from, to, usersParam?.split(',')) });
       return;
     }
 

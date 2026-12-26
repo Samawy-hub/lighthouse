@@ -12,7 +12,7 @@ Lighthouse is a single-user dashboard for leading a remote book-digitization, au
 - **Frozen UI:** prototype 15's look and behaviour are frozen (with the spec's listed differences). Never copy the prototype file, its photos, or its path into the repository.
 - **Languages:** interface in English; member messages in Egyptian Arabic copied character-for-character from spec §6 Messages.
 - **Time zone:** always `Africa/Cairo` by name; never a fixed offset and never the device's local zone.
-- **Free-plan limits:** Cloudflare Workers 10 ms CPU and 50 outgoing requests per run. ClickUp 100 requests/min for the key. `/api/live` takes about 60 for 7 people, however many devices are open; every other read adds to that.
+- **Free-plan limits:** Cloudflare Workers 10 ms CPU and 50 outgoing requests per run. ClickUp 100 requests/min for the key. `/api/live` takes about 60 for 7 people, however many devices are open. The page asks it for timers, today's entries and changed tasks; the full lists, older entries and members are read by each device and add to that.
 - **Exactly three ClickUp writes:**
   1. Send a private chat message.
   2. Change a leave request's status to approved or rejected.
@@ -30,7 +30,7 @@ Lighthouse is a single-user dashboard for leading a remote book-digitization, au
 |---|---|
 | `src/rules/` | Pure rules (`time`, `settings`, `hours`, `live`, `stuck`, `services`, `leave`, `messages`, `standing`) + `__tests__/` |
 | `src/utils/` | `timeFormat.js` and `typography.js` (Figtree + IBM Plex Sans Arabic) + `__tests__/` |
-| `src/data/` | `api` (Worker client), `device` (Dexie), `normalize` (ClickUp → shapes), `sources` (polling), `outbox` (undo and unsent) |
+| `src/data/` | `api` (Worker client), `device` (Dexie), `normalize` (ClickUp → shapes), `live` (when to ask `/api/live`), `clock` (the server's time), `sources` (what is read, and what it means), `outbox` (undo and unsent) |
 | `src/model/` | `team`, `books`, `leaves` (screen view models, no JSX) |
 | `src/ui/` | `App`, `Header`, `parts/`, `today/`, `week/`, `leaves/`, `settings/`, `person/` |
 | `src/styles/app.css` | Stylesheet |
