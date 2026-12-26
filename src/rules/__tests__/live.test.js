@@ -32,12 +32,12 @@ describe('liveState', () => {
     });
   });
 
-  it('returns working when last timer stopped 4:59 ago', () => {
+  it('returns stopped when last timer stopped 4:59 ago', () => {
     const start = sun(9, 0);
     const end = sun(10, 0);
     const now = sun(10, 4, 59);
     expect(liveState({ now, entries: [entry(start, end)], onLeave: false }, base)).toEqual({
-      state: 'working',
+      state: 'stopped',
       alsoTimer: false,
       red: false,
       firstAt: start,
@@ -91,7 +91,7 @@ describe('liveState', () => {
     expect(
       liveState({ now: end + 10 * 60_000 - 1, entries: [entry(start, end)], onLeave: false }, custom)
         .state,
-    ).toBe('working');
+    ).toBe('stopped');
     expect(
       liveState({ now: end + 10 * 60_000, entries: [entry(start, end)], onLeave: false }, custom)
         .state,
@@ -104,6 +104,33 @@ describe('liveState', () => {
       liveState({ now: end + 90 * 60_000, entries: [entry(start, end)], onLeave: false }, custom)
         .state,
     ).toBe('finished');
+  });
+
+  it('returns stopped the moment a timer stops, and working again with a new timer', () => {
+    const start = sun(9, 0);
+    const end = sun(10, 0);
+    const stateOf = (entries, now) => liveState({ now, entries, onLeave: false }, base).state;
+    expect(stateOf([entry(start, null)], end)).toBe('working');
+    expect(stateOf([entry(start, end)], end)).toBe('stopped');
+    expect(stateOf([entry(start, end), entry(end + 60_000, null, 'e2')], end + 60_000)).toBe('working');
+  });
+
+  it('never returns stopped with breakAfter 0: on break at once', () => {
+    const atOnce = withDefaults({ live: { breakAfter: 0 } });
+    const end = sun(10, 0);
+    const stateAt = (now) => liveState({ now, entries: [entry(sun(9, 0), end)], onLeave: false }, atOnce).state;
+    expect(stateAt(end)).toBe('break');
+    expect(stateAt(end + 1)).toBe('break');
+    expect(stateAt(end + 60 * 60_000 - 1)).toBe('break');
+    expect(stateAt(end + 60 * 60_000)).toBe('finished');
+  });
+
+  it('counts an end slightly in the future as just ended, also with breakAfter 0', () => {
+    const now = sun(10, 0);
+    const entries = [entry(sun(9, 0), now + 20_000)];
+    expect(liveState({ now, entries, onLeave: false }, base)).toMatchObject({ state: 'stopped', lastAt: now + 20_000 });
+    const atOnce = withDefaults({ live: { breakAfter: 0 } });
+    expect(liveState({ now, entries, onLeave: false }, atOnce).state).toBe('break');
   });
 
   it('returns none and not red before hours.from and at from+59', () => {

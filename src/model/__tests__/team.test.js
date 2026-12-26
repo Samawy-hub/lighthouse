@@ -198,6 +198,20 @@ describe('teamModel', () => {
     expect(p2.week.behind).toBe(180);
   });
 
+  it('says stopped as soon as the timer is gone, with the real end on the timeline and the last book kept', () => {
+    const end = at('2026-12-21', 11, 0);
+    const data = baseData({
+      entries: [{ id: 'e1', user: '101', start: at('2026-12-21', 9, 2), end, task: { id: 'b1', name: 'Harbor Notes' } }],
+    });
+    const [person] = teamModel(data, baseSettings(), end + 2 * MIN);
+    expect(person).toMatchObject({ state: 'stopped', lastAt: end, minutesToday: 118, task: { name: 'Harbor Notes' } });
+    expect(person.timeline.at(-1).to).toBe(end);
+
+    const today = { id: 'lv', user: '101', type: 'Sick', from: '2026-12-21', to: '2026-12-21', state: 'approved', home: false, problem: null };
+    expect(teamModel({ ...data, leaves: [today] }, baseSettings(), end + 2 * MIN)[0]).toMatchObject({ state: 'leave', alsoTimer: false });
+    expect(teamModel({ ...data, leaves: null }, baseSettings(), end + 2 * MIN)[0].state).toBe('stopped');
+  });
+
   it('handles a timer running since yesterday: firstAt before todayStart, today minutes only, timeline clipped to midnight', () => {
     const now = at('2026-12-21', 9, 0);
     const runningSinceYesterday = {

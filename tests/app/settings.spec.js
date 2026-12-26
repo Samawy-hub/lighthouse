@@ -419,6 +419,26 @@ test.describe('Settings', () => {
     expect(saves).toHaveLength(1);
   });
 
+  test('On break takes 0, keeps it after a reload, and refuses less', async ({ page }) => {
+    const { saves } = await openSettings(page);
+    const field = page.locator('#n-brk');
+    await expect(box(page, 'Live status')).toContainText('Minutes after the timer stops. 0 = at once');
+    await type(page, '#n-brk', '-1');
+    await expect(box(page, 'Live status').getByRole('alert')).toHaveText('Must be a whole number between 0 and 1439');
+    expect(saves).toHaveLength(0);
+
+    await field.click();
+    await field.press('ControlOrMeta+a');
+    await field.pressSequentially('0');
+    await field.press('Tab');
+    await expect(note(page)).toHaveText('Saved');
+    await expect(field).not.toHaveAttribute('aria-invalid', 'true');
+    expect(saves).toHaveLength(1);
+    expect(saves[0].settings.live).toEqual({ breakAfter: 0, finishedAfter: 60 });
+    await page.reload();
+    await expect(field).toHaveValue('0');
+  });
+
   test('holidays are added, listed by day as plain text, and removed', async ({ page }) => {
     const { saves } = await openSettings(page);
     const leave = box(page, 'Leave and holidays');

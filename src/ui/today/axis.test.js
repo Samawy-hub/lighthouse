@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from '../../rules/settings.js';
 import {
   buildAxis,
   axisTicks,
+  filterOf,
   normalizeSearch,
   matchesSearch,
   stateMeta,
@@ -41,5 +42,24 @@ describe('today axis and search helpers', () => {
     expect(stateMeta({ state: 'break', lastAt: now - 25 * 60_000 }, now).pill).toBe('On break, 25m');
     expect(stateMeta({ state: 'leave', alsoTimer: true }, now).pill).toBe('On leave · timer');
     expect(stateMeta({ state: null }, now).pill).toBe('Not known');
+  });
+
+  it('shows when a timer stopped, in the colour of On break and under its filter', () => {
+    const now = Date.parse('2026-12-24T09:02:00Z');
+    expect(stateMeta({ state: 'stopped', lastAt: Date.parse('2026-12-24T09:00:00Z') }, now)).toEqual({
+      label: 'Stopped',
+      color: 'var(--break)',
+      pill: 'Stopped 11:00',
+    });
+    expect(['stopped', 'break', 'working', 'finished', null].map(filterOf)).toEqual(['break', 'break', 'working', 'finished', null]);
+  });
+
+  it('gives a break no minutes until there is one', () => {
+    const now = Date.parse('2026-12-24T11:30:00Z');
+    const pillAfter = (ms) => stateMeta({ state: 'break', lastAt: now - ms }, now).pill;
+    expect(pillAfter(-20_000)).toBe('On break');
+    expect(pillAfter(0)).toBe('On break');
+    expect(pillAfter(59_999)).toBe('On break');
+    expect(pillAfter(60_000)).toBe('On break, 1m');
   });
 });

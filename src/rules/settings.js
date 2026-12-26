@@ -285,9 +285,9 @@ export function validateSettings(input) {
     const live = input.live || {};
     const breakAfter = live.breakAfter !== undefined ? live.breakAfter : d.live.breakAfter;
     const finishedAfter = live.finishedAfter !== undefined ? live.finishedAfter : d.live.finishedAfter;
-    const breakOk = isIntInRange(breakAfter, 1, 1439);
+    const breakOk = isIntInRange(breakAfter, 0, 1439);
     const finishedOk = isIntInRange(finishedAfter, 1, 1440);
-    if (!breakOk) err('live.breakAfter', 'must be an integer between 1 and 1439');
+    if (!breakOk) err('live.breakAfter', 'must be an integer between 0 and 1439');
     if (!finishedOk) err('live.finishedAfter', 'must be an integer between 1 and 1440');
     else if (breakOk && finishedAfter <= breakAfter) {
       err('live.finishedAfter', 'must be greater than live.breakAfter');

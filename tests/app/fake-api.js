@@ -171,6 +171,13 @@ function rawEntry({ id, user, start, end, task }) {
   };
 }
 
+/** The running timer of `user` stops at `end`: it becomes one of the entries. */
+export function stopTimer(ws, user, end) {
+  const timer = ws.timers[user];
+  ws.timers[user] = null;
+  ws.entries.push({ ...timer, end: String(end), duration: String(end - Number(timer.start)) });
+}
+
 export function createDefaultStore(now = DEFAULT_NOW) {
   const people = Object.fromEntries(
     TEAM.map((member) => [

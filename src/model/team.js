@@ -14,7 +14,8 @@
  *   name: string,
  *   first: string,             // First name, or full name when two shown people share a first name
  *   photo: string | null,
- *   state: 'leave' | 'working' | 'break' | 'finished' | 'none' | 'off' | null,
+ *   state: 'leave' | 'working' | 'stopped' | 'break' | 'finished' | 'none' | 'off' | null,
+ *                              // 'working': a timer runs; 'stopped': it stopped less than live.breakAfter minutes ago
  *                              // null when their entries or running timer never loaded, or when leaves never loaded and state would be 'none'
  *   alsoTimer: boolean,        // true only when state === 'leave' and a timer is running
  *   red: boolean,              // true only when state === 'none' and past hours.from + 60

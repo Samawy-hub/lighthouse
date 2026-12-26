@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PhotoStack } from '../parts/Photo.jsx';
 import { FindIcon } from '../parts/Icons.jsx';
 import { formatDue } from '../parts/format.js';
-import { STATE_LABELS, matchesSearch } from './axis.js';
+import { STATE_LABELS, filterOf, matchesSearch } from './axis.js';
 import Card from './Card.jsx';
 import Feed from './Feed.jsx';
 
@@ -64,7 +64,7 @@ export default function People({
   const trimmedQuery = query.trim();
   const filtered = useMemo(() => {
     return sortedTeam.filter((person) => {
-      if (filter && person.state !== filter) return false;
+      if (filter && filterOf(person.state) !== filter) return false;
       if (!trimmedQuery) return true;
       const task = person.task;
       const isService = Boolean(task?.listKey && serviceKeys.has(task.listKey));
@@ -116,7 +116,7 @@ export default function People({
     );
   }
 
-  const byState = (k) => safeTeam.filter((p) => p.state === k);
+  const byState = (k) => safeTeam.filter((p) => filterOf(p.state) === k);
   const searchSummary = trimmedQuery
     ? `${filtered.length} ${filtered.length === 1 ? 'person' : 'people'}`
     : '';

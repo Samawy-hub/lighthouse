@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { installFakeApi, DEFAULT_NOW } from './fake-api.js';
+import { cairoMs, installFakeApi, stopTimer, DEFAULT_NOW } from './fake-api.js';
 import { applyPersonFixture, withArabicClickUpFields, EMPTY_PERSON, HIDDEN_PERSON } from './data-person.js';
 import { FRIDAY_NOW, SUNDAY_NOW, withFridayDayOff, withSundayStart } from './data-week.js';
 
@@ -170,6 +170,21 @@ test.describe('Person panel', () => {
     const eliotHand = page.locator('#dlg section', { has: page.locator('h3', { hasText: 'In hand' }) });
     await expect(eliotHand).toContainText('The Orchard Ledger');
     await expect(eliotHand).toContainText('?');
+  });
+
+  test('a timer that just stopped ends at its real time, and a running one at now', async ({ page }) => {
+    await setupPersonPage(page, { workspace: (ws) => stopTimer(ws, '103', cairoMs('2026-12-24', '13:28')) });
+    await page.goto('/?person=103');
+    const panel = page.locator('#dlg');
+    await expect(panel.locator('.pl')).toHaveText('Stopped 13:28');
+    await expect(panel.locator('.hd p')).toHaveText('Started 9:10, last seen 13:28');
+    await expect(panel.locator('.tl')).toHaveAttribute('aria-label', /10:35 to 13:28 on The Salt Lantern$/);
+    const latest = panel.locator('section', { has: page.locator('h3', { hasText: 'Books today' }) }).locator('.se').first();
+    await expect(latest).toContainText('10:35 to 13:28');
+
+    await page.goto('/?person=105');
+    await expect(panel.locator('.pl')).toHaveText('Working');
+    await expect(latest).toContainText('10:30 to now');
   });
 
   test('person with no entries, no books, no services and no leave shows one sentence in each part', async ({

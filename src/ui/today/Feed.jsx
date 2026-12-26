@@ -4,6 +4,8 @@ import Text from '../parts/Text.jsx';
 import { clockFromMinutes } from '../parts/format.js';
 import { segmentMinutes } from './axis.js';
 
+const STATE_VERBS = { stopped: 'stopped the timer', break: 'went on break', finished: 'finished for today' };
+
 export default function Feed({ team, hoursKnown, todayStart, tomorrowStart, style }) {
   const events = [];
 
@@ -19,12 +21,12 @@ export default function Feed({ team, hoursKnown, todayStart, tomorrowStart, styl
           verb: i > 0 ? 'moved to' : 'started the day with',
           title: seg.task?.name || 'a task',
         });
-        if (i === timeline.length - 1 && (person.state === 'break' || person.state === 'finished')) {
+        if (i === timeline.length - 1 && STATE_VERBS[person.state]) {
           events.push({
             time: m.b,
             person,
             kind: 'state',
-            verb: person.state === 'break' ? 'went on break' : 'finished for today',
+            verb: STATE_VERBS[person.state],
             title: '',
           });
         }

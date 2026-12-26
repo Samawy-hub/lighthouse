@@ -180,13 +180,16 @@ sign-in.
 The first line that fits wins:
 
 1. **On leave:** approved leave covers today. If a timer runs, the card also says so.
-2. **Working:** a timer runs, or stopped less than 5 minutes ago.
-3. **On break:** the last timer stopped 5 to 60 minutes ago.
-4. **Finished:** it stopped 60 minutes ago or more.
-5. **Not started:** no timer today, on a working day. Grey for the first hour of the working day, then red (D-11).
-6. **Day off:** no timer today, on a day off or a holiday. Neutral, never red.
+2. **Working:** a timer runs. Nothing else counts as working.
+3. **Stopped:** the last timer stopped less than 5 minutes ago. The card shows the time it stopped (D-30).
+4. **On break:** it stopped 5 to 60 minutes ago.
+5. **Finished:** it stopped 60 minutes ago or more.
+6. **Not started:** no timer today, on a working day. Grey for the first hour of the working day, then red (D-11).
+7. **Day off:** no timer today, on a day off or a holiday. Neutral, never red.
 
-The 5 and the 60 are in Settings. A day at home does not change the state.
+The 5 and the 60 are in Settings, and the 60 is always more than the 5. The 5 can be 0: then a stopped timer is On break
+at once, and Stopped never shows. Stopped has the colour of On break, and the People filter counts it there. A stop
+slightly in the future, because two clocks differ, counts as just now. A day at home does not change the state.
 
 ### Stuck
 A book is stuck for either reason:

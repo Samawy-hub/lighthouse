@@ -13,8 +13,8 @@ export default function LiveStatus({ s, change }) {
 
   return (
     <Box title="Live status">
-      <Row title="On break" note="Minutes after the timer stops" htmlFor="n-brk">
-        <NumberField id="n-brk" value={s.live.breakAfter} label="Minutes until on break" min={1} max={1439} save={saveBreak} after={min} />
+      <Row title="On break" note="Minutes after the timer stops. 0 = at once" htmlFor="n-brk">
+        <NumberField id="n-brk" value={s.live.breakAfter} label="Minutes until on break" min={0} max={1439} save={saveBreak} after={min} />
       </Row>
       <Row title="Finished" note="Minutes without a timer" htmlFor="n-fin">
         <NumberField
