@@ -86,13 +86,16 @@ or the page. The workspace, the leave list and the services folder are server co
 
 | What | How often |
 |---|---|
-| Running timers (one request per person), today's time entries (one request for all) | every 30 seconds |
-| Open books and services, leave requests, days at home | every 60 seconds |
+| Running timers, today's time entries, changed tasks | `GET /api/live`, about every 6 seconds: the server says when |
+| Settings and history (the store) | every 60 seconds |
+| Open books, services, projects, leave requests, days at home, in full | on opening, then hourly. Changed tasks keep them new in between |
 | Older time entries, back to the start of last week | on opening, then hourly, for late edits |
+| Members | on opening, then hourly |
+| Changed tasks, asked for by the page itself | after a gap in the live answers, and after a leave was written |
 
 - The page asks for named data ("timers", "leave"), never for a ClickUp address. The server builds the ClickUp request
   itself and passes the answer through without processing it.
-- Reading stops while the tab is hidden and starts again at once when it is shown.
+- Reading stops while the tab is hidden and starts again at once when it is shown, or when the device is online again.
   One exception: when Behind or Stuck book is set to "by itself" and its time has come, a hidden tab reads what is due for
   2 minutes, at most every 5 minutes, so that a message never goes from old data.
 - Every list is read to its last page. (The old code stops at the first 100 leave requests.)
@@ -100,10 +103,12 @@ or the page. The workspace, the leave list and the services folder are server co
 - The page keeps the last good data of each source on the device, with its time. It opens on that data, marked as old,
   while new data loads. `Sign out` deletes it.
 - When ClickUp says "slow down", the page waits as told and shows the age of its data. ClickUp allows 100 requests a minute
-  for the key. With live updates (below) 7 people take about 60 a minute, however many devices are open. Until the page
-  uses them, every open device adds its own reads.
+  for the key. The live updates take about 60 a minute for 7 people, however many devices are open. The full lists, older
+  entries and members are read by each device on its own and come on top.
 
-**Live updates (`GET /api/live`).** The server part is ready. The page still uses the reads above until the next task moves it.
+**Live updates (`GET /api/live`).** What a member does in ClickUp shows on every open device within seconds.
+
+On the server:
 
 - One Durable Object reads ClickUp once for all open devices and keeps the last answer in memory, never in storage. Only a
   question from a page makes it read, at most every 6 seconds: today's entries, the changed tasks, and half of the running timers.
@@ -116,6 +121,22 @@ or the page. The workspace, the leave list and the services folder are server co
   ones come after 12, 24, 48, then 60 seconds.
 - Before a standing rule or a count, which may send 45 requests at once, the ticks come every 20 seconds for 2 minutes. If
   ClickUp was read in the last minute, that run first waits 45 seconds, so that any 60 seconds stay under 100 requests.
+
+On the page:
+
+- It asks again after the time each answer gives, one question at a time, and sends the version it has. All parts of an answer
+  show together. When the page drops a part it had, it forgets the version and gets everything again.
+- A person without an answer is not known, which is not "no timer". A running timer that no answer confirmed is not shown:
+  not one kept on the device, nor one from before the page was hidden for more than 2 minutes.
+- Each change comes once. The page keeps those of the last minutes, and applies them again after a full read that began before them.
+- When the page's own knowledge is older than what the server still has, it reads the changes itself, at most once a minute,
+  from 5 minutes before its last good look and at most 2 hours back.
+- A part is marked as failed when there is an error and the part is older than 30 seconds or was never read. A refused key is
+  told at once. After a lost question the page asks again after 6, 12, 24, 48, then every 60 seconds.
+- A refused key or "slow down" stops the page's other reads of ClickUp. The live questions go on, and a good answer starts the rest again.
+- The page goes by the server's time, so a wrong device clock changes nothing. The time on the screen moves every 10 seconds
+  while someone works, has just stopped or is on break, otherwise every minute.
+- An answer without news does not draw the page again. Newer times alone reach it every 30 seconds.
 
 ### 5.4 What the server records on its own
 A run every 10 minutes does one small job:
@@ -135,7 +156,7 @@ A run every 10 minutes does one small job:
 | Route | Does |
 |---|---|
 | `GET /api/read/:source` | One named source from ClickUp, page by page |
-| `GET /api/live?since=<version>` | Timers, today's entries and changed tasks for all devices, only what changed since that version. Not used by the page yet |
+| `GET /api/live?since=<version>` | Timers, today's entries and changed tasks for all devices, only what changed since that version |
 | `GET /api/store` | Settings, action history, counts, dismissed days, recent writes |
 | `PUT /api/settings` | Saves settings, validated on the server |
 | `POST /api/message` | Sends a private chat message |

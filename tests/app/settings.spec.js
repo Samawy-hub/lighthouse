@@ -535,7 +535,7 @@ test.describe('Settings', () => {
     await expect(again(page)).toHaveCount(0);
 
     // Nothing answers any more: what was read stays, and it is still told once.
-    Object.assign(fail, Object.fromEntries(['store', 'members', 'timers', 'entries', 'tasks', 'list', 'changes'].map((s) => [s, 'clickup_down'])));
+    Object.assign(fail, Object.fromEntries(['store', 'members', 'live', 'entries', 'tasks', 'list', 'changes'].map((s) => [s, 'clickup_down'])));
     await page.clock.fastForward(3_600_000);
     await expect(page.locator('.nb')).toHaveCount(1); // its words depend on whether a request was on its way
     await expect(page.locator('#cus')).toHaveText('Not answering since 13:30');

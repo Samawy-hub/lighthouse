@@ -27,7 +27,7 @@ const DECLINED_WHY = `معلش يا تيسا، مش هينفع الإجازة م
 const ASK_SUNDAY =
   'مساء الفل يا نور حامد\nيوم الأحد مالوش ساعات ولا إجازة عندي\nكنتي إجازة ولا نسيتي التايمر؟\nلو إجازة سجليها من هنا: https://forms.example.test/leave';
 
-const ALL_READS = ['store', 'members', 'timer', 'entries', 'list', 'tasks', 'changes', 'since'];
+const ALL_READS = ['store', 'members', 'live', 'entries', 'list', 'tasks', 'changes', 'since'];
 
 /** Waits until the page is drawn, then stops its clock: from here on time passes only with `pass`. */
 async function settle(page, ready) {
@@ -37,10 +37,10 @@ async function settle(page, ready) {
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2000);
 }
 
-async function start(page, { path = '/', ready = '.cd', workspace = withLeave, answers, fail, routes } = {}) {
+async function start(page, { path = '/', ready = '.cd', workspace = withLeave, answers, fail, delay, routes } = {}) {
   await page.clock.install({ time: DEFAULT_NOW });
   const server = leaveServer(answers);
-  const api = await installFakeApi(page, { workspace, fail, ...server.routes, ...routes });
+  const api = await installFakeApi(page, { workspace, fail, delay, ...server.routes, ...routes });
   await page.goto(path);
   await settle(page, ready);
   return { ...server, ws: api.workspace };
@@ -118,7 +118,10 @@ test.describe('Answering a request', () => {
     await press(request(page, 'Tessa Holt'), "Approve Tessa's leave");
     const asked = [];
     await pass(page, 4900);
-    page.on('request', (one) => asked.push(new URL(one.url()).pathname));
+    page.on('request', (one) => {
+      const { pathname } = new URL(one.url());
+      if (pathname !== '/api/live') asked.push(pathname); // it is asked every 6 seconds anyway
+    });
     await pass(page, 200);
     await expect(title(page)).toHaveText('Leave approved for Tessa Holt');
     await expect(page.locator('#req .rq')).toHaveCount(1); // the clock has not moved
@@ -136,9 +139,15 @@ test.describe('Answering a request', () => {
       if (reads === 1) await gate;
       await route.fulfill({ status: 200, headers: { 'content-type': 'application/json' }, body });
     };
-    await startLeaves(page, { routes: { '/api/read/changes': changes } });
-    for (let i = 0; i < 13 && reads === 0; i += 1) await pass(page, 5000); // asked for every minute
-    expect(reads).toBe(1);
+    // The live answers would bring the change too, so they hang.
+    let isLiveHeld = false;
+    const delay = (url) => (isLiveHeld && url.pathname === '/api/live' ? new Promise(() => {}) : null);
+    await startLeaves(page, { delay, routes: { '/api/read/changes': changes } });
+    isLiveHeld = true;
+    const other = page.locator('#req .rq').filter({ hasNotText: 'Tessa Holt' });
+    await other.getByRole('button', { name: /^Approve/ }).click(); // its answer makes the page look for changes
+    await pass(page, 5100);
+    await expect.poll(() => reads).toBe(1);
     await press(request(page, 'Tessa Holt'), "Approve Tessa's leave");
     await pass(page, 5100);
     await expect(title(page)).toHaveText('Leave approved for Tessa Holt');

@@ -56,6 +56,16 @@ describe('api', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it('asks the live route, with the version when there is one', async () => {
+    const fetchMock = vi.fn(async () => makeResponse({ body: { version: 'abcdef012345.7' } }));
+    const api = createApi(fetchMock);
+
+    expect(await api.live()).toEqual({ version: 'abcdef012345.7' });
+    await api.live('abcdef012345.7');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/live', '/api/live?since=abcdef012345.7']);
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'GET', redirect: 'manual', cache: 'no-store', credentials: 'same-origin' });
+  });
+
   it('calls GET /api/store with required fetch options', async () => {
     const fetchMock = vi.fn(async () => makeResponse({ body: { version: 3 } }));
     const api = createApi(fetchMock);

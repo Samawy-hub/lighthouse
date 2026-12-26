@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { api } from '../data/api.js';
+import { clock } from '../data/clock.js';
 import { device } from '../data/device.js';
 import { createSources } from '../data/sources.js';
 
@@ -15,6 +16,7 @@ function getShared() {
     shared = createSources({
       api,
       device,
+      clock,
       onChange: notify,
     });
   }
@@ -26,6 +28,15 @@ function onVisibilityChange() {
   shared.visibility(document.visibilityState !== 'hidden');
 }
 
+/** Back from the browser's own cache; the first showing is no news. */
+function onPageShow(event) {
+  if (event.persisted) shared?.comeBack();
+}
+
+function onOnline() {
+  shared?.comeBack();
+}
+
 function subscribe(listener) {
   const instance = getShared();
   const wasEmpty = listeners.size === 0;
@@ -33,6 +44,8 @@ function subscribe(listener) {
   if (wasEmpty) {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('pageshow', onPageShow);
+      window.addEventListener('online', onOnline);
     }
     instance.start();
   }
@@ -41,6 +54,8 @@ function subscribe(listener) {
     if (listeners.size === 0) {
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('pageshow', onPageShow);
+        window.removeEventListener('online', onOnline);
       }
       instance.stop();
     }

@@ -142,7 +142,7 @@ test.describe('new shell', () => {
     }
   });
 
-  test('makes no request outside its own address except pictures and has no CSP violations', async ({ page }) => {
+  test('makes no request outside its own address except pictures and has no CSP violations', async ({ page, baseURL }) => {
     await installFakeApi(page);
 
     const externalRequests = [];
@@ -160,8 +160,7 @@ test.describe('new shell', () => {
       });
     });
 
-    await page.goto('/');
-    const ownOrigin = new URL(page.url()).origin;
+    const ownOrigin = new URL(baseURL).origin;
 
     page.on('request', (req) => {
       const url = req.url();
@@ -172,8 +171,8 @@ test.describe('new shell', () => {
       }
     });
 
-    // Reload with listener attached and walk every screen.
-    await page.reload();
+    // Open with the listeners attached and walk every screen. No reload: WebKit counts what it cuts off as errors.
+    await page.goto('/');
     await page.click('header .tabs a[href="/week"]');
     await page.click('header .tabs a[href="/leaves"]');
     await page.click('#gear');

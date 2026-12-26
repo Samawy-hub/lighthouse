@@ -2,226 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { applySettings, createSources, readLeave, readStore, wake } from '../sources.js';
 import { ApiError } from '../api.js';
 import { cairoDay as cairoDayOf } from '../../rules/time.js';
-
-const FIELDS = {
-  action: 'fld_action',
-  project: 'fld_project',
-  bookTitle: 'fld_book_title',
-  leaveStart: 'fld_leave_start',
-  leaveEnd: 'fld_leave_end',
-  homeDate: 'fld_home_date',
-  leaveType: 'fld_leave_type',
-};
-
-function makeStore({ peopleIds = ['101', '102'], lists } = {}) {
-  const people = {};
-  for (const id of peopleIds) {
-    people[id] = { show: true, nameAr: '', form: '', annual: 30, sick: 10, home: 2 };
-  }
-  return {
-    now: Date.parse('2026-12-20T09:00:00Z'),
-    version: 1,
-    settings: { people },
-    config: {
-      team: 'team-1',
-      owner: '100',
-      people: peopleIds,
-      fields: FIELDS,
-      lists: lists || [
-        { key: 'digitization', id: 'L-dig', name: 'Digitization', kind: 'books', waiting: ['backlog'] },
-        { key: 'covers', id: 'L-cov', name: 'Covers', kind: 'services', waiting: [] },
-        { key: 'projects', id: 'L-prj', name: 'Projects', kind: 'projects', waiting: [] },
-        { key: 'exceptions', id: 'L-exc', name: 'Exceptions', kind: 'counts', waiting: ['waiting'] },
-        { key: 'leave', id: 'L-lv', name: 'Leave', kind: 'leave', waiting: [] },
-        { key: 'home', id: 'L-hm', name: 'Home', kind: 'home', waiting: [] },
-      ],
-    },
-    actions: [],
-    counts: [],
-    jobs: [],
-    dismissed: [],
-    skips: [],
-    trials: [],
-    writes: [],
-    loggedLeaveIds: [],
-  };
-}
-
-function makeMembers(ids) {
-  return {
-    team: {
-      id: 'team-1',
-      members: ids.map((id, i) => ({
-        user: { id: Number(id), username: `Person${i + 1} Test`, profilePicture: null },
-      })),
-    },
-  };
-}
-
-function makeRawTask(id, listId, { status = 'in progress', statusType = 'custom', updatedAt = 1000, extra = {} } = {}) {
-  return {
-    id,
-    name: `Task ${id}`,
-    url: `https://app.clickup.com/t/${id}`,
-    status: { status, type: statusType },
-    assignees: [{ id: 101 }],
-    due_date: null,
-    priority: null,
-    tags: [],
-    date_updated: String(updatedAt),
-    list: { id: listId },
-    custom_fields: [],
-    ...extra,
-  };
-}
-
-function makeRawLeave(id, { status = 'new request', userId = 101, startMs, endMs, updatedAt = 1000 } = {}) {
-  const s = startMs ?? Date.parse('2026-12-21T04:00:00Z');
-  const e = endMs ?? Date.parse('2026-12-22T04:00:00Z');
-  return {
-    id,
-    name: `Leave ${id}`,
-    url: `https://app.clickup.com/t/${id}`,
-    status: { status, type: status === 'approved' ? 'closed' : 'open' },
-    assignees: [{ id: userId }],
-    date_created: String(Date.parse('2026-12-19T08:00:00Z')),
-    date_updated: String(updatedAt),
-    list: { id: 'L-lv' },
-    custom_fields: [
-      { id: FIELDS.leaveStart, type: 'date', value: String(s) },
-      { id: FIELDS.leaveEnd, type: 'date', value: String(e) },
-      {
-        id: FIELDS.leaveType,
-        type: 'drop_down',
-        type_config: { options: [{ id: 'opt-s', name: 'Sick', orderindex: 0 }] },
-        value: 'opt-s',
-      },
-    ],
-  };
-}
-
-function makeClock(startMs = Date.parse('2026-12-20T09:00:00Z')) {
-  let current = startMs;
-  let nextId = 1;
-  const timers = new Map();
-
-  async function flushMicrotasks(rounds = 5) {
-    for (let i = 0; i < rounds; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-  }
-
-  return {
-    now: () => current,
-    pending: () => timers.size,
-    setTimer(fn, ms) {
-      const id = nextId++;
-      timers.set(id, { at: current + Math.max(0, ms), fn });
-      return id;
-    },
-    clearTimer(id) {
-      timers.delete(id);
-    },
-    async flush() {
-      await flushMicrotasks();
-    },
-    async advance(ms) {
-      const target = current + ms;
-      while (true) {
-        let earliestId = null;
-        let earliestAt = Infinity;
-        for (const [id, entry] of timers) {
-          if (entry.at <= target && entry.at < earliestAt) {
-            earliestAt = entry.at;
-            earliestId = id;
-          }
-        }
-        if (earliestId == null) break;
-        const entry = timers.get(earliestId);
-        timers.delete(earliestId);
-        current = entry.at;
-        entry.fn();
-        await flushMicrotasks();
-      }
-      current = target;
-      await flushMicrotasks();
-    },
-  };
-}
-
-function makeMemoryDevice(initial = {}) {
-  const saved = new Map(Object.entries(initial));
-  return {
-    saved,
-    async saveSource(name, data, at) {
-      saved.set(name, { data: structuredClone(data), at });
-    },
-    async loadAll() {
-      const out = {};
-      for (const [k, v] of saved) out[k] = structuredClone(v);
-      return out;
-    },
-    async wipe() {
-      saved.clear();
-    },
-  };
-}
-
-function makeStubApi({ storeData, membersData, handlers = {} } = {}) {
-  const calls = [];
-  let inFlight = 0;
-  let maxInFlight = 0;
-
-  async function track(kind, params, fn) {
-    inFlight += 1;
-    if (inFlight > maxInFlight) maxInFlight = inFlight;
-    try {
-      await Promise.resolve();
-      return await fn();
-    } finally {
-      inFlight -= 1;
-    }
-  }
-
-  const api = {
-    calls,
-    get maxInFlight() {
-      return maxInFlight;
-    },
-    async store() {
-      calls.push({ source: 'store', params: {}, clickup: false });
-      return track('store', {}, async () => {
-        if (handlers.store) return handlers.store();
-        return structuredClone(storeData);
-      });
-    },
-    async read(source, params = {}) {
-      calls.push({ source, params: structuredClone(params), clickup: true });
-      return track(source, params, async () => {
-        if (handlers[source]) return handlers[source](params);
-        if (source === 'members') return structuredClone(membersData);
-        if (source === 'timer') return { data: null };
-        if (source === 'entries') return { data: [] };
-        if (source === 'list') {
-          return {
-            statuses: [
-              { status: 'in progress', color: '#3b82f6', type: 'custom' },
-              { status: 'qc', color: '#a855f7', type: 'done' },
-              { status: 'backlog', color: '#9ca3af', type: 'open' },
-              { status: 'complete', color: '#22c55e', type: 'closed' },
-            ],
-          };
-        }
-        if (source === 'tasks') return { tasks: [], last_page: true };
-        if (source === 'changes') return { tasks: [], last_page: true };
-        if (source === 'since') return {};
-        throw new Error(`Unexpected source: ${source}`);
-      });
-    },
-  };
-
-  return api;
-}
+import { makeClock, makeMembers, makeMemoryDevice, makeRawLeave, makeRawTask, makeSources, makeStore, makeStubApi, START } from './fakes.js';
 
 describe('sources', () => {
   it('takes members only as {team} of the configured workspace; anything else is clickup_down', async () => {
@@ -239,7 +20,7 @@ describe('sources', () => {
       // The saved store is there first, so the configured workspace is known when the members arrive.
       const storeData = makeStore({ peopleIds: ['101'] });
       const sources = createSources({
-        api: makeStubApi({ storeData, membersData: answer }),
+        api: makeStubApi({ now: clock.now, storeData, membersData: answer }),
         device: makeMemoryDevice({ store: { data: storeData, at: clock.now() } }),
         now: clock.now,
         setTimer: clock.setTimer,
@@ -255,10 +36,10 @@ describe('sources', () => {
     }
   });
 
-  it('follows reading times: timers/today 30s, changes/store 60s, older/full lists/members hourly; max 4 in flight; never reads counts lists', async () => {
+  it('follows reading times: live as the server says, store 60s, older/full lists/members hourly, changes never without a gap; max 4 in flight; never reads counts lists', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101', '102'] });
-    const api = makeStubApi({ storeData, membersData: makeMembers(['101', '102']) });
+    const api = makeStubApi({ now: clock.now, storeData, membersData: makeMembers(['101', '102']) });
     const device = makeMemoryDevice();
 
     const sources = createSources({
@@ -282,19 +63,14 @@ describe('sources', () => {
 
     const afterStart = api.calls.length;
     await clock.advance(30_000);
-    expect(countSince(afterStart, (c) => c.source === 'timer')).toBe(2);
-    expect(countSince(afterStart, (c) => c.source === 'entries')).toBe(1);
-    expect(countSince(afterStart, (c) => c.source === 'store')).toBe(0);
-    expect(countSince(afterStart, (c) => c.source === 'changes')).toBe(0);
+    expect(countSince(afterStart, (c) => c.source === 'live')).toBe(5);
+    expect(countSince(afterStart, () => true)).toBe(5);
 
     const after30s = api.calls.length;
     await clock.advance(30_000);
-    expect(countSince(after30s, (c) => c.source === 'timer')).toBe(2);
-    expect(countSince(after30s, (c) => c.source === 'entries')).toBe(1);
+    expect(countSince(after30s, (c) => c.source === 'live')).toBe(5);
     expect(countSince(after30s, (c) => c.source === 'store')).toBe(1);
-    expect(countSince(after30s, (c) => c.source === 'changes')).toBe(1);
-    expect(countSince(after30s, (c) => c.source === 'tasks')).toBe(0);
-    expect(countSince(after30s, (c) => c.source === 'members')).toBe(0);
+    expect(countSince(after30s, () => true)).toBe(6);
 
     // Advance to 59 minutes: no hourly re-reads yet
     const beforeHourly = api.calls.length;
@@ -307,14 +83,15 @@ describe('sources', () => {
     await clock.advance(60_000);
     expect(countSince(atHour, (c) => c.source === 'members')).toBe(1);
     expect(countSince(atHour, (c) => c.source === 'tasks')).toBeGreaterThanOrEqual(5);
-    // today runs at 59:30 and 60:00 (from === to); older runs at 60:00 (from !== to)
-    expect(countSince(atHour, (c) => c.source === 'entries' && c.params.from === c.params.to)).toBe(2);
     expect(countSince(atHour, (c) => c.source === 'entries' && c.params.from !== c.params.to)).toBe(1);
+    // The live answers hold the timers, today and the changes, so nothing else ever asks for them.
+    expect(countSince(0, (c) => c.source === 'timer' || c.source === 'changes')).toBe(0);
+    expect(countSince(0, (c) => c.source === 'entries' && c.params.from === c.params.to)).toBe(0);
 
     sources.stop();
   });
 
-  it('stays at or below 25 ClickUp requests per minute after the first minute (10 minutes, 8 people, normal data)', async () => {
+  it('asks ClickUp nothing itself after the first minute (10 minutes, 8 people, normal data): the server does, once for every page', async () => {
     const clock = makeClock();
     const eight = ['101', '102', '103', '104', '105', '106', '107', '108'];
     const storeData = makeStore({ peopleIds: eight });
@@ -323,6 +100,7 @@ describe('sources', () => {
       makeRawTask('b2', 'L-dig', { updatedAt: 1000 }),
     ];
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(eight),
       handlers: {
@@ -363,14 +141,9 @@ describe('sources', () => {
       perMinute.push(clickupCount);
     }
 
-    const totalAfterFirst = api.calls.slice(afterFirstMinute).filter((c) => c.clickup).length;
-    const avgPerMinute = totalAfterFirst / 9;
-
     expect(api.maxInFlight).toBeLessThanOrEqual(4);
-    expect(Math.max(...perMinute)).toBeLessThanOrEqual(25);
-    expect(avgPerMinute).toBeLessThanOrEqual(25);
-    // Exact budget with 8 people: 16 timers + 2 today + 1 changes = 19 ClickUp req/min
-    expect(perMinute).toEqual([19, 19, 19, 19, 19, 19, 19, 19, 19]);
+    expect(perMinute).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(api.calls.slice(afterFirstMinute).filter((c) => c.source === 'live')).toHaveLength(90);
 
     sources.stop();
   });
@@ -378,7 +151,7 @@ describe('sources', () => {
   it('makes no requests while tab is hidden and reads at once when shown again', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101'] });
-    const api = makeStubApi({ storeData, membersData: makeMembers(['101']) });
+    const api = makeStubApi({ now: clock.now, storeData, membersData: makeMembers(['101']) });
     const device = makeMemoryDevice();
 
     const sources = createSources({
@@ -402,24 +175,22 @@ describe('sources', () => {
     sources.visibility(true);
     await clock.flush();
     expect(api.calls.length).toBeGreaterThan(beforeHidden);
-    expect(api.calls.slice(beforeHidden).some((c) => c.source === 'timer')).toBe(true);
+    expect(api.calls.slice(beforeHidden).filter((c) => c.source === 'live')).toHaveLength(1);
 
     sources.stop();
   });
 
-  it('stops all reads for retryAfter seconds on slow_down and keeps data age', async () => {
+  it('stops all other reads for retryAfter seconds when a live answer says slow_down, and keeps data age', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101'] });
     let shouldSlowDown = false;
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
         timer: () => {
-          if (shouldSlowDown) {
-            shouldSlowDown = false;
-            throw new ApiError('slow_down', 40);
-          }
+          if (shouldSlowDown) throw new ApiError('slow_down', 40);
           return { data: null };
         },
       },
@@ -442,29 +213,33 @@ describe('sources', () => {
     expect(initialAt).toBe(clock.now());
 
     shouldSlowDown = true;
-    await clock.advance(30_000);
+    await clock.advance(36_000);
     expect(sources.snapshot().status.timers.state).toBe('failed');
     expect(sources.snapshot().status.timers.code).toBe('slow_down');
     expect(sources.snapshot().status.timers.at).toBe(initialAt);
 
-    const callsAtSlowDown = api.calls.length;
+    // The last such answer came now, so the store that is due at 60 s waits until 76 s.
+    shouldSlowDown = false;
+    const others = () => api.calls.filter((c) => c.source !== 'live').length;
+    const callsAtSlowDown = others();
     await clock.advance(39_999);
-    expect(api.calls.length).toBe(callsAtSlowDown);
+    expect(others()).toBe(callsAtSlowDown);
+    expect(sources.snapshot().status.timers.state).toBe('ok'); // the stream went on
 
     await clock.advance(1);
-    expect(api.calls.length).toBeGreaterThan(callsAtSlowDown);
-    expect(sources.snapshot().status.timers.state).toBe('ok');
+    expect(others()).toBeGreaterThan(callsAtSlowDown);
 
     sources.stop();
   });
 
-  it('handles changes: removes book now complete, replaces waiting leave with approved, paginates 100 tasks, keeps newer updatedAt, asks since from 5 min before last good look', async () => {
+  it('handles changes: removes book now complete, replaces waiting leave with approved, paginates 100 tasks, keeps newer updatedAt, asks since from 5 min before what it knows', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101'] });
     let changeStep = 0;
     const seenChangeParams = [];
 
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -486,7 +261,8 @@ describe('sources', () => {
           }
           return { tasks: [], last_page: true };
         },
-        changes: (params) => {
+        changes: ({ isLive, ...params }) => {
+          if (isLive) return { tasks: [], last_page: true }; // the page's own look is tested here
           seenChangeParams.push(params);
           if (changeStep === 0) {
             if (params.page === 0) {
@@ -537,10 +313,12 @@ describe('sources', () => {
     expect(sources.snapshot().data.leaves[0].state).toBe('waiting');
 
     await clock.advance(60_000);
+    readLeave();
+    await clock.flush();
     changeStep = 1;
 
-    // Asked from 5 minutes before last good look
-    expect(seenChangeParams[0].since).toBe(startTime - 5 * 60_000);
+    // The last live answer came a minute after the start.
+    expect(seenChangeParams[0].since).toBe(startTime + 60_000 - 5 * 60_000);
     expect(seenChangeParams.map((p) => p.page)).toEqual([0, 1]);
 
     // b1 left open books; b2 kept its newer status ('in progress', not overwritten by older 'qc')
@@ -566,12 +344,12 @@ describe('sources', () => {
       const asked = [];
       const sources = createSources({
         api: makeStubApi({
+          now: serverNow,
           storeData,
           membersData: makeMembers(['101']),
           handlers: {
-            store: () => ({ ...structuredClone(storeData), now: serverNow() }),
-            changes: ({ since }) => {
-              asked.push(serverNow() - since);
+            changes: ({ since, isLive }) => {
+              if (!isLive) asked.push(serverNow() - since);
               return { tasks: [], last_page: true };
             },
           },
@@ -584,11 +362,19 @@ describe('sources', () => {
       });
       sources.start();
       await clock.flush();
-      await clock.advance(120_000);
-      // Each look reaches back 5 minutes before the one a minute ago.
-      expect(asked).toEqual([6 * 60_000, 6 * 60_000]);
-      // The age of what is shown stays in the device's own time.
-      expect(sources.snapshot().status.leave).toEqual({ at: clock.now(), state: 'ok', code: null });
+      for (let look = 0; look < 2; look += 1) {
+        await clock.advance(60_000);
+        readLeave();
+        await clock.flush();
+      }
+      // Each look reaches back 5 minutes before the live answer that has just come.
+      expect(asked).toEqual([5 * 60_000, 5 * 60_000]);
+      // So does the age of what is shown: it is compared with the server's times.
+      const { leave } = sources.snapshot().status;
+      expect(leave.state).toBe('ok');
+      expect(serverNow() - leave.at).toBeGreaterThanOrEqual(0);
+      expect(serverNow() - leave.at).toBeLessThanOrEqual(30_000);
+      expect(sources.snapshot().status.members.at).toBe(serverNow() - 120_000); // read before the store told the time
       sources.stop();
     });
   }
@@ -616,6 +402,7 @@ describe('sources', () => {
     });
 
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -676,6 +463,7 @@ describe('sources', () => {
     );
 
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -744,6 +532,7 @@ describe('sources', () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101'] });
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -796,6 +585,7 @@ describe('sources', () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101', '999'] }); // 999 left the workspace
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
     });
@@ -833,6 +623,7 @@ describe('sources', () => {
     let resolveMembers;
     const storeData = makeStore({ peopleIds: ['101'] });
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -881,6 +672,7 @@ describe('sources', () => {
     const start = clock.now() - 30 * 60_000;
     const end = clock.now() - 10 * 60_000;
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -928,6 +720,7 @@ describe('sources', () => {
     const storeData = makeStore({ peopleIds: ['101'] });
     let mode = 'signed_out';
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -983,19 +776,18 @@ describe('sources', () => {
     sources.stop();
   });
 
-  it('backs off up to 5 minutes on repeated clickup_down / offline errors', async () => {
+  it('backs off on errors: the live route up to 1 minute, the other reads up to 5', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101'] });
-    const timerCallTimes = [];
+    const asked = { live: [], members: [] };
+    const fail = (source, code) => () => {
+      asked[source].push(clock.now());
+      throw new ApiError(code);
+    };
     const api = makeStubApi({
+      now: clock.now,
       storeData,
-      membersData: makeMembers(['101']),
-      handlers: {
-        timer: () => {
-          timerCallTimes.push(clock.now());
-          throw new ApiError('clickup_down');
-        },
-      },
+      handlers: { live: fail('live', 'offline'), members: fail('members', 'clickup_down') },
     });
     const device = makeMemoryDevice();
 
@@ -1013,17 +805,9 @@ describe('sources', () => {
     await clock.flush();
     await clock.advance(20 * 60_000);
 
-    const gaps = [];
-    for (let i = 1; i < timerCallTimes.length; i += 1) {
-      gaps.push(timerCallTimes[i] - timerCallTimes[i - 1]);
-    }
-    // Growing waits (30s, 60s, 120s, 240s, 300s, 300s...) capped at 5 minutes
-    expect(gaps[0]).toBe(30_000);
-    expect(gaps[1]).toBe(60_000);
-    expect(gaps[2]).toBe(120_000);
-    expect(gaps[3]).toBe(240_000);
-    expect(gaps[4]).toBe(300_000);
-    expect(gaps[5]).toBe(300_000);
+    const gaps = (times) => times.slice(1).map((time, i) => (time - times[i]) / 1000);
+    expect(gaps(asked.live).slice(0, 7)).toEqual([6, 12, 24, 48, 60, 60, 60]);
+    expect(gaps(asked.members)).toEqual([60, 120, 240, 300, 300]);
 
     sources.stop();
   });
@@ -1034,6 +818,7 @@ describe('sources', () => {
     let resolveOlder;
     let resolveLeave;
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: { team: { id: 'team-1', members: [] } },
       handlers: {
@@ -1109,14 +894,12 @@ describe('sources', () => {
     let corrupt = false;
     const start = clock.now() - 60_000;
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
         members: () => (corrupt ? { team: null } : makeMembers(['101'])),
-        timer: () =>
-          corrupt
-            ? {}
-            : { data: { id: 'run-1', user: { id: 101 }, start: String(start), duration: String(-start), task: '0' } },
+        timer: () => ({ data: { id: 'run-1', user: { id: 101 }, start: String(start), duration: String(-start), task: '0' } }),
         entries: () =>
           corrupt
             ? { ok: true }
@@ -1127,7 +910,6 @@ describe('sources', () => {
           }
           return { tasks: [], last_page: true };
         },
-        changes: () => (corrupt ? {} : { tasks: [], last_page: true }),
         since: () => ({ b1: { current_status: { total_time: { since: '1700000000000' } } } }),
       },
     });
@@ -1151,6 +933,7 @@ describe('sources', () => {
     expect(sources.snapshot().data.tasks.digitization).toHaveLength(1);
 
     corrupt = true;
+    api.live = async () => ({}); // the server checks what ClickUp gives; the page checks the server
     await clock.advance(60 * 60_000);
 
     const snap = sources.snapshot();
@@ -1176,6 +959,7 @@ describe('sources', () => {
     const leavePagesSeen = [];
     const servicesPagesSeen = [];
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -1238,6 +1022,7 @@ describe('sources', () => {
     let resolveToday;
     let resolveOlder;
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -1280,7 +1065,7 @@ describe('sources', () => {
     await clock.advance(30_000);
 
     // Before new-day today is read, data.entries MUST be null (not [] -> nobody looks "not started")
-    expect(olderCallsAfterMidnight).toBe(1);
+    expect(olderCallsAfterMidnight).toBe(1); // before the live answer is there
     expect(sources.snapshot().data.entries).toBeNull();
 
     // Once new-day today arrives (even while older is still pending), moved day1 entry is present!
@@ -1307,8 +1092,8 @@ describe('sources', () => {
       },
     });
     let resolveFreshToday;
-    let resolveFreshTimer;
     const api2 = makeStubApi({
+      now: nextDayClock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -1320,10 +1105,6 @@ describe('sources', () => {
           }
           return new Promise(() => {});
         },
-        timer: () =>
-          new Promise((r) => {
-            resolveFreshTimer = r;
-          }),
       },
     });
     const sources2 = createSources({
@@ -1342,7 +1123,6 @@ describe('sources', () => {
 
     // Once today resolves for the new day, moved yesterday entry appears even before older finishes
     resolveFreshToday({ data: [] });
-    resolveFreshTimer({ data: null });
     await nextDayClock.flush();
     expect(sources2.snapshot().data.entries.map((e) => e.id)).toEqual(['e-prev']);
     expect(sources2.snapshot().data.running).toEqual({ '101': null });
@@ -1356,6 +1136,7 @@ describe('sources', () => {
     let failLeave = true;
 
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -1390,9 +1171,11 @@ describe('sources', () => {
     expect(sources.snapshot().status.home.state).toBe('ok');
     expect(sources.snapshot().status.leave.state).toBe('failed');
 
-    // Minute 1: changes fails with offline -> loaded kinds become failed with 'offline'
+    // The server no longer gets the changes -> loaded kinds become failed once what they show is older than 30 s
     failChanges = true;
-    await clock.advance(60_000);
+    await clock.advance(30_000);
+    for (const k of ['books', 'services', 'projects', 'home']) expect(sources.snapshot().status[k]).toMatchObject({ at: t0, state: 'ok' });
+    await clock.advance(6000);
     const failedSnap = sources.snapshot();
     for (const k of ['books', 'services', 'projects', 'home']) {
       expect(failedSnap.status[k].state).toBe('failed');
@@ -1401,10 +1184,10 @@ describe('sources', () => {
     }
     expect(failedSnap.status.leave.state).toBe('failed');
 
-    // Minute 2: changes succeeds -> kinds whose full read was good become ok with at = look start; failed leave stays failed
+    // The next good answer -> kinds whose full read was good become ok with its changesAt; failed leave stays failed
     failChanges = false;
-    const lookTime = clock.now() + 60_000;
-    await clock.advance(60_000);
+    const lookTime = clock.now() + 6000;
+    await clock.advance(6000);
     const recoveredSnap = sources.snapshot();
     for (const k of ['books', 'services', 'projects', 'home']) {
       expect(recoveredSnap.status[k].state).toBe('ok');
@@ -1422,6 +1205,7 @@ describe('sources', () => {
     let moved = false;
 
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -1432,14 +1216,7 @@ describe('sources', () => {
           return { tasks: [], last_page: true };
         },
         changes: () => {
-          if (!moved) {
-            moved = true;
-            return {
-              tasks: [makeRawTask('t-move', 'L-cov', { updatedAt: 2000 })],
-              last_page: true,
-            };
-          }
-          return { tasks: [], last_page: true };
+          return { tasks: moved ? [makeRawTask('t-move', 'L-cov', { updatedAt: 2000 })] : [], last_page: true };
         },
         since: () => ({ 't-move': { current_status: { total_time: { since: '1700000000000' } } } }),
       },
@@ -1460,7 +1237,8 @@ describe('sources', () => {
     expect(sources.snapshot().data.tasks.digitization.map((t) => t.id)).toEqual(['t-move']);
     expect(sources.snapshot().data.tasks.covers).toEqual([]);
 
-    await clock.advance(60_000);
+    moved = true;
+    await clock.advance(6000);
     expect(sources.snapshot().data.tasks.digitization).toEqual([]);
     expect(sources.snapshot().data.tasks.covers.map((t) => t.id)).toEqual(['t-move']);
 
@@ -1478,6 +1256,7 @@ describe('sources', () => {
     const storeResolvers = [];
     const storeData = makeStore({ peopleIds: ['101'] });
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -1540,6 +1319,7 @@ describe('sources', () => {
     let changed = false;
 
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -1574,8 +1354,7 @@ describe('sources', () => {
           return { tasks: [], last_page: true };
         },
         changes: () => {
-          if (!changed) {
-            changed = true;
+          if (changed) {
             return {
               tasks: [
                 makeRawTask('b-brand-new-status', 'L-dig', { status: 'Brand New Step', statusType: 'custom', updatedAt: 2000 }),
@@ -1618,7 +1397,8 @@ describe('sources', () => {
       'b-ar',
     ]);
 
-    await clock.advance(60_000);
+    changed = true;
+    await clock.advance(6000);
     expect(sources.snapshot().data.tasks.digitization.map((t) => t.id)).toEqual([
       'b-ip',
       'b-qc',
@@ -1632,7 +1412,7 @@ describe('sources', () => {
   it('10. reads lists (statuses with colours) hourly for books, services and projects, never for counts, leave or home', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101'] });
-    const api = makeStubApi({ storeData, membersData: makeMembers(['101']) });
+    const api = makeStubApi({ now: clock.now, storeData, membersData: makeMembers(['101']) });
     const device = makeMemoryDevice();
 
     const sources = createSources({
@@ -1677,7 +1457,7 @@ describe('sources', () => {
     sources.stop();
   });
 
-  it('11. fails books on since error, retries missing since on changes, and throttles empty since answers to once per 10 min', async () => {
+  it('11. fails books on since error, retries missing since once a minute, and throttles empty since answers to once per 10 min', async () => {
     const clock = makeClock();
     const storeData = makeStore({ peopleIds: ['101'] });
     const sinceRequests = [];
@@ -1685,6 +1465,7 @@ describe('sources', () => {
     let nextChanges = [];
 
     const api = makeStubApi({
+      now: clock.now,
       storeData,
       membersData: makeMembers(['101']),
       handlers: {
@@ -1735,14 +1516,14 @@ describe('sources', () => {
     expect(sources.snapshot().data.tasks.digitization.map((t) => t.id)).toEqual(['b1', 'b-empty']);
     expect(sinceRequests).toHaveLength(1);
 
-    // Next changes look (1 min): b2 added via changes, since still fails -> asks b1, b-empty, b2; books stays failed
+    // A minute later: b2 came with the changes, since still fails -> asks b1, b-empty, b2; books stays failed
     nextChanges = [makeRawTask('b2', 'L-dig', { status: 'in progress', updatedAt: 2000 })];
     await clock.advance(60_000);
     expect(sinceRequests).toHaveLength(2);
     expect(sinceRequests[1].ids).toEqual(['b-empty', 'b1', 'b2']);
     expect(sources.snapshot().status.books.state).toBe('failed');
 
-    // Next changes look (2 min): since succeeds, answering b1 and b2, nothing for b-empty
+    // Another minute: since succeeds, answering b1 and b2, nothing for b-empty
     nextChanges = [];
     sinceMode = 'ok';
     await clock.advance(60_000);
@@ -1774,7 +1555,7 @@ describe('sources', () => {
       const clock = makeClock();
       const storeData = makeStore({ peopleIds: ['101'] });
       const device = makeMemoryDevice();
-      const api = makeStubApi({ storeData, membersData: makeMembers(['101', '102']), handlers });
+      const api = makeStubApi({ now: clock.now, storeData, membersData: makeMembers(['101', '102']), handlers });
       const onChange = vi.fn();
       const sources = createSources({
         api,
@@ -1808,7 +1589,7 @@ describe('sources', () => {
     });
 
     it('reads the hours of someone newly shown at once, and nothing extra for other changes', async () => {
-      const { clock, api, sources } = startWith();
+      const { clock, storeData, api, sources } = startWith();
       await clock.flush();
       const { settings } = sources.snapshot().data.store;
 
@@ -1817,11 +1598,13 @@ describe('sources', () => {
       await clock.flush();
       expect(api.calls).toEqual([]);
 
+      storeData.settings.people['102'] = { show: true }; // it was saved, so the server knows
       applySettings({ ...settings, people: { ...settings.people, 102: { show: true } } }, 3);
       await clock.flush();
-      const asked = api.calls.filter((c) => c.source === 'entries').map((c) => c.params.users);
-      expect(asked).toEqual(['101,102', '101,102']);
-      expect(api.calls.filter((c) => c.source === 'timer').map((c) => c.params.user)).toEqual(['101', '102']);
+      expect(api.calls.map((c) => c.source).sort()).toEqual(['entries', 'live']);
+      expect(api.calls.find((c) => c.source === 'entries').params.users).toBe('101,102');
+      expect(sources.snapshot().data.running).toEqual({ 101: null, 102: null });
+      expect(sources.snapshot().data.hoursFor).toEqual(['101', '102']);
       sources.stop();
     });
 
@@ -1835,7 +1618,8 @@ describe('sources', () => {
       applySettings(show('101', '102'), 3);
       await clock.flush();
       const asked = api.calls.filter((c) => c.source === 'entries').map((c) => c.params.users);
-      expect(asked.sort()).toEqual(['101,102', '101,102', '102', '102']);
+      expect(asked.sort()).toEqual(['101,102', '102']);
+      expect(api.calls.filter((c) => c.source === 'live')).toHaveLength(2); // the first may have been before the save
       sources.stop();
     });
 
@@ -1872,7 +1656,7 @@ describe('sources', () => {
     function startWith(handlers = {}) {
       const clock = makeClock();
       const storeData = makeStore({ peopleIds: ['101'] });
-      const api = makeStubApi({ storeData, membersData: makeMembers(['101']), handlers });
+      const api = makeStubApi({ now: clock.now, storeData, membersData: makeMembers(['101']), handlers });
       const sources = createSources({
         api,
         device: makeMemoryDevice(),
@@ -1928,13 +1712,13 @@ describe('sources', () => {
       });
       await clock.flush();
       isSlow = true;
-      await clock.advance(30_000);
+      await clock.advance(36_000);
       expect(sources.snapshot().status.timers.code).toBe('slow_down');
       isSlow = false;
       api.calls.length = 0;
       readStore();
       await clock.advance(39_000);
-      expect(asked()).toEqual([]);
+      expect(asked().filter((source) => source !== 'live')).toEqual([]);
       await clock.advance(1000);
       expect(asked()).toContain('store');
       sources.stop();
@@ -1965,7 +1749,7 @@ describe('sources', () => {
 
     function startWith(handlers = {}) {
       const clock = makeClock();
-      const api = makeStubApi({ storeData: makeStore({ peopleIds: ['101'] }), membersData: makeMembers(['101']), handlers });
+      const api = makeStubApi({ now: clock.now, storeData: makeStore({ peopleIds: ['101'] }), membersData: makeMembers(['101']), handlers });
       const sources = createSources({
         api,
         device: makeMemoryDevice(),
@@ -2020,15 +1804,16 @@ describe('sources', () => {
       let release = null;
       let hold = false;
       const { clock, api, sources } = startWith({
-        changes: async () => {
-          if (hold) await new Promise((resolve) => { release = resolve; });
+        changes: async ({ isLive }) => {
+          if (hold && !isLive) await new Promise((resolve) => { release = resolve; });
           return { tasks: [], last_page: true };
         },
       });
       await clock.flush();
       hold = true;
       api.calls.length = 0;
-      await clock.advance(60_000);
+      readLeave();
+      await clock.flush();
       readLeave();
       await clock.flush();
       hold = false;
@@ -2075,12 +1860,12 @@ describe('sources', () => {
       });
       await clock.flush();
       isSlow = true;
-      await clock.advance(30_000);
+      await clock.advance(36_000);
       isSlow = false;
       api.calls.length = 0;
       readLeave();
       await clock.advance(39_000);
-      expect(asked(api)).toEqual([]);
+      expect(asked(api).filter((source) => source !== 'live')).toEqual([]);
       await clock.advance(1000);
       expect(asked(api)).toEqual(expect.arrayContaining(['store', 'changes']));
       sources.stop();
@@ -2113,7 +1898,7 @@ describe('sources', () => {
     function startWith({ storeData = makeStore({ peopleIds: ['101'] }), device = makeMemoryDevice(), handlers = {}, members = ['101', '102'], at } = {}) {
       const clock = makeClock(at);
       const membersData = makeMembers(members);
-      const api = makeStubApi({ storeData, membersData, handlers });
+      const api = makeStubApi({ now: clock.now, storeData, membersData, handlers });
       const sources = createSources({
         api,
         device,
@@ -2145,7 +1930,7 @@ describe('sources', () => {
 
     it('someone newly shown joins only when both reads have them, not while one fails', async () => {
       let isDown = false;
-      const { clock, sources, hoursFor } = startWith({
+      const { clock, storeData, sources, hoursFor } = startWith({
         handlers: {
           entries: (params) => {
             if (isDown && !isToday(params)) throw new ApiError('clickup_down');
@@ -2155,6 +1940,7 @@ describe('sources', () => {
       });
       await clock.flush();
       isDown = true;
+      storeData.settings.people = shown('101', '102');
       applySettings({ people: shown('101', '102') }, 2);
       expect(hoursFor()).toEqual(['101']);
       await clock.flush();
@@ -2206,9 +1992,10 @@ describe('sources', () => {
     it('the first opening asks once, with and without a kept store', async () => {
       const kept = makeStore({ peopleIds: ['101'] });
       for (const device of [makeMemoryDevice(), makeMemoryDevice({ store: { data: kept, at: 1 } })]) {
-        const { clock, sources, asked } = startWith({ storeData: makeStore({ peopleIds: ['101', '102'] }), device });
+        const { clock, api, sources, asked } = startWith({ storeData: makeStore({ peopleIds: ['101', '102'] }), device });
         await clock.flush();
-        expect(asked()).toEqual([['older', '101,102'], ['today', '101,102']]);
+        expect(asked()).toEqual([['older', '101,102']]);
+        expect(api.calls.filter((c) => c.source === 'live')).toHaveLength(1);
         sources.stop();
       }
     });
@@ -2261,6 +2048,7 @@ describe('sources', () => {
       isHeld = true;
       await clock.advance(6 * 60_000);
       expect(cairoDayOf(clock.now())).toBe('2026-12-21');
+      storeData.settings.people = shown('101', '102');
       applySettings({ people: shown('101', '102') }, 2);
       await clock.flush();
       expect(hoursFor()).toEqual(['101']); // yesterday is not known for 102, only today
@@ -2279,7 +2067,7 @@ describe('wake', () => {
   /** Everything was read, then the tab was hidden for `hidden` ms. `since(n)` counts the requests of each source after the n-th. */
   async function openHidden({ hidden = 3 * 60 * MIN, handlers } = {}) {
     const clock = makeClock();
-    const api = makeStubApi({ storeData: makeStore({ peopleIds: ['101'] }), membersData: makeMembers(['101']), handlers });
+    const api = makeStubApi({ now: clock.now, storeData: makeStore({ peopleIds: ['101'] }), membersData: makeMembers(['101']), handlers });
     const sources = createSources({
       api, device: makeMemoryDevice(), now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, isVisible: () => true,
     });
@@ -2302,13 +2090,13 @@ describe('wake', () => {
     const at = clock.now();
     sources.wake();
     await clock.flush();
-    expect(since(asked)).toEqual({ store: 1, members: 1, timer: 1, entries: 2, list: 3, tasks: 5, changes: 1 });
+    expect(since(asked)).toEqual({ store: 1, members: 1, live: 1, entries: 1, list: 3, tasks: 5, changes: 1 });
     for (const name of ['store', 'members', 'timers', 'today', 'older', 'books', 'services', 'leave']) {
       expect(sources.snapshot().status[name], name).toMatchObject({ at, state: 'ok' });
     }
     const first = api.calls.length;
     await clock.advance(2 * MIN);
-    expect(since(first)).toEqual({ store: 1, timer: 3, entries: 3, changes: 1 });
+    expect(since(first)).toEqual({ store: 1, live: 19 });
     expect(clock.pending()).toBe(0);
     const last = api.calls.length;
     await clock.advance(3 * 60 * MIN);
@@ -2324,7 +2112,7 @@ describe('wake', () => {
     const { clock, sources, since, asked } = await openHidden({ hidden: 45_000 });
     sources.wake();
     await clock.flush();
-    expect(since(asked)).toEqual({ timer: 1, entries: 1 });
+    expect(since(asked)).toEqual({ live: 1 });
     sources.stop();
   });
 
@@ -2372,13 +2160,14 @@ describe('wake', () => {
       const before = api.calls.length;
       sources.wake();
       await clock.advance(5 * MIN);
-      expect(api.calls, code).toHaveLength(before);
+      // Told to slow down, only the live route goes on: the server leaves ClickUp alone by itself.
+      expect(api.calls.slice(before).filter((call) => code === 'signed_out' || call.source !== 'live'), code).toEqual([]);
       expect(clock.pending(), code).toBe(0);
       sources.stop();
     }
   });
 
-  it('with a refused key it reads the store only', async () => {
+  it('with a refused key it reads the store and asks the live route only', async () => {
     let isRefused = false;
     const { clock, sources, api, since } = await openHidden({
       handlers: { timer: () => { if (isRefused) throw new ApiError('key_refused'); return { data: null }; } },
@@ -2391,7 +2180,7 @@ describe('wake', () => {
     const before = api.calls.length;
     sources.wake();
     await clock.advance(5 * MIN);
-    expect(Object.keys(since(before))).toEqual(['store']);
+    expect(Object.keys(since(before)).sort()).toEqual(['live', 'store']);
     sources.stop();
   });
 
@@ -2436,5 +2225,244 @@ describe('wake', () => {
     await clock.flush();
     for (const name of ['books', 'services', 'leave']) expect(sources.snapshot().status[name].at, name).toBe(clock.now());
     sources.stop();
+  });
+});
+
+describe('after the second review', () => {
+  const SECOND = 1000;
+  const MINUTE = 60 * SECOND;
+  const raw = (extra = {}, options = {}) => makeRawTask('t', 'L-dig', { ...options, extra });
+
+  /** A page on a live route whose answers the test sets: `server.answer` goes over the usual one. `skew`: the server is ahead. */
+  function open({ people = ['101'], skew = 0, answer = {}, handlers = {} } = {}) {
+    const clock = makeClock();
+    const server = { answer, changes: [], number: 0 };
+    const live = async () => {
+      const now = clock.now() + skew;
+      server.number += 1;
+      return structuredClone({
+        version: `abcdef012345.${server.number}`, now, askAgainIn: 6000, day: '2026-12-20', users: people,
+        timers: Object.fromEntries(people.map((id) => [id, null])), timersAt: Object.fromEntries(people.map((id) => [id, now])),
+        today: [], todayAt: now, todayUsers: people,
+        changes: server.changes, changesAt: now, changesFrom: now - 2 * MINUTE, error: null, ...server.answer,
+      });
+    };
+    const page = makeSources({
+      clock, now: () => clock.now() + skew, storeData: makeStore({ peopleIds: people }), membersData: makeMembers(people), handlers: { live, ...handlers },
+    });
+    page.sources.start();
+    return {
+      ...page,
+      server,
+      status: (name) => page.sources.snapshot().status[name],
+      looks: () => page.api.calls.filter(({ source }) => source === 'changes'),
+      books: () => page.sources.snapshot().data.tasks.digitization.map(({ status }) => status),
+    };
+  }
+
+  /** The books list gives what `read()` says, the others nothing. */
+  const booksFrom = (read) => async ({ key }) => ({ tasks: key === 'digitization' ? await read() : [], last_page: true });
+
+  describe('a device clock 0.9 s fast', () => {
+    const lost = { changes: () => ({ tasks: [raw({}, { status: 'qc', updatedAt: 2500 })], last_page: true }), tasks: booksFrom(() => [raw()]) };
+
+    it('what the server lost just after the page opened is read', async () => {
+      const { clock, server, looks, books, sources } = open({ skew: -900, handlers: lost });
+      await clock.flush();
+      server.answer = { changesFrom: START - 400 }; // the server's time when the lists were read: START - 900
+      await clock.advance(6000);
+      expect(looks()).toHaveLength(1);
+      expect(books()).toEqual(['qc']);
+      await clock.advance(5 * MINUTE);
+      expect(looks()).toHaveLength(1);
+      sources.stop();
+    });
+
+    it('what the server lost just after the page looked itself is read', async () => {
+      const { clock, server, looks, sources } = open({ skew: -900, handlers: lost });
+      await clock.flush();
+      await clock.advance(3000);
+      readLeave(); // looks at START + 2100 of the server
+      await clock.flush();
+      expect(looks()).toHaveLength(1);
+      server.answer = { changesFrom: START + 2600 };
+      await clock.advance(2 * MINUTE);
+      expect(looks()).toHaveLength(2);
+      await clock.advance(5 * MINUTE);
+      expect(looks()).toHaveLength(2);
+      sources.stop();
+    });
+  });
+
+  for (const skew of [-900, 0, 900]) {
+    it(`an ordinary open looks for no changes itself, and once when the server lost some just then (server ${skew} ms ahead)`, async () => {
+      const ordinary = open({ skew });
+      await ordinary.clock.flush();
+      await ordinary.clock.advance(10 * MINUTE);
+      expect(ordinary.looks()).toHaveLength(0);
+      ordinary.sources.stop();
+
+      const { clock, looks, sources } = open({ skew, answer: { changesFrom: START + skew } });
+      await clock.flush();
+      await clock.advance(10 * MINUTE);
+      expect(looks()).toHaveLength(1);
+      sources.stop();
+    });
+  }
+
+  it('a closed gap stays closed when the device clock is 0.9 s slow and an answer sets the time', async () => {
+    const { clock, server, looks, sources } = open({ skew: 900 });
+    await clock.flush();
+    server.answer = { changesFrom: START + 6900 };
+    await clock.advance(6000);
+    expect(looks()).toHaveLength(1);
+    readStore();
+    await clock.flush();
+    await clock.advance(5 * MINUTE);
+    expect(looks()).toHaveLength(1);
+    sources.stop();
+  });
+
+  it('a gap that is still open is not closed by the time of an answer', async () => {
+    let isDown = true;
+    const { clock, server, looks, status, sources } = open({
+      handlers: { changes: () => { if (isDown) throw new ApiError('clickup_down'); return { tasks: [], last_page: true }; } },
+    });
+    await clock.flush();
+    server.answer = { changesFrom: START + 5000 };
+    await clock.advance(12 * SECOND);
+    expect(looks()).toHaveLength(1);
+    expect(status('leave')).toMatchObject({ state: 'failed', at: START });
+    isDown = false;
+    await clock.advance(MINUTE);
+    expect(looks()).toHaveLength(2);
+    expect(status('leave').state).toBe('ok');
+    sources.stop();
+  });
+
+  describe('with nobody shown', () => {
+    const down = { code: 'clickup_down' };
+
+    it('the timers were never read when the server could not read the people', async () => {
+      const { clock, status, sources } = open({
+        people: [],
+        answer: { timers: undefined, today: undefined, todayAt: null, todayUsers: null, day: null, changes: undefined, changesAt: null, changesFrom: null, error: down },
+        handlers: { store: () => { throw new ApiError('clickup_down'); } },
+      });
+      await clock.flush();
+      expect(status('timers')).toEqual({ at: null, state: 'failed', code: 'clickup_down' });
+      await clock.advance(MINUTE);
+      expect(status('timers')).toEqual({ at: null, state: 'failed', code: 'clickup_down' });
+      sources.stop();
+    });
+
+    it('they are as new as the last time it could, and fail after 30 s', async () => {
+      const { clock, server, status, sources } = open({ people: [] });
+      await clock.flush();
+      expect(status('timers')).toEqual({ at: START, state: 'ok', code: null });
+      server.answer = { todayAt: START, error: down };
+      await clock.advance(24 * SECOND);
+      expect(status('timers')).toEqual({ at: START, state: 'ok', code: null });
+      await clock.advance(12 * SECOND);
+      expect(status('timers')).toEqual({ at: START, state: 'failed', code: 'clickup_down' });
+      sources.stop();
+    });
+
+    it('timers that never came have no time', async () => {
+      const { clock, status, sources } = open({ people: [], answer: { timers: undefined } });
+      await clock.flush();
+      expect(status('timers')).toEqual({ at: null, state: 'loading', code: null });
+      sources.stop();
+    });
+  });
+
+  it('a change that comes a second time does not replace what a full read brought meanwhile', async () => {
+    const updatedAt = 59 * MINUTE;
+    let status = 'in progress';
+    const { clock, server, books, sources } = open({ handlers: { tasks: booksFrom(() => [raw({}, { status, updatedAt })]) } });
+    await clock.flush();
+    await clock.advance(59.5 * MINUTE);
+    server.changes = [raw({ name: 'As it was' }, { updatedAt })];
+    await clock.advance(6000);
+    server.changes = [];
+    status = 'qc';
+    await clock.advance(30 * SECOND);
+    expect(books()).toEqual(['qc']);
+    server.changes = [raw({ name: 'As it was' }, { updatedAt })];
+    await clock.advance(6000);
+    expect(books()).toEqual(['qc']);
+    sources.stop();
+  });
+
+  it('a change that came before the store named the lists reaches the page with the full read, also when it came twice', async () => {
+    let answerStore;
+    const { clock, server, books, sources } = open({
+      handlers: {
+        store: () => new Promise((resolve) => { answerStore = () => resolve({ ...makeStore({ peopleIds: ['101'] }), now: clock.now() }); }),
+        tasks: booksFrom(() => [raw()]),
+      },
+    });
+    server.changes = [raw({}, { status: 'qc', updatedAt: 3000 })];
+    await clock.flush();
+    await clock.advance(12 * SECOND);
+    expect(server.number).toBe(3);
+    answerStore();
+    await clock.flush();
+    expect(books()).toEqual(['qc']);
+    sources.stop();
+  });
+
+  it('a change that came while its list was not loaded reaches the page with the full read, also when it came twice', async () => {
+    let answerBooks;
+    const { clock, server, books, sources } = open({
+      handlers: { tasks: booksFrom(() => new Promise((resolve) => { answerBooks = () => resolve([raw()]); })) },
+    });
+    await clock.flush();
+    server.changes = [raw({}, { status: 'qc', updatedAt: 3000 })];
+    await clock.advance(3 * MINUTE);
+    answerBooks();
+    await clock.flush();
+    expect(books()).toEqual(['qc']);
+    sources.stop();
+  });
+
+  describe('a changed task without a date', () => {
+    const undated = { date_updated: null };
+
+    it('does not replace one on the page that has it', async () => {
+      const { clock, server, books, sources } = open({ handlers: { tasks: booksFrom(() => [raw()]) } });
+      await clock.flush();
+      server.changes = [raw(undated, { status: 'qc' })];
+      await clock.advance(6000);
+      expect(books()).toEqual(['in progress']);
+      sources.stop();
+    });
+
+    it('that came before a full read began does not replace the copy without a date that the read brought', async () => {
+      let status = 'in progress';
+      const { clock, server, books, sources } = open({ handlers: { tasks: booksFrom(() => [raw(undated, { status })]) } });
+      await clock.flush();
+      await clock.advance(59.5 * MINUTE);
+      server.changes = [raw({ ...undated, name: 'As it was' })];
+      await clock.advance(6000);
+      server.changes = [];
+      status = 'qc';
+      await clock.advance(30 * SECOND);
+      expect(books()).toEqual(['qc']);
+      sources.stop();
+    });
+
+    it('that the full read did not bring is put on the page again', async () => {
+      const { clock, server, books, sources } = open();
+      await clock.flush();
+      await clock.advance(59.5 * MINUTE);
+      server.changes = [raw(undated)];
+      await clock.advance(6000);
+      expect(books()).toEqual(['in progress']);
+      server.changes = [];
+      await clock.advance(30 * SECOND);
+      expect(books()).toEqual(['in progress']);
+      sources.stop();
+    });
   });
 });

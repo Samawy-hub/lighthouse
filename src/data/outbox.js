@@ -11,6 +11,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { api } from './api.js';
+import { clock } from './clock.js';
 
 export const OUTBOX_KEY = 'lh-outbox';
 
@@ -40,7 +41,11 @@ function readError(error) {
   return { state: UNCLEAR_CODES.includes(code) ? 'unknown' : 'failed', code, why: error?.body?.error?.why };
 }
 
-export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, onChange }) {
+/**
+ * `now` is the device's clock, which every wait and what two tabs say to each other go by. `serverNow` may jump when an
+ * answer sets it, so it only gives the time of a result.
+ */
+export function createOutbox({ send, storage, now, serverNow = now, setTimer, clearTimer, newId, onChange }) {
   const owner = newId(); // this page: two open tabs share the storage
   const mine = new Map(); // id → {item, left, from, timer, isStored}. `from` is when its clock last started or stopped.
   let results = [];
@@ -116,7 +121,7 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
     const isGone = isTakenOver(entry);
     mine.delete(item.id);
     if (!isGone) forget(item.id);
-    const { state, code = null, why = null, link = null, days = null, at = now() } = answer;
+    const { state, code = null, why = null, link = null, days = null, at = serverNow() } = answer;
     results = [...results, { ...calling, state, code, why, link, days, at }];
     const next = item.after?.next;
     if (next && state === 'sent' && !isGone) call(next);
@@ -141,7 +146,7 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
     mine.delete(item.id);
     if (isTakenOver(entry) || save({ ...item, state: 'unsent' })) return;
     // The device keeps nothing, so it can't be listed. It must not vanish without a word.
-    results = [...results, { ...item, state: 'failed', code: null, link: null, at: now() }];
+    results = [...results, { ...item, state: 'failed', code: null, link: null, at: serverNow() }];
   }
 
   function leave(id) {
@@ -181,7 +186,8 @@ export function createOutbox({ send, storage, now, setTimer, clearTimer, newId, 
       else if (item.state === 'calling' && isRecent(item)) call(item);
       else if (item.state === 'calling') {
         forget(item.id);
-        results = [...results, { ...item, state: 'unknown', code: null, link: null, at: item.began ?? now() }];
+        const at = serverNow() - (now() - (item.began ?? now()));
+        results = [...results, { ...item, state: 'unknown', code: null, link: null, at }];
       } else save({ ...item, state: 'unsent' });
     }
     if (isAnotherOpen) setTimer(lookBehind, GONE_MS);
@@ -286,6 +292,7 @@ const shared = createOutbox({
   send: (route, body) => api.send(route, body),
   storage: globalThis.localStorage ?? null,
   now: () => Date.now(),
+  serverNow: clock.now,
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (timer) => clearTimeout(timer),
   newId: () => crypto.randomUUID(),

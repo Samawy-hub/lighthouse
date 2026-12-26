@@ -70,69 +70,8 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
   test('old data turns grey with its time on outage, shows note on all screens, and recovers on Try now', async ({
     page,
   }) => {
-    let failAll = false;
-    await page.clock.install({ time: DEFAULT_NOW });
-    await installFakeApi(page, {
-      '/api/store': async (route, _url, ws) => {
-        if (failAll) {
-          await route.fulfill({
-            status: 502,
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ error: { code: 'clickup_down' } }),
-          });
-          return;
-        }
-        await route.fulfill({
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(ws.store),
-        });
-      },
-      '/api/read/entries': async (route, url, ws) => {
-        if (failAll) {
-          await route.fulfill({
-            status: 502,
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ error: { code: 'clickup_down' } }),
-          });
-          return;
-        }
-        const from = url.searchParams.get('from');
-        const to = url.searchParams.get('to');
-        const usersParam = url.searchParams.get('users');
-        const userSet = usersParam ? new Set(usersParam.split(',')) : null;
-        const fromMs = from ? Date.parse(`${from}T00:00:00+02:00`) - 86_400_000 : -Infinity;
-        const toMs = to ? Date.parse(`${to}T23:59:00+02:00`) + 60_000 : Infinity;
-        const data = ws.entries.filter((e) => {
-          const uid = String(e.user?.id ?? '');
-          if (userSet && !userSet.has(uid)) return false;
-          const start = Number(e.start);
-          const end = e.end != null ? Number(e.end) : ws.now;
-          return end >= fromMs && start <= toMs;
-        });
-        await route.fulfill({
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ data }),
-        });
-      },
-      '/api/read/timer': async (route, url, ws) => {
-        if (failAll) {
-          await route.fulfill({
-            status: 502,
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ error: { code: 'clickup_down' } }),
-          });
-          return;
-        }
-        const user = url.searchParams.get('user');
-        await route.fulfill({
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ data: ws.timers[user] ?? null }),
-        });
-      },
-    });
+    const fail = {};
+    await setup(page, { fail });
 
     // First load live so IndexedDB stores the good snapshot at 13:30
     await page.goto('/');
@@ -146,8 +85,8 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
       return getComputedStyle(card.querySelector('.pl .dot')).backgroundColor;
     });
 
-    // Simulate outage and advance 31s so timers + today polling hit the failing API (without tripping the 20s abort timeout)
-    failAll = true;
+    // The outage. After 31 s the next question to the live route fails, and what is shown is older than 30 s.
+    Object.assign(fail, { store: 'clickup_down', live: 'clickup_down', older: 'clickup_down' });
     await page.clock.fastForward(31_000);
 
     const nb = page.locator('.nb');
@@ -180,7 +119,7 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
 
     // Back to Today and click Try now after recovery
     await page.click('header .tabs a[href="/"]');
-    failAll = false;
+    for (const key of Object.keys(fail)) delete fail[key];
     await page.click('.nb [data-try]');
     await expect(page.locator('.nb')).toHaveCount(0);
     await expect(page.locator('html')).not.toHaveAttribute('data-stale', '1');
@@ -217,6 +156,7 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
       fail: {
         store: { code: 'slow_down', status: 429, retryAfter: 45 },
         members: { code: 'slow_down', status: 429, retryAfter: 45 },
+        live: { code: 'slow_down', status: 429, retryAfter: 45 },
       },
     });
     await page.goto('/');
@@ -307,7 +247,7 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
     await expect(page.locator('.cd h3 button')).toHaveCount(8);
     await expect(page.locator('.nb')).toHaveCount(0);
 
-    Object.assign(fail, { store: 'signed_out', timers: 'signed_out', today: 'signed_out' });
+    Object.assign(fail, { store: 'signed_out', live: 'signed_out' });
     await page.clock.fastForward(31_000);
     const check = async () => {
       const nb = page.locator('.nb');

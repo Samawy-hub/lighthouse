@@ -146,6 +146,10 @@ export function createApi(fetchFn = (...args) => globalThis.fetch(...args), { ti
     store() {
       return request('/api/store', { method: 'GET' });
     },
+    /** `since` is the version of the last answer; null asks for everything. */
+    live(since = null) {
+      return request(since === null ? '/api/live' : `/api/live?since=${encodeURIComponent(since)}`, { method: 'GET' });
+    },
     send(route, body, { method = 'POST' } = {}) {
       return request(normalizeRoute(route), {
         method,

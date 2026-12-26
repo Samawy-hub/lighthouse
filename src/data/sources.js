@@ -2,6 +2,8 @@ import { cairoDay, addDays, weekStart } from '../rules/time.js';
 import { withDefaults } from '../rules/settings.js';
 import { openStatuses } from '../rules/stuck.js';
 import { ApiError } from './api.js';
+import { createClock, neverBack } from './clock.js';
+import { createLive } from './live.js';
 import { toEntry, toTask, toLeave, toMember } from './normalize.js';
 
 const SOURCE_NAMES = [
@@ -17,15 +19,15 @@ const SOURCE_NAMES = [
   'store',
 ];
 
+const LIVE_PARTS = ['timers', 'today']; // the lists follow the live answers too, once each was read in full
 const LIST_KINDS = ['books', 'services', 'projects', 'leave', 'home'];
 const TASK_KINDS = ['books', 'services', 'projects'];
-const USER_JOBS = ['timers', 'today', 'older']; // ask for the people shown
 
+// `changes` and `since` have no time of their own: they run when something calls for them.
 const INTERVALS = {
-  timers: 30_000,
-  today: 30_000,
   store: 60_000,
   changes: 60_000,
+  since: 60_000,
   older: 3_600_000,
   books: 3_600_000,
   services: 3_600_000,
@@ -35,14 +37,23 @@ const INTERVALS = {
   members: 3_600_000,
 };
 
-/** How often a source is read anew. What changed in ClickUp is asked every minute, and brings every list up to date. */
-export const readEvery = (name) => (LIST_KINDS.includes(name) ? INTERVALS.changes : INTERVALS[name]);
+const OLD_MS = 30_000; // with an error, a part older than this is said to have failed
+const STATUS_STEP_MS = 30_000; // how often the page hears of times that only got newer
+const SAVE_STEP_MS = 60_000; // and the device
+
+/** How old a source on the page may be when all goes well. The live answers keep the timers, today and every list new. */
+export const readEvery = (name) => ([...LIVE_PARTS, ...LIST_KINDS].includes(name) ? STATUS_STEP_MS : INTERVALS[name]);
 
 const AWAKE_MS = 2 * 60_000;
+const UNSURE_MS = 2 * 60_000; // a timer last confirmed before this may have stopped while nobody looked
 const MAX_IN_FLIGHT = 4;
 const MAX_BACKOFF_MS = 300_000;
 const CHANGES_LOOKBACK_MS = 5 * 60_000;
 const CHANGES_MAX_WINDOW_MS = 2 * 3_600_000;
+const CHANGES_EVERY_MS = 60_000; // at most, when the server goes on losing changes
+const READ_MARGIN_MS = 60_000; // a full read may miss what changed this long before it began
+const LATE_CHANGE_MS = 2 * 60_000; // ClickUp may list a change late
+const OFF_MS = 1000; // clock.js leaves a difference up to this as it is, so the page may be this far ahead of the server
 const SINCE_BATCH_SIZE = 100;
 const SINCE_EMPTY_RETRY_MS = 10 * 60_000;
 const MAX_PAGES = 1000;
@@ -135,6 +146,35 @@ function extractMembers(raw, teamId) {
   return out;
 }
 
+const isPlain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Throws unless every part of a live answer has its shape. A part may be left out. */
+function checkLive(answer) {
+  const isMissing = (name) => answer[name] === undefined || answer[name] === null;
+  const isGood =
+    typeof answer?.version === 'string' &&
+    ['timers', 'timersAt', 'error'].every((name) => isMissing(name) || isPlain(answer[name])) &&
+    ['users', 'today', 'todayUsers', 'changes'].every((name) => isMissing(name) || Array.isArray(answer[name]));
+  if (!isGood) throw new ApiError('clickup_down');
+}
+
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+const updatedAt = (raw) => toMs(raw?.date_updated);
+
+/** Gives its last result again for as long as it is given the same parts, so that a screen sees what did not change. */
+function kept(make) {
+  let last = null;
+  let result;
+  return (...parts) => {
+    if (last === null || parts.some((part, i) => part !== last[i])) {
+      last = parts;
+      result = make(...parts);
+    }
+    return result;
+  };
+}
+
 function normalizeStorePayload(raw) {
   if (!raw || typeof raw !== 'object') return null;
   return {
@@ -168,15 +208,17 @@ export function wake() {
 export function createSources({
   api,
   device,
-  now = () => Date.now(),
+  now: deviceNow = () => Date.now(),
+  clock = createClock(deviceNow), // the server's, for all that is compared with times from there
   setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimer = (id) => globalThis.clearTimeout(id),
   onChange = () => {},
   isVisible = () => (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'),
-  random: _random,
 }) {
+  const now = neverBack(deviceNow); // for the waits, and for what came before what
   let started = false;
   let visible = Boolean(isVisible());
+  let hiddenAt = null;
   let awakeUntil = 0; // until when a hidden tab reads, see wake
   let gen = 0;
   let hydrated = false;
@@ -185,18 +227,18 @@ export function createSources({
   let signedOut = false;
   let keyRefused = false;
   let slowDownUntil = 0;
-  let lastChangesAt = null;
-  let serverAhead = 0; // the server's clock less this device's, which can be wrong
   let tickTimerId = null;
 
-  // Normalized in-memory state (null = never loaded)
+  // Normalized in-memory state (null = never loaded). Never changed in place: the snapshot sees what is new by identity.
   let storeData = null;
   let settingsEdits = 0; // counts applySettings, to know a store answer asked for before it
   let shownEdits = 0; // counts the times someone was newly shown
   let storeAsks = 0; // counts readStore, to know a store answer asked for before it
-  let leaveAsks = 0; // counts readLeave, to know an answer about leave asked for before it
+  let leaveAsks = 0; // counts readLeave, to know a look asked for before it
   let membersData = null;
   let runningData = null;
+  let hasHeard = false; // whether an answer has set the clock
+  let pageDay = null; // today, as this page last saw it
   let todayEntries = null;
   let todayEntriesDay = null;
   let todayUsers = null; // for whom todayEntries were read; null = not known
@@ -204,10 +246,24 @@ export function createSources({
   let olderUsers = null;
   let tasksByKind = { books: {}, services: {}, projects: {} };
   let leavesByKind = { leave: null, home: null };
-  let leaveUpdatedAt = new Map();
+  const leaveUpdatedAt = new Map();
   let sinceData = {};
-  let sinceEmptyAt = new Map();
+  const sinceEmptyAt = new Map();
+  let sinceError = null; // why the last read of the time in status failed
   let listsData = {};
+
+  // Live
+  let liveError = null; // {code, isAtOnce} of the last answer or question, null when it was good
+  let confirmedAt = null; // when the last live answer came, by the device's clock
+  let judgeTimerId = null;
+
+  // Changed tasks
+  const received = new Map(); // task ID → {raw, at}: those that came lately, `at` by the device's clock
+  let knownTo = null; // every change up to this moment, in the server's time, has reached the page
+  let lookedAt = null; // when the page last looked for changes itself, by the device's clock
+  let heardFrom = 0; // `changesFrom` of the last answer
+  let closedGap = null; // {from, lookAt}: the page's own look at `lookAt` found all that the server lost before `from`
+  const readFrom = {}; // list kind → when its last good full read began, in the server's time
 
   const status = {};
   for (const name of SOURCE_NAMES) {
@@ -224,19 +280,20 @@ export function createSources({
 
   const nextDue = {};
   const failures = {};
-  const active = new Map();
+  const active = new Map(); // job → {gen, from, at}: when it began, by the device's clock and in the server's time
+  const savedAt = {};
 
   // Concurrency pool (never more than MAX_IN_FLIGHT requests in flight)
   let inFlight = 0;
   const waitQueue = [];
 
-  function buildTasksMap() {
-    return {
-      ...tasksByKind.books,
-      ...tasksByKind.services,
-      ...tasksByKind.projects,
-    };
-  }
+  const entriesOf = kept((older, today) => (older !== null && today !== null ? mergeEntries(older, today) : null));
+  const hoursForOf = kept(usersInBoth);
+  const tasksOf = kept(({ books, services, projects }) => ({ ...books, ...services, ...projects }));
+  const leavesOf = kept(({ leave, home }) => (leave !== null ? [...leave, ...(home || [])] : null));
+  const dataOf = kept((members, running, entries, hoursFor, tasks, leaves, since, store, lists) => ({
+    members, running, entries, hoursFor, tasks, leaves, since, store, lists,
+  }));
 
   function buildSnapshot() {
     const statusCopy = {};
@@ -244,32 +301,37 @@ export function createSources({
       statusCopy[name] = { ...status[name] };
     }
     return {
-      data: {
-        members: membersData !== null ? [...membersData] : null,
-        running: runningData !== null ? { ...runningData } : null,
-        entries:
-          todayEntries !== null && olderEntries !== null
-            ? mergeEntries(olderEntries, todayEntries)
-            : null,
-        hoursFor: usersInBoth(olderUsers, todayUsers),
-        tasks: buildTasksMap(),
-        leaves:
-          leavesByKind.leave !== null
-            ? [...leavesByKind.leave, ...(leavesByKind.home || [])]
-            : null,
-        since: { ...sinceData },
-        store: storeData,
-        lists: { ...listsData },
-      },
+      data: dataOf(
+        membersData,
+        runningData,
+        entriesOf(olderEntries, todayEntries),
+        hoursForOf(olderUsers, todayUsers),
+        tasksOf(tasksByKind),
+        leavesOf(leavesByKind),
+        sinceData,
+        storeData,
+        listsData,
+      ),
       status: statusCopy,
       signedOut,
     };
   }
 
   let currentSnapshot = buildSnapshot();
+  let emittedAt = null;
 
+  /** Wakes the page when something is new. Times that only got newer wait for their turn. */
   function emit() {
-    currentSnapshot = buildSnapshot();
+    const next = buildSnapshot();
+    const isOther = (key) => SOURCE_NAMES.some((name) => next.status[name][key] !== currentSnapshot.status[name][key]);
+    const isNews =
+      next.data !== currentSnapshot.data || next.signedOut !== currentSnapshot.signedOut || isOther('state') || isOther('code');
+    // After a long time without reading, or a corrected clock, the page hears of it at once: a rule may be waiting.
+    const wasFarOff = SOURCE_NAMES.some((name) => Math.abs(next.status[name].at - currentSnapshot.status[name].at) > UNSURE_MS);
+    const isTooSoon = emittedAt !== null && Math.abs(now() - emittedAt) < STATUS_STEP_MS && !wasFarOff;
+    if (!isNews && (!isOther('at') || isTooSoon)) return;
+    emittedAt = now();
+    currentSnapshot = next;
     onChange(currentSnapshot);
   }
 
@@ -341,6 +403,13 @@ export function createSources({
     }
   }
 
+  /** For a part that comes every few seconds: its content when that changed, a newer time alone once a minute. */
+  function saveLive(name, data, isChanged) {
+    if (!isChanged && savedAt[name] != null && Math.abs(now() - savedAt[name]) < SAVE_STEP_MS) return;
+    savedAt[name] = now();
+    safeSave(name, data, status[name].at);
+  }
+
   function monitoredUsers() {
     const people = storeData?.settings?.people || {};
     const shown = Object.entries(people)
@@ -357,8 +426,10 @@ export function createSources({
   function readNewlyShown(shownBefore) {
     if (!storeBootstrapped || monitoredUsers().every((id) => shownBefore.includes(id))) return;
     shownEdits += 1;
-    for (const job of USER_JOBS) nextDue[job] = now();
-    if (started && canRead()) schedule();
+    nextDue.older = now();
+    if (!started || !canRead()) return;
+    live.askNow({ isForced: true });
+    schedule();
   }
 
   function listsOfKind(kind) {
@@ -375,38 +446,48 @@ export function createSources({
   function refreshLoggedHereFlags() {
     const logged = loggedLeaveSet();
     for (const kind of ['leave', 'home']) {
-      if (Array.isArray(leavesByKind[kind])) {
-        leavesByKind[kind] = leavesByKind[kind].map((lv) => ({
-          ...lv,
-          loggedHere: logged.has(lv.id),
-        }));
+      const leaves = leavesByKind[kind];
+      if (!Array.isArray(leaves) || leaves.every((lv) => lv.loggedHere === logged.has(lv.id))) continue;
+      leavesByKind = { ...leavesByKind, [kind]: leaves.map((lv) => ({ ...lv, loggedHere: logged.has(lv.id) })) };
+    }
+  }
+
+  /** Sets the clock. What was noted before the first answer came from the device's clock, so it moves along. */
+  function hear(serverNow, askedAt) {
+    const before = clock.now();
+    clock.hear(serverNow, askedAt);
+    if (!Number.isFinite(serverNow)) return;
+    const shift = hasHeard ? 0 : clock.now() - before;
+    hasHeard = true;
+    // Later on, what was noted while the device's clock was ahead comes down to now.
+    const moved = (at, by = shift) => Math.min(at + by, clock.now());
+    if (knownTo !== null) knownTo = knownTo >= heardFrom ? Math.max(moved(knownTo), heardFrom) : moved(knownTo); // a closed gap stays closed
+    for (const kind of Object.keys(readFrom)) readFrom[kind] = moved(readFrom[kind]);
+    for (const job of active.values()) job.at = moved(job.at);
+    for (const name of SOURCE_NAMES) {
+      const { at, state } = status[name];
+      if (at !== null) status[name] = { ...status[name], at: moved(at, state === 'ok' ? shift : 0) }; // else it is a kept one
+    }
+  }
+
+  /** At midnight in Cairo yesterday's entries join the older ones. True when the day changed. */
+  function rollover() {
+    const day = cairoDay(clock.now());
+    if (day === pageDay) return false;
+    const isFirst = pageDay === null;
+    pageDay = day;
+    if (todayEntries !== null && todayEntriesDay !== day) {
+      if (olderEntries !== null) {
+        olderEntries = mergeEntries(olderEntries, todayEntries);
+        olderUsers = usersInBoth(olderUsers, todayUsers);
       }
+      todayEntries = null;
+      todayEntriesDay = null;
+      todayUsers = null;
+      live.forget();
     }
-  }
-
-  function rolloverDayIfNeeded(t) {
-    const currentDay = cairoDay(t);
-    if (todayEntries === null || todayEntriesDay === null || todayEntriesDay === currentDay) {
-      return;
-    }
-    if (olderEntries !== null) {
-      olderEntries = mergeEntries(olderEntries, todayEntries);
-      olderUsers = usersInBoth(olderUsers, todayUsers);
-    }
-    todayEntries = null;
-    todayEntriesDay = null;
-    todayUsers = null;
-    if (storeBootstrapped) {
-      nextDue.older = t;
-      nextDue.today = Math.min(nextDue.today ?? t, t);
-    }
-    emit();
-  }
-
-  function needsSinceFetch(id, at) {
-    if (sinceData[id] != null) return false;
-    const emptyAt = sinceEmptyAt.get(id);
-    return emptyAt == null || at - emptyAt >= SINCE_EMPTY_RETRY_MS;
+    if (storeBootstrapped && !isFirst) nextDue.older = now();
+    return !isFirst;
   }
 
   async function fetchListStatuses(myGen, listKey) {
@@ -414,13 +495,12 @@ export function createSources({
     if (!rawList || typeof rawList !== 'object' || !Array.isArray(rawList.statuses)) {
       throw new ApiError('clickup_down');
     }
-    const listAt = now();
     const statuses = rawList.statuses.map((s) => ({
       status: typeof s?.status === 'string' ? s.status : '',
       color: typeof s?.color === 'string' ? s.color : '',
       type: typeof s?.type === 'string' ? s.type : '',
     }));
-    return { statuses, at: listAt };
+    return { statuses, at: clock.now() };
   }
 
   async function fetchPaged(myGen, fetchPage) {
@@ -438,69 +518,120 @@ export function createSources({
     return collected;
   }
 
+  // The time in status of the open books
+
+  const openBooks = () => Object.values(tasksByKind.books).flat();
+  const bookStatuses = () => new Map(openBooks().map((task) => [task.id, task.status]));
+
+  /** Forgets the times of books that left, or whose status is no longer the one in `before`. */
+  function settleSince(before) {
+    const statuses = bookStatuses();
+    const isOver = (id) => !statuses.has(id) || (before.has(id) && before.get(id) !== statuses.get(id));
+    const old = Object.keys(sinceData).filter(isOver);
+    if (old.length > 0) {
+      sinceData = { ...sinceData };
+      for (const id of old) delete sinceData[id];
+    }
+    for (const id of [...sinceEmptyAt.keys()]) if (isOver(id)) sinceEmptyAt.delete(id);
+  }
+
+  function booksWithoutSince() {
+    const isDue = (id) => !sinceEmptyAt.has(id) || now() - sinceEmptyAt.get(id) >= SINCE_EMPTY_RETRY_MS;
+    return openBooks().map(({ id }) => id).filter((id) => id && sinceData[id] == null && isDue(id));
+  }
+
+  /** Reads the times that are missing, unless that failed less than a minute ago or a read of the books will do it. */
+  function wantSince() {
+    if (nextDue.since != null || active.has('since') || active.has('books')) return;
+    if (booksWithoutSince().length > 0) nextDue.since = now();
+  }
+
   async function fetchSinceForIds(myGen, ids) {
-    const unique = [...new Set(ids.filter(Boolean))];
-    if (unique.length === 0) return;
+    const unique = [...new Set(ids)];
     let changed = false;
     try {
       for (let i = 0; i < unique.length; i += SINCE_BATCH_SIZE) {
         const batch = unique.slice(i, i + SINCE_BATCH_SIZE);
-        const res = await runRequest(myGen, true, () =>
-          api.read('since', { ids: batch.join(',') }),
-        );
+        let asked;
+        const res = await runRequest(myGen, true, () => {
+          asked = bookStatuses();
+          return api.read('since', { ids: batch.join(',') });
+        });
         if (!started || myGen !== gen) return;
         if (!res || typeof res !== 'object' || Array.isArray(res)) {
           throw new ApiError('clickup_down');
         }
-        const checkedAt = now();
-        for (const taskId of batch) {
-          const info = res[taskId];
-          const ms = toMs(info?.current_status?.total_time?.since);
+        const statuses = bookStatuses();
+        const next = { ...sinceData };
+        for (const id of batch) {
+          if (statuses.get(id) !== asked.get(id)) continue; // the answer is about the status it had
+          const ms = toMs(res[id]?.current_status?.total_time?.since);
           if (ms != null) {
-            sinceData[String(taskId)] = ms;
-            sinceEmptyAt.delete(String(taskId));
+            next[id] = ms;
+            sinceEmptyAt.delete(id);
             changed = true;
           } else {
-            sinceEmptyAt.set(String(taskId), checkedAt);
+            sinceEmptyAt.set(id, now());
           }
         }
+        if (changed) sinceData = next;
       }
+      sinceError = null;
+      nextDue.since = null;
     } finally {
       if (changed) {
-        await safeSave('since', sinceData, now());
+        await safeSave('since', sinceData, clock.now());
       }
     }
+  }
+
+  function sinceFailed(code) {
+    sinceError = code;
+    nextDue.since = now() + INTERVALS.since;
+    status.books = { at: status.books.at, state: 'failed', code };
+  }
+
+  async function runSince(myGen) {
+    await fetchSinceForIds(myGen, booksWithoutSince());
+    if (!started || myGen !== gen) return;
+    if (fullReadOk.books) status.books = { at: status.books.at, state: 'ok', code: null };
+    emit();
   }
 
   function enableDependentSources(t) {
     if (storeBootstrapped) return;
     storeBootstrapped = true;
-    for (const job of ['timers', 'today', 'older', 'books', 'services', 'projects', 'leave', 'home']) {
+    for (const job of ['older', ...LIST_KINDS]) {
       if (nextDue[job] == null) nextDue[job] = t;
     }
-    lastChangesAt = t;
-    nextDue.changes = t + INTERVALS.changes;
+    knownTo = clock.now() - OFF_MS; // every full read begins after this
   }
+
+  const withoutNow = ({ now: _now, ...rest }) => rest;
 
   async function runStore(myGen) {
     let editsBefore;
+    let askedAt;
     const raw = await runRequest(myGen, false, () => {
       editsBefore = settingsEdits;
+      askedAt = deviceNow();
       return api.store();
     });
     if (!started || myGen !== gen) return;
-    const at = now();
-    if (Number.isFinite(raw?.now)) serverAhead = raw.now - at;
+    hear(raw?.now, askedAt);
+    rollover();
+    const at = clock.now();
     const shownBefore = monitoredUsers();
     const { settings, version } = storeData ?? {};
-    storeData = normalizeStorePayload(raw);
-    if (storeData && editsBefore !== settingsEdits) storeData = { ...storeData, settings, version };
+    let next = normalizeStorePayload(raw);
+    if (next && editsBefore !== settingsEdits) next = { ...next, settings, version };
+    if (!next || !storeData || !same(withoutNow(next), withoutNow(storeData))) storeData = next;
     refreshLoggedHereFlags();
     status.store = { at, state: 'ok', code: null };
     failures.store = 0;
-    nextDue.store = at + INTERVALS.store;
+    nextDue.store = now() + INTERVALS.store;
     readNewlyShown(shownBefore);
-    enableDependentSources(at);
+    enableDependentSources(now());
     await safeSave('store', storeData, at);
     emit();
   }
@@ -509,99 +640,24 @@ export function createSources({
     const raw = await runRequest(myGen, true, () => api.read('members'));
     if (!started || myGen !== gen) return;
     const parsed = extractMembers(raw, storeData?.config?.team);
-    const at = now();
+    const at = clock.now();
     const shownBefore = monitoredUsers();
     membersData = parsed;
     status.members = { at, state: 'ok', code: null };
     failures.members = 0;
-    nextDue.members = at + INTERVALS.members;
+    nextDue.members = now() + INTERVALS.members;
     readNewlyShown(shownBefore);
     await safeSave('members', membersData, at);
     emit();
   }
 
-  async function runTimers(myGen) {
-    const users = monitoredUsers();
-    const nextRunning = {};
-    if (users.length > 0) {
-      const results = await Promise.all(
-        users.map(async (user) => {
-          const raw = await runRequest(myGen, true, () => api.read('timer', { user }));
-          if (!raw || typeof raw !== 'object' || !Object.prototype.hasOwnProperty.call(raw, 'data')) {
-            throw new ApiError('clickup_down');
-          }
-          let entry = null;
-          if (raw.data !== null) {
-            if (typeof raw.data !== 'object') throw new ApiError('clickup_down');
-            entry = raw.data.id != null ? toEntry(raw.data) : null;
-            if (entry) entry.end = null;
-          }
-          return [user, entry];
-        }),
-      );
-      if (!started || myGen !== gen) return;
-      for (const [user, entry] of results) nextRunning[user] = entry;
-    }
-    const at = now();
-    runningData = nextRunning;
-    status.timers = { at, state: 'ok', code: null };
-    failures.timers = 0;
-    nextDue.timers = at + INTERVALS.timers;
-    await safeSave('timers', runningData, at);
-    emit();
-  }
-
-  async function runToday(myGen) {
-    const users = monitoredUsers();
-    const todayDay = cairoDay(now());
-    let entries = [];
-    if (users.length > 0) {
-      const raw = await runRequest(myGen, true, () =>
-        api.read('entries', { from: todayDay, to: todayDay, users: users.join(',') }),
-      );
-      if (!started || myGen !== gen) return;
-      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.data)) {
-        throw new ApiError('clickup_down');
-      }
-      entries = raw.data
-        .filter((item) => item && !(toMs(item.duration) != null && toMs(item.duration) < 0))
-        .map((item) => toEntry(item))
-        .filter((e) => e && e.end != null);
-    }
-    const at = now();
-    const endDay = cairoDay(at);
-    rolloverDayIfNeeded(at);
-    if (todayDay !== endDay) {
-      if (olderEntries !== null) {
-        olderEntries = mergeEntries(olderEntries, entries);
-        olderUsers = usersInBoth(olderUsers, users);
-      }
-      todayEntries = null;
-      todayEntriesDay = null;
-      todayUsers = null;
-      nextDue.older = at;
-      nextDue.today = at;
-      status.today = { at: status.today.at, state: 'loading', code: null };
-      emit();
-      return;
-    }
-    todayEntries = entries;
-    todayEntriesDay = endDay;
-    todayUsers = users;
-    nextDue.today = at + INTERVALS.today;
-    status.today = { at, state: 'ok', code: null };
-    failures.today = 0;
-    await safeSave('today', { entries, users }, at);
-    emit();
-  }
-
   async function runOlder(myGen) {
     const users = monitoredUsers();
+    const today = cairoDay(clock.now());
     let entries = [];
     if (users.length > 0) {
-      const todayDay = cairoDay(now());
-      const from = addDays(weekStart(todayDay), -7);
-      const to = addDays(todayDay, -1);
+      const from = addDays(weekStart(today), -7);
+      const to = addDays(today, -1);
       const raw = await runRequest(myGen, true, () =>
         api.read('entries', { from, to, users: users.join(',') }),
       );
@@ -614,14 +670,33 @@ export function createSources({
         .map((item) => toEntry(item))
         .filter((e) => e && e.end != null);
     }
-    const at = now();
+    rollover();
+    if (today !== pageDay) {
+      nextDue.older = now(); // the day that has just ended is not in it
+      emit();
+      return;
+    }
+    const at = clock.now();
     olderEntries = entries;
     olderUsers = users;
     status.older = { at, state: 'ok', code: null };
     failures.older = 0;
-    nextDue.older = at + INTERVALS.older;
+    nextDue.older = now() + INTERVALS.older;
     await safeSave('older', { entries, users }, at);
     emit();
+  }
+
+  /** What a full read of `kind` missed: it may have begun before a change that is on the page already. */
+  function settleFullRead(kind) {
+    const { from, at } = active.get(kind);
+    readFrom[kind] = at;
+    const items = leavesByKind[kind] ?? Object.values(tasksByKind[kind] ?? {}).flat();
+    const brought = new Set(items.map(({ id }) => id));
+    // One that came before the read began, and that the read brought as well, is no newer than the read.
+    const isIn = ({ raw, at: cameAt }) =>
+      cameAt < from && brought.has(String(raw.id)) && findExistingUpdatedAt(String(raw.id), [kind]) === updatedAt(raw);
+    const late = [...received.values()].filter((one) => one.at >= from - READ_MARGIN_MS && !isIn(one));
+    applyChanges(late.map(({ raw }) => raw), [kind]);
   }
 
   async function runBooks(myGen) {
@@ -651,56 +726,29 @@ export function createSources({
         .filter((t) => shouldKeepBookTask(t, list, listMeta.statuses));
     }
 
-    const prevById = new Map();
-    for (const arr of Object.values(tasksByKind.books)) {
-      for (const t of arr) prevById.set(t.id, t);
-    }
-
-    const at = now();
-    const liveBookIds = new Set();
-    const needSince = [];
-    for (const arr of Object.values(nextBooks)) {
-      for (const t of arr) {
-        liveBookIds.add(t.id);
-        const prev = prevById.get(t.id);
-        if (prev && prev.status !== t.status) {
-          delete sinceData[t.id];
-          sinceEmptyAt.delete(t.id);
-          needSince.push(t.id);
-        } else if (needsSinceFetch(t.id, at)) {
-          needSince.push(t.id);
-        }
-      }
-    }
-    for (const id of Object.keys(sinceData)) {
-      if (!liveBookIds.has(id)) delete sinceData[id];
-    }
-    for (const id of [...sinceEmptyAt.keys()]) {
-      if (!liveBookIds.has(id)) sinceEmptyAt.delete(id);
-    }
-
-    tasksByKind.books = nextBooks;
+    const before = bookStatuses();
+    tasksByKind = { ...tasksByKind, books: nextBooks };
     listsData = { ...listsData, ...nextLists };
-    fullReadOk.books = true;
-    nextDue.books = at + INTERVALS.books;
+    settleFullRead('books');
+    settleSince(before);
+    const at = clock.now();
+    nextDue.books = now() + INTERVALS.books;
     await safeSave('books', tasksByKind.books, at);
     await safeSave('lists', listsData, at);
 
-    if (needSince.length > 0) {
-      try {
-        await fetchSinceForIds(myGen, needSince);
-        if (!started || myGen !== gen) return;
-      } catch (err) {
-        if (err instanceof CancelledError || !started || myGen !== gen) return;
-        const code = typeof err?.code === 'string' ? err.code : 'clickup_down';
-        status.books = { at, state: 'failed', code };
-        emit();
-        return;
-      }
+    let code = null;
+    try {
+      await fetchSinceForIds(myGen, booksWithoutSince());
+    } catch (err) {
+      if (err instanceof CancelledError) nextDue.since = now(); // hidden, or told to wait: the books are good
+      else code = typeof err?.code === 'string' ? err.code : 'clickup_down';
     }
+    if (!started || myGen !== gen) return;
 
-    status.books = { at, state: 'ok', code: null };
+    fullReadOk.books = true;
     failures.books = 0;
+    status.books = { at, state: 'ok', code: null };
+    if (code !== null) sinceFailed(code);
     emit();
   }
 
@@ -724,13 +772,14 @@ export function createSources({
         .filter((t) => t.statusType.toLowerCase() !== 'closed');
     }
 
-    const at = now();
-    tasksByKind[kind] = nextMap;
+    const at = clock.now();
+    tasksByKind = { ...tasksByKind, [kind]: nextMap };
     listsData = { ...listsData, ...nextLists };
+    settleFullRead(kind);
     fullReadOk[kind] = true;
     status[kind] = { at, state: 'ok', code: null };
     failures[kind] = 0;
-    nextDue[kind] = at + INTERVALS[kind];
+    nextDue[kind] = now() + INTERVALS[kind];
     await safeSave(kind, tasksByKind[kind], at);
     await safeSave('lists', listsData, at);
     emit();
@@ -739,7 +788,6 @@ export function createSources({
   async function runLeaveKind(myGen, kind) {
     const lists = listsOfKind(kind);
     const fields = storeData?.config?.fields || {};
-    const logged = loggedLeaveSet();
     const collected = [];
     const updatedMap = new Map();
 
@@ -750,32 +798,52 @@ export function createSources({
       if (!started || myGen !== gen) return;
       for (const raw of dedupeByLatestUpdate(rawTasks)) {
         const id = raw?.id != null ? String(raw.id) : '';
-        const upd = toMs(raw?.date_updated);
+        const upd = updatedAt(raw);
         if (id && upd != null) updatedMap.set(id, upd);
         collected.push(
           ...toLeave(raw, {
             fields,
             home: kind === 'home',
-            loggedHere: logged.has(id),
+            loggedHere: loggedLeaveSet().has(id),
           }),
         );
       }
     }
 
-    const at = now();
-    leavesByKind[kind] = collected;
+    const at = clock.now();
+    leavesByKind = { ...leavesByKind, [kind]: collected };
     for (const [id, upd] of updatedMap) leaveUpdatedAt.set(id, upd);
+    settleFullRead(kind);
     fullReadOk[kind] = true;
     status[kind] = { at, state: 'ok', code: null };
     failures[kind] = 0;
-    nextDue[kind] = at + INTERVALS[kind];
+    nextDue[kind] = now() + INTERVALS[kind];
     await safeSave(kind, leavesByKind[kind], at);
     emit();
   }
 
-  function findExistingUpdatedAt(id) {
+  // Changed tasks. Each comes once in a live answer, so those that came lately are kept for a full read that began before.
+
+  /** Keeps the tasks and gives those that are new. One that no list could take yet waits here for the full read. */
+  function receive(rawTasks) {
+    const fresh = [];
+    for (const raw of dedupeByLatestUpdate(rawTasks)) {
+      const id = String(raw.id);
+      const before = received.get(id);
+      const isOld = before && ((updatedAt(raw) ?? -Infinity) < (updatedAt(before.raw) ?? -Infinity) || same(raw, before.raw));
+      if (isOld) continue; // a full read may have brought something newer since
+      received.set(id, { raw, at: now() });
+      fresh.push(raw);
+    }
+    const began = [...active].filter(([job]) => job === 'changes' || LIST_KINDS.includes(job)).map(([, { from }]) => from);
+    const oldest = Math.min(now(), ...began) - READ_MARGIN_MS;
+    for (const [id, { at }] of received) if (at < oldest) received.delete(id);
+    return fresh;
+  }
+
+  function findExistingUpdatedAt(id, kinds = LIST_KINDS) {
     let best = null;
-    for (const kind of TASK_KINDS) {
+    for (const kind of TASK_KINDS.filter((one) => kinds.includes(one))) {
       for (const arr of Object.values(tasksByKind[kind])) {
         const found = arr.find((t) => t.id === id);
         if (found && found.updatedAt != null && (best == null || found.updatedAt > best)) {
@@ -783,171 +851,263 @@ export function createSources({
         }
       }
     }
-    const lvUpd = leaveUpdatedAt.get(id);
+    const isLeave = kinds.some((kind) => leavesByKind[kind]?.some((lv) => lv.id === id));
+    const lvUpd = isLeave || kinds === LIST_KINDS ? leaveUpdatedAt.get(id) : null;
     if (lvUpd != null && (best == null || lvUpd > best)) best = lvUpd;
     return best;
   }
 
-  function removeTaskFromOtherLists(id, targetKind, targetKey, touched) {
-    for (const kind of TASK_KINDS) {
-      for (const [listKey, arr] of Object.entries(tasksByKind[kind])) {
-        if (kind === targetKind && listKey === targetKey) continue;
-        const idx = arr.findIndex((t) => t.id === id);
-        if (idx >= 0) {
-          const next = [...arr];
-          next.splice(idx, 1);
-          tasksByKind[kind][listKey] = next;
-          touched.add(kind);
-          if (kind === 'books') {
-            delete sinceData[id];
-            sinceEmptyAt.delete(id);
-          }
-        }
-      }
-    }
-    for (const kind of ['leave', 'home']) {
-      if (kind === targetKind) continue;
-      if (Array.isArray(leavesByKind[kind]) && leavesByKind[kind].some((lv) => lv.id === id)) {
-        leavesByKind[kind] = leavesByKind[kind].filter((lv) => lv.id !== id);
+  function setTasks(kind, key, tasks) {
+    tasksByKind = { ...tasksByKind, [kind]: { ...tasksByKind[kind], [key]: tasks } };
+  }
+
+  function removeFromOtherLists(id, target, kinds, touched) {
+    for (const kind of TASK_KINDS.filter((one) => kinds.includes(one))) {
+      for (const [key, tasks] of Object.entries(tasksByKind[kind])) {
+        if ((kind === target?.kind && key === target.key) || !tasks.some((t) => t.id === id)) continue;
+        setTasks(kind, key, tasks.filter((t) => t.id !== id));
         touched.add(kind);
       }
     }
+    for (const kind of ['leave', 'home'].filter((one) => kinds.includes(one) && one !== target?.kind)) {
+      if (!leavesByKind[kind]?.some((lv) => lv.id === id)) continue;
+      leavesByKind = { ...leavesByKind, [kind]: leavesByKind[kind].filter((lv) => lv.id !== id) };
+      touched.add(kind);
+    }
   }
 
-  async function runChanges(myGen) {
-    const lookStartedAt = now();
-    const base = lastChangesAt != null ? lastChangesAt : lookStartedAt;
-    const since = Math.max(lookStartedAt - CHANGES_MAX_WINDOW_MS, base - CHANGES_LOOKBACK_MS);
+  /** A full read that began well after the change would have the task, so it has left the list since. */
+  const hasLeftSince = (raw, kind) =>
+    readFrom[kind] != null && updatedAt(raw) !== null && updatedAt(raw) < readFrom[kind] - LATE_CHANGE_MS;
 
-    // The server refuses a time that is not near its own.
-    const askedSince = since + serverAhead;
-    const rawTasks = await fetchPaged(myGen, (page) =>
-      api.read('changes', { since: askedSince, page }),
-    );
-    if (!started || myGen !== gen) return;
-
+  /** Puts changed tasks where they belong now, in the lists of `kinds` only. Gives the kinds whose content changed. */
+  function applyChanges(rawTasks, kinds = LIST_KINDS) {
     const lists = Array.isArray(storeData?.config?.lists) ? storeData.config.lists : [];
     const listById = new Map(lists.map((l) => [String(l.id), l]));
     const fields = storeData?.config?.fields || {};
     const logged = loggedLeaveSet();
     const touched = new Set();
-    const needSince = [];
+    if (lists.length === 0) return touched; // the store has not named the lists yet
 
-    for (const raw of dedupeByLatestUpdate(rawTasks)) {
-      const id = raw?.id != null ? String(raw.id) : '';
-      if (!id) continue;
-      const rawUpd = toMs(raw?.date_updated);
+    for (const raw of rawTasks) {
+      const id = String(raw.id);
       const existingUpd = findExistingUpdatedAt(id);
-      if (existingUpd != null && rawUpd != null && rawUpd < existingUpd) {
-        continue;
-      }
+      if (existingUpd != null && (updatedAt(raw) ?? -Infinity) < existingUpd) continue;
 
-      const listId = raw?.list?.id != null ? String(raw.list.id) : null;
-      const list = listId ? listById.get(listId) : null;
+      const list = listById.get(String(raw.list?.id)) ?? null;
+      removeFromOtherLists(id, list, kinds, touched);
+      if (!list || !kinds.includes(list.kind)) continue; // also of the kind `counts`
 
-      removeTaskFromOtherLists(id, list?.kind ?? null, list?.key ?? null, touched);
-
-      if (!list || list.kind === 'counts') continue;
-
-      if (list.kind === 'books' || list.kind === 'services' || list.kind === 'projects') {
-        const bucket = tasksByKind[list.kind];
-        if (!Array.isArray(bucket[list.key])) continue;
+      if (TASK_KINDS.includes(list.kind)) {
+        const tasks = tasksByKind[list.kind][list.key];
+        if (!Array.isArray(tasks)) continue;
         const task = toTask(raw, list.key, fields, list.kind);
-        const current = [...bucket[list.key]];
-        const idx = current.findIndex((t) => t.id === task.id);
-        const existing = idx >= 0 ? current[idx] : null;
-
+        const existing = tasks.find((t) => t.id === id);
         const keep =
           list.kind === 'books'
             ? shouldKeepBookTask(task, list, listsData[list.key]?.statuses)
             : task.statusType.toLowerCase() !== 'closed';
-
-        if (!keep) {
-          if (idx >= 0) {
-            current.splice(idx, 1);
-            bucket[list.key] = current;
-            touched.add(list.kind);
-          }
-          if (list.kind === 'books') {
-            delete sinceData[task.id];
-            sinceEmptyAt.delete(task.id);
-          }
-        } else {
-          if (idx >= 0) current[idx] = task;
-          else current.push(task);
-          bucket[list.key] = current;
-          touched.add(list.kind);
-
-          if (list.kind === 'books') {
-            if (existing && existing.status !== task.status) {
-              delete sinceData[task.id];
-              sinceEmptyAt.delete(task.id);
-              needSince.push(task.id);
-            } else if (!existing || needsSinceFetch(task.id, lookStartedAt)) {
-              needSince.push(task.id);
-            }
-          }
-        }
-      } else if (list.kind === 'leave' || list.kind === 'home') {
-        if (leavesByKind[list.kind] === null) continue;
-        if (rawUpd != null) leaveUpdatedAt.set(id, rawUpd);
-        const nextItems = toLeave(raw, {
-          fields,
-          home: list.kind === 'home',
-          loggedHere: logged.has(id),
-        });
-        const filtered = leavesByKind[list.kind].filter((lv) => lv.id !== id);
-        leavesByKind[list.kind] = [...filtered, ...nextItems];
+        if (existing ? keep && same(existing, task) : !keep || hasLeftSince(raw, list.kind)) continue;
+        if (!keep) setTasks(list.kind, list.key, tasks.filter((t) => t.id !== id));
+        else setTasks(list.kind, list.key, existing ? tasks.map((t) => (t.id === id ? task : t)) : [...tasks, task]);
+        touched.add(list.kind);
+      } else {
+        const leaves = leavesByKind[list.kind];
+        if (leaves === null) continue;
+        const items = toLeave(raw, { fields, home: list.kind === 'home', loggedHere: logged.has(id) });
+        const existing = leaves.filter((lv) => lv.id === id);
+        if (same(existing, items) || (existing.length === 0 && hasLeftSince(raw, list.kind))) continue;
+        if (updatedAt(raw) != null) leaveUpdatedAt.set(id, updatedAt(raw));
+        leavesByKind = { ...leavesByKind, [list.kind]: [...leaves.filter((lv) => lv.id !== id), ...items] };
         touched.add(list.kind);
       }
     }
+    return touched;
+  }
 
-    // Include all open books currently missing a `since` (subject to the 10-min empty cooldown).
-    for (const arr of Object.values(tasksByKind.books)) {
-      for (const t of arr) {
-        if (needsSinceFetch(t.id, lookStartedAt)) needSince.push(t.id);
-      }
-    }
+  /** Changes that have just come, from either route. Gives the kinds whose content changed. */
+  function takeChanges(rawTasks) {
+    if (rawTasks.length === 0) return new Set();
+    const before = bookStatuses();
+    const touched = applyChanges(receive(rawTasks));
+    if (touched.has('books')) settleSince(before);
+    return touched;
+  }
 
-    // After a long gap this look does not reach back to the last reading, so only a full read makes the list new.
-    const isUpToDate = (kind) => fullReadOk[kind] && status[kind].at >= since;
-
-    const at = now();
-    lastChangesAt = lookStartedAt;
-    failures.changes = 0;
-    nextDue.changes = at + INTERVALS.changes;
-
+  /**
+   * The lists that were read in full are as new as `at`, when the changes that came reach back to what each had.
+   * After a longer gap only a full read makes a list new.
+   */
+  function moveLists(at, reachesTo) {
     for (const kind of LIST_KINDS) {
-      if (kind !== 'books' && isUpToDate(kind)) {
-        status[kind] = { at: lookStartedAt, state: 'ok', code: null };
+      if (!fullReadOk[kind]) continue;
+      const own = status[kind].at;
+      status[kind] = { at: own >= reachesTo ? Math.max(own, at) : own, state: 'ok', code: null };
+      if (kind === 'books' && sinceError !== null) status.books = { ...status.books, state: 'failed', code: sinceError };
+    }
+  }
+
+  function saveLists(touched) {
+    for (const kind of touched) safeSave(kind, tasksByKind[kind] ?? leavesByKind[kind], status[kind].at);
+  }
+
+  /** The page's own look for what changed: after a gap in the live answers, and after a leave was written. */
+  async function runChanges(myGen) {
+    const lookAt = clock.now();
+    lookedAt = now();
+    const gapTo = heardFrom; // the server said so before this look, whatever the clocks say
+    const since = Math.max(lookAt - CHANGES_MAX_WINDOW_MS, (knownTo ?? lookAt) - CHANGES_LOOKBACK_MS);
+    const rawTasks = await fetchPaged(myGen, (page) => api.read('changes', { since, page }));
+    if (!started || myGen !== gen) return;
+
+    const touched = takeChanges(rawTasks);
+    knownTo = Math.max(knownTo ?? 0, lookAt - OFF_MS, gapTo);
+    closedGap = { from: gapTo, lookAt };
+    failures.changes = 0;
+    nextDue.changes = null;
+    moveLists(lookAt, since);
+    wantSince();
+    emit();
+    saveLists(touched);
+  }
+
+  // The live answers
+
+  const isOld = (at) => at === null || Math.abs(clock.now() - at) > OLD_MS;
+
+  /** One question that got lost, or one part that ClickUp did not give, says nothing while what is shown is new. */
+  const isPatient = () => ['offline', 'clickup_down', 'slow_down'].includes(liveError.code) || !liveError.isAtOnce;
+
+  /** With an error, the parts that the live answers keep new are failed once they are old. */
+  function judge() {
+    clearJudge();
+    if (liveError === null) return;
+    const lists = LIST_KINDS.filter((kind) => status[kind].at !== null && (fullReadOk[kind] || !isPatient()));
+    const names = [...LIVE_PARTS, ...lists];
+    for (const name of names) {
+      if (!isPatient() || isOld(status[name].at)) {
+        status[name] = { at: status[name].at, state: 'failed', code: liveError.code };
       }
     }
+    // Those that are still new get old before the next answer may come.
+    const ages = names.filter((name) => status[name].state !== 'failed').map((name) => clock.now() - status[name].at);
+    if (ages.length === 0 || !started || !visible) return;
+    judgeTimerId = setTimer(() => {
+      judgeTimerId = null;
+      judge();
+      emit();
+    }, OLD_MS + 1 - Math.max(...ages));
+  }
 
-    for (const kind of touched) {
-      if (kind === 'books' || kind === 'services' || kind === 'projects') {
-        await safeSave(kind, tasksByKind[kind], lookStartedAt);
-      } else if (kind === 'leave' || kind === 'home') {
-        await safeSave(kind, leavesByKind[kind], lookStartedAt);
+  function clearJudge() {
+    if (judgeTimerId !== null) clearTimer(judgeTimerId);
+    judgeTimerId = null;
+  }
+
+  /** Puts all parts of an answer on the page together. A part that is left out did not change. */
+  function applyLive(answer, askedAt) {
+    checkLive(answer);
+    hear(answer.now, askedAt);
+    rollover();
+    confirmedAt = deviceNow();
+    const { error } = answer;
+    const timersAt = answer.timersAt ?? {};
+    const notAhead = (at) => Math.min(at, clock.now()); // the two clocks differ by up to a second
+    const setPart = (name, at, isLoaded) => {
+      status[name] = { at: at ?? status[name].at, state: isLoaded ? 'ok' : 'loading', code: null };
+    };
+
+    const hasNewTimers = Boolean(answer.timers) && !same(answer.timers, runningData);
+    if (hasNewTimers) runningData = answer.timers;
+    if (Object.keys(timersAt).some((user) => !Object.hasOwn(runningData ?? {}, user))) live.forget();
+    const shown = storeData === null ? (answer.users ?? []) : monitoredUsers();
+    // With nobody shown: when the server last could read who is.
+    const times = shown.length > 0 ? shown.map((user) => timersAt[user]) : [answer.todayAt];
+    // While someone shown has no time, the timers as a whole get no newer.
+    const isRead = runningData !== null && times.every(Number.isFinite);
+    setPart('timers', isRead ? notAhead(Math.min(...times)) : null, runningData !== null);
+
+    let hasNewToday = false;
+    if (answer.day === pageDay) {
+      hasNewToday = Array.isArray(answer.today) && !(todayEntries !== null && same(answer.today, todayEntries));
+      if (hasNewToday) todayEntries = answer.today;
+      if (todayEntries === null) live.forget();
+      else todayEntriesDay = pageDay;
+      if (!same(answer.todayUsers ?? null, todayUsers)) {
+        todayUsers = answer.todayUsers ?? null;
+        hasNewToday = true;
       }
+      setPart('today', notAhead(answer.todayAt), todayEntries !== null);
+    } else {
+      if (answer.day > pageDay) live.forget(); // it holds a day that this page will want in a moment
+      setPart('today', null, false);
     }
 
-    if (needSince.length > 0) {
-      try {
-        await fetchSinceForIds(myGen, needSince);
-        if (!started || myGen !== gen) return;
-        if (isUpToDate('books')) {
-          status.books = { at: lookStartedAt, state: 'ok', code: null };
+    let touched = new Set();
+    if (Number.isFinite(answer.changesAt)) {
+      touched = takeChanges(answer.changes ?? []);
+      heardFrom = answer.changesFrom ?? 0;
+      if (knownTo !== null && knownTo < answer.changesFrom) {
+        if (nextDue.changes == null && !active.has('changes')) {
+          nextDue.changes = lookedAt === null ? now() : Math.max(now(), lookedAt + CHANGES_EVERY_MS);
         }
-      } catch (err) {
-        if (err instanceof CancelledError || !started || myGen !== gen) return;
-        const code = typeof err?.code === 'string' ? err.code : 'clickup_down';
-        status.books = { at: status.books.at, state: 'failed', code };
+      } else if (knownTo !== null) {
+        knownTo = Math.max(knownTo, answer.changesAt);
+        const isClosed = closedGap !== null && answer.changesFrom <= closedGap.from;
+        moveLists(notAhead(answer.changesAt), isClosed ? Math.min(closedGap.lookAt, answer.changesFrom) : answer.changesFrom);
       }
-    } else if (isUpToDate('books')) {
-      status.books = { at: lookStartedAt, state: 'ok', code: null };
     }
+    wantSince();
+
+    keyRefused = error?.code === 'key_refused';
+    if (error?.code === 'slow_down') slowDownUntil = Math.max(slowDownUntil, now() + (error.retryAfter > 0 ? error.retryAfter : 60) * 1000);
+    liveError = error ? { code: error.code, isAtOnce: keyRefused } : null;
+    judge();
 
     emit();
+    if (runningData !== null) saveLive('timers', runningData, hasNewTimers);
+    if (todayEntries !== null) saveLive('today', { entries: todayEntries, users: todayUsers }, hasNewToday);
+    saveLists(touched);
+    schedule();
+  }
+
+  function liveFailed(code) {
+    if (code === 'signed_out') {
+      signedOut = true;
+      clearTick();
+    }
+    rollover();
+    liveError = { code, isAtOnce: true };
+    judge();
+    emit();
+  }
+
+  const live = createLive({
+    ask: (version) => api.live(version),
+    now,
+    setTimer,
+    clearTimer,
+    readsUntil: () => {
+      if (!started || signedOut) return 0;
+      return visible ? Infinity : awakeUntil;
+    },
+    onAsk: () => {
+      if (rollover()) {
+        emit();
+        schedule();
+      }
+      return deviceNow();
+    },
+    onAnswer: applyLive,
+    onError: liveFailed,
+  });
+
+  /** A running timer that no answer confirmed may have stopped: that person is not known until the next answer. */
+  function dropRunning() {
+    const known = Object.entries(runningData ?? {}).filter(([, entry]) => entry === null);
+    if (runningData === null || known.length === Object.keys(runningData).length) return;
+    runningData = Object.fromEntries(known);
+    live.forget();
   }
 
   function handleJobError(job, err) {
@@ -961,6 +1121,8 @@ export function createSources({
 
     if (Object.prototype.hasOwnProperty.call(status, job)) {
       status[job] = { at: status[job].at, state: 'failed', code };
+    } else if (job === 'since') {
+      sinceFailed(code);
     } else if (job === 'changes') {
       for (const kind of LIST_KINDS) {
         if (status[kind].at !== null && (fullReadOk[kind] || status[kind].state !== 'failed')) {
@@ -989,17 +1151,13 @@ export function createSources({
       return;
     }
 
-    if (code === 'key_refused' && job !== 'store') {
-      keyRefused = true;
-      emit();
-      return;
-    }
+    if (code === 'key_refused' && job !== 'store') keyRefused = true; // until a live answer is good again
 
-    if (code === 'clickup_down' || code === 'offline') {
+    if (['clickup_down', 'offline', 'key_refused'].includes(code)) {
       const count = (failures[job] || 0) + 1;
       failures[job] = count;
       const base = Math.min(INTERVALS[job], 60_000);
-      const waitMs = Math.min(MAX_BACKOFF_MS, base * 2 ** (count - 1));
+      const waitMs = job === 'since' ? INTERVALS.since : Math.min(MAX_BACKOFF_MS, base * 2 ** (count - 1));
       nextDue[job] = currentNow + waitMs;
     } else {
       nextDue[job] = currentNow + INTERVALS[job];
@@ -1010,7 +1168,7 @@ export function createSources({
 
   function launchJob(job, myGen) {
     if (active.has(job)) return;
-    active.set(job, myGen);
+    active.set(job, { gen: myGen, from: now(), at: clock.now() });
     const shownAtStart = shownEdits;
     const asksAtStart = storeAsks;
     const leaveAsksAtStart = leaveAsks;
@@ -1018,22 +1176,21 @@ export function createSources({
       try {
         if (job === 'store') await runStore(myGen);
         else if (job === 'members') await runMembers(myGen);
-        else if (job === 'timers') await runTimers(myGen);
-        else if (job === 'today') await runToday(myGen);
         else if (job === 'older') await runOlder(myGen);
         else if (job === 'books') await runBooks(myGen);
         else if (job === 'services' || job === 'projects') await runTaskKind(myGen, job);
         else if (job === 'leave' || job === 'home') await runLeaveKind(myGen, job);
         else if (job === 'changes') await runChanges(myGen);
+        else if (job === 'since') await runSince(myGen);
         // It read the hours of the people shown before.
-        if (shownAtStart !== shownEdits && USER_JOBS.includes(job)) nextDue[job] = now();
+        if (shownAtStart !== shownEdits && job === 'older') nextDue.older = now();
         if (asksAtStart !== storeAsks && job === 'store') nextDue.store = now();
-        // A full read of leave that began before the write brings the old leave back.
-        if (leaveAsksAtStart !== leaveAsks && ['changes', 'leave', 'home'].includes(job)) nextDue.changes = now();
+        // It may have looked before the leave was there.
+        if (leaveAsksAtStart !== leaveAsks && job === 'changes') nextDue.changes = now();
       } catch (err) {
         if (started && myGen === gen) handleJobError(job, err);
       } finally {
-        if (active.get(job) === myGen) active.delete(job);
+        if (active.get(job)?.gen === myGen) active.delete(job);
         if (started && myGen === gen) schedule();
       }
     };
@@ -1043,19 +1200,7 @@ export function createSources({
   function eligibleJobs() {
     if (keyRefused) return ['store'];
     if (!storeBootstrapped) return ['store', 'members'];
-    return [
-      'store',
-      'timers',
-      'today',
-      'changes',
-      'older',
-      'books',
-      'services',
-      'projects',
-      'leave',
-      'home',
-      'members',
-    ];
+    return ['store', 'changes', 'since', 'older', ...LIST_KINDS, 'members'];
   }
 
   function schedule() {
@@ -1065,7 +1210,7 @@ export function createSources({
     const myGen = gen;
     const readsUntil = visible ? Infinity : awakeUntil; // no timer for later than this
     const t = now();
-    rolloverDayIfNeeded(t);
+    if (rollover()) emit();
 
     if (t < slowDownUntil) {
       if (slowDownUntil >= readsUntil) return;
@@ -1124,11 +1269,13 @@ export function createSources({
       status.members = { at: cached.members.at ?? null, state: 'loading', code: null };
       restoredAny = true;
     }
-    const currentDay = cairoDay(now());
+    pageDay = cairoDay(clock.now());
+    const currentDay = pageDay;
     if (cached.timers?.data && typeof cached.timers.data === 'object') {
       const cachedDay = cached.timers.at != null ? cairoDay(cached.timers.at) : null;
       if (cachedDay == null || cachedDay === currentDay) {
         runningData = cached.timers.data;
+        dropRunning();
         status.timers = { at: cached.timers.at ?? null, state: 'loading', code: null };
         restoredAny = true;
       }
@@ -1162,14 +1309,14 @@ export function createSources({
     }
     for (const kind of TASK_KINDS) {
       if (cached[kind]?.data && typeof cached[kind].data === 'object') {
-        tasksByKind[kind] = cached[kind].data;
+        tasksByKind = { ...tasksByKind, [kind]: cached[kind].data };
         status[kind] = { at: cached[kind].at ?? null, state: 'loading', code: null };
         restoredAny = true;
       }
     }
     for (const kind of ['leave', 'home']) {
       if (Array.isArray(cached[kind]?.data)) {
-        leavesByKind[kind] = cached[kind].data;
+        leavesByKind = { ...leavesByKind, [kind]: cached[kind].data };
         status[kind] = { at: cached[kind].at ?? null, state: 'loading', code: null };
         restoredAny = true;
       }
@@ -1199,6 +1346,7 @@ export function createSources({
       await hydrateFromDevice(myGen);
       if (!started || myGen !== gen) return;
       schedule();
+      live.askNow({ isForced: true });
     })();
   }
 
@@ -1208,6 +1356,8 @@ export function createSources({
     awakeUntil = 0;
     gen += 1;
     clearTick();
+    clearJudge();
+    live.stop();
     active.clear();
     drainQueue();
   }
@@ -1218,17 +1368,31 @@ export function createSources({
     visible = v;
     awakeUntil = 0;
     if (!visible) {
+      hiddenAt = deviceNow();
       clearTick();
+      clearJudge();
+      live.pause();
       drainQueue();
       return;
     }
+    const isUnsure = (at) => at === null || Math.abs(deviceNow() - at) > UNSURE_MS;
+    if (isUnsure(hiddenAt) && isUnsure(confirmedAt)) {
+      dropRunning();
+      emit();
+    }
     if (!started || signedOut) return;
-    const t = now();
-    if (nextDue.store != null) nextDue.store = Math.min(nextDue.store, t);
-    if (storeBootstrapped) {
-      for (const fast of ['timers', 'today', 'changes']) {
-        if (nextDue[fast] != null) nextDue[fast] = Math.min(nextDue[fast], t);
-      }
+    if (nextDue.store != null) nextDue.store = Math.min(nextDue.store, now());
+    comeBack();
+    schedule();
+  }
+
+  /** The page is on the screen or on the network again: what it shows may be old, and what failed may work now. */
+  function comeBack() {
+    if (!started || signedOut || !canRead() || !live.askNow()) return;
+    for (const job of Object.keys(nextDue)) {
+      const wasLost = status[job]?.state === 'failed' && status[job].code === 'offline' && !fullReadOk[job];
+      const isBehind = job === 'changes' && failures.changes > 0 && nextDue.changes != null;
+      if (job === 'store' || wasLost || isBehind) nextDue[job] = Math.min(nextDue[job], now());
     }
     schedule();
   }
@@ -1236,6 +1400,7 @@ export function createSources({
   function wakeHere() {
     if (!started || signedOut || canRead()) return false;
     awakeUntil = now() + AWAKE_MS;
+    live.askNow();
     schedule();
     return true;
   }
@@ -1244,6 +1409,11 @@ export function createSources({
     signedOut = false;
     keyRefused = false;
     slowDownUntil = 0;
+    liveError = null;
+    sinceError = null;
+    lookedAt = null; // a gap may be closed at once
+    clearJudge();
+    live.reset();
     const t = now();
     for (const key of Object.keys(failures)) failures[key] = 0;
 
@@ -1252,18 +1422,14 @@ export function createSources({
     for (const name of SOURCE_NAMES) {
       if (status[name].state === 'failed') {
         status[name] = { at: status[name].at, state: 'loading', code: null };
-        if (!Object.prototype.hasOwnProperty.call(fullReadOk, name) || !fullReadOk[name]) {
-          nextDue[name] = t;
-        }
+        if (!LIVE_PARTS.includes(name) && !fullReadOk[name]) nextDue[name] = t;
       }
     }
-    if (storeBootstrapped) {
-      for (const fast of ['timers', 'today', 'changes']) {
-        nextDue[fast] = t;
-      }
-    }
+    for (const job of ['changes', 'since']) if (nextDue[job] != null) nextDue[job] = t;
     emit();
-    if (started && canRead()) schedule();
+    if (!started || !canRead()) return;
+    live.askNow({ isForced: true });
+    schedule();
   }
 
   function snapshot() {
@@ -1299,6 +1465,7 @@ export function createSources({
     },
     stop,
     visibility,
+    comeBack,
     wake: wakeHere,
     retry,
     snapshot,

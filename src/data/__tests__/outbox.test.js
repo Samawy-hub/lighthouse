@@ -28,7 +28,7 @@ function memoryStorage() {
 }
 
 /** One open page. `crash` stops its timers without a word, as a killed page does. */
-function openTab(storage, send = vi.fn(async () => ({ state: 'sent', at: Date.now() }))) {
+function openTab(storage, send = vi.fn(async () => ({ state: 'sent', at: Date.now() })), serverNow) {
   const timers = new Set();
   let dead = false;
   const onChange = vi.fn();
@@ -36,6 +36,7 @@ function openTab(storage, send = vi.fn(async () => ({ state: 'sent', at: Date.no
     send,
     storage,
     now: () => Date.now(),
+    serverNow,
     setTimer: (fn, ms) => {
       const timer = setTimeout(() => {
         timers.delete(timer);
@@ -90,6 +91,24 @@ describe('outbox', () => {
       expect(send).toHaveBeenCalledWith('message', { user: '101', text: 'Hello', id });
       await pass(60_000);
       expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('neither sends early nor waits for ever when the time of the server jumps', async () => {
+      for (const jump of [3_600_000, -3_600_000]) {
+        let offset = 0;
+        const { outbox, send } = openTab(memoryStorage(), vi.fn(async () => ({ state: 'failed' })), () => Date.now() + offset);
+        outbox.queue(message());
+        await pass(2000);
+        offset = jump;
+        await pass(2999);
+        expect(send).not.toHaveBeenCalled();
+        outbox.hold();
+        outbox.resume(); // its last second or so begins again
+        await pass(900);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(outbox.snapshot().unsent).toEqual([]);
+        expect(outbox.snapshot().results[0].at).toBe(Date.now() + jump);
+      }
     });
 
     it('gives back why the server refused a rule message', async () => {
