@@ -27,10 +27,22 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted && hasLeft) window.location.reload();
 });
 
+/** Removes what is on the device. It also fails when the storage takes too long: then nobody knows whether it was removed. */
+export async function wipeInTime() {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The storage did not answer')), LONGEST_WIPE);
+  });
+  try {
+    await Promise.race([wipe(), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** After a sign-out: what the old page still wrote is removed. It never fails and never waits for long. */
 export async function startClean() {
   if (!new URLSearchParams(window.location.search).has('signed-out')) return;
-  const limit = new Promise((resolve) => { setTimeout(resolve, LONGEST_WIPE); });
-  await Promise.race([wipe().catch(() => {}), limit]);
+  await wipeInTime().catch(() => {});
   window.history.replaceState(null, '', '/');
 }

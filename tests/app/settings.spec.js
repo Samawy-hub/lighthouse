@@ -748,6 +748,25 @@ test.describe('Settings', () => {
     expect(calls).toHaveLength(1);
   });
 
+  test('a storage that never answers does not keep Sign out busy, and a second press works', async ({ page }) => {
+    const { calls, panel, press } = await askToSignOut(page);
+    await page.evaluate(() => {
+      const real = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = () => {
+        IDBFactory.prototype.deleteDatabase = real;
+        return {};
+      };
+    });
+    await press.click();
+    await expect(press).toHaveAttribute('aria-disabled', 'true');
+    await expect(panel.getByRole('alert')).toHaveText("You are signed out, but the data on this device couldn't be removed. Try again.", { timeout: 15_000 });
+    await expect(press).not.toHaveAttribute('aria-disabled');
+    await expect(page).toHaveURL(/\/settings$/);
+    await press.click();
+    await expectSignedOut(page);
+    expect(calls).toHaveLength(1);
+  });
+
   test('closing the window while the sign-out runs leaves a button that works', async ({ page }) => {
     let release;
     const gate = new Promise((resolve) => { release = resolve; });

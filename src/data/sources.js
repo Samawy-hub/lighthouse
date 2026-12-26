@@ -40,6 +40,7 @@ const INTERVALS = {
 const OLD_MS = 30_000; // with an error, a part older than this is said to have failed
 const STATUS_STEP_MS = 30_000; // how often the page hears of times that only got newer
 const SAVE_STEP_MS = 60_000; // and the device
+const LONGEST_LOAD_MS = 3000; // an iPhone's storage may never answer: then the page starts without the saved copy
 
 /** How old a source on the page may be when all goes well. The live answers keep the timers, today and every list new. */
 export const readEvery = (name) => ([...LIVE_PARTS, ...LIST_KINDS].includes(name) ? STATUS_STEP_MS : INTERVALS[name]);
@@ -256,6 +257,7 @@ export function createSources({
   let keyRefused = false;
   let slowDownUntil = 0;
   let tickTimerId = null;
+  let loadTimerId = null;
 
   // Normalized in-memory state (null = never loaded). Never changed in place: the snapshot sees what is new by identity.
   let storeData = null;
@@ -425,6 +427,7 @@ export function createSources({
     }
   }
 
+  /** Never awaited: a storage may never answer, and what was read must not wait for it. */
   async function safeSave(name, data, at) {
     if (!device || typeof device.saveSource !== 'function') return;
     try {
@@ -613,7 +616,7 @@ export function createSources({
       nextDue.since = null;
     } finally {
       if (changed) {
-        await safeSave('since', sinceData, clock.now());
+        safeSave('since', sinceData, clock.now());
       }
     }
   }
@@ -665,7 +668,7 @@ export function createSources({
     nextDue.store = now() + INTERVALS.store;
     readNewlyShown(shownBefore);
     enableDependentSources(now());
-    await safeSave('store', storeData, at);
+    safeSave('store', storeData, at);
     emit();
   }
 
@@ -680,7 +683,7 @@ export function createSources({
     failures.members = 0;
     nextDue.members = now() + INTERVALS.members;
     readNewlyShown(shownBefore);
-    await safeSave('members', membersData, at);
+    safeSave('members', membersData, at);
     emit();
   }
 
@@ -715,7 +718,7 @@ export function createSources({
     status.older = { at, state: 'ok', code: null };
     failures.older = 0;
     nextDue.older = now() + INTERVALS.older;
-    await safeSave('older', { entries, users }, at);
+    safeSave('older', { entries, users }, at);
     emit();
   }
 
@@ -768,8 +771,8 @@ export function createSources({
     settleSince(before);
     const at = clock.now();
     nextDue.books = now() + INTERVALS.books;
-    await safeSave('books', tasksByKind.books, at);
-    await safeSave('lists', listsData, at);
+    safeSave('books', tasksByKind.books, at);
+    safeSave('lists', listsData, at);
 
     let code = null;
     try {
@@ -815,8 +818,8 @@ export function createSources({
     status[kind] = { at, state: 'ok', code: null };
     failures[kind] = 0;
     nextDue[kind] = now() + INTERVALS[kind];
-    await safeSave(kind, tasksByKind[kind], at);
-    await safeSave('lists', listsData, at);
+    safeSave(kind, tasksByKind[kind], at);
+    safeSave('lists', listsData, at);
     emit();
   }
 
@@ -854,7 +857,7 @@ export function createSources({
     status[kind] = { at, state: 'ok', code: null };
     failures[kind] = 0;
     nextDue[kind] = now() + INTERVALS[kind];
-    await safeSave(kind, leavesByKind[kind], at);
+    safeSave(kind, leavesByKind[kind], at);
     emit();
   }
 
@@ -1281,6 +1284,19 @@ export function createSources({
     }
   }
 
+  /** The saved copy, or null when it takes too long. One that comes later is ignored. */
+  async function loadInTime() {
+    const loading = device.loadAll();
+    let timerId;
+    const limit = new Promise((resolve) => { timerId = setTimer(() => resolve(null), LONGEST_LOAD_MS); });
+    loadTimerId = timerId;
+    try {
+      return await Promise.race([loading, limit]);
+    } finally {
+      clearTimer(timerId); // its own: a new start may have set another meanwhile
+    }
+  }
+
   async function hydrateFromDevice(myGen) {
     if (hydrated) return;
     if (!device || typeof device.loadAll !== 'function') {
@@ -1289,7 +1305,7 @@ export function createSources({
     }
     let cached = null;
     try {
-      cached = await device.loadAll();
+      cached = await loadInTime();
     } catch {
       if (started && myGen === gen) hydrated = true;
       return;
@@ -1397,6 +1413,8 @@ export function createSources({
     gen += 1;
     clearTick();
     clearJudge();
+    if (loadTimerId !== null) clearTimer(loadTimerId);
+    loadTimerId = null;
     live.stop();
     active.clear();
     drainQueue();
