@@ -1,4 +1,4 @@
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,6 +8,7 @@ import {
   COMMANDS, GAP_MS, createLeaveRequest, makeAsk, makeSend, messageRequest, ownChatRequest, readPrivateConfig,
   resultLine, statusRequest, Stop, supervisorRequest,
 } from '../scripts/probe.mjs';
+import { readSource } from '../src/read.js';
 
 const KEY = 'pk_test_invented';
 const NAME = 'Nour Invented';
@@ -35,7 +36,7 @@ let sent;
 let said;
 let asked;
 beforeEach(() => { sent = []; said = []; asked = []; });
-afterEach(() => { globalThis.fetch = realFetch; });
+afterEach(() => { globalThis.fetch = realFetch; mock.timers.reset(); });
 
 const writes = () => sent.filter(({ method }) => method !== 'GET');
 const printed = () => said.join('\n');
@@ -184,21 +185,340 @@ test('the commands that only read ask nothing and send only GET', async () => {
 
 // limits
 
+const NOW = Date.parse('2026-12-20T10:00:00Z'); // noon in Cairo
+const YESTERDAY = Date.parse('2026-12-18T22:00Z'); // its first moment in Cairo
+const line = (start) => {
+  const found = said.filter((one) => one.startsWith(start));
+  assert.equal(found.length, 1, `${start}\n${printed()}`);
+  return found[0].slice(start.length);
+};
+const isCurrent = (url) => url.pathname.endsWith('/time_entries/current');
+
+/** A running timer as ClickUp gives it. */
+const timer = (user, id = `entry-${user}`, more = {}) => ({
+  id, user: { id: Number(user), username: NAME, email: EMAIL }, duration: -NOW, start: String(NOW - 60_000), task: { id: 'secrettask', name: NAME }, ...more,
+});
+
+/**
+ * Runs `limits` a second per request. `now` gives the running timers by person, as first read; `later` when read again.
+ * `ranged` and `openEnded` are what the two time_entries requests give: entries, or a Response.
+ */
+async function runLimits({ now, later = now, ranged = Object.values(now), openEnded = ranged, headers = () => ({}) }) {
+  sent = []; said = [];
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['Date'], now: NOW });
+  const reads = {};
+  await run('limits', [], ({ url }) => {
+    mock.timers.tick(1000);
+    const people = url.searchParams.get('assignee').split(',');
+    let data;
+    if (!isCurrent(url)) data = url.searchParams.has('end_date') ? ranged : openEnded;
+    else if (people.length > 1) data = Object.values(now);
+    else {
+      reads[people[0]] = (reads[people[0]] ?? 0) + 1;
+      data = (reads[people[0]] === 1 ? now : later)[people[0]] ?? null;
+    }
+    return data instanceof Response ? data : new Response(JSON.stringify({ data }), { headers: headers(sent.length) });
+  });
+  assert.deepEqual(writes(), []);
+  for (const secret of [KEY, 'Nour', EMAIL, 'entry-', 'secrettask']) assert.ok(!printed().includes(secret), secret);
+}
+const RANGED = 'time_entries بتاريخ نهاية، ';
+const OPEN_ENDED = 'time_entries من غير تاريخ نهاية، ';
+const two = () => ({ 1: timer('1'), 2: timer('2') });
+
 test('limits: tells whether timers come for several people in one request', async () => {
-  const running = (ids) => ({ data: ids.map((id) => ({ user: { id: Number(id) } })) });
-  const headers = { 'x-ratelimit-limit': '100' };
   const server = (together) => ({ url }) => {
     const people = url.searchParams.get('assignee').split(',');
     const ids = people.length > 1 ? together : people.filter((id) => id !== '3');
-    return new Response(JSON.stringify(running(ids)), { headers });
+    return new Response(JSON.stringify({ data: ids.map((id) => timer(id)) }), { headers: { 'x-ratelimit-limit': '100' } });
   };
   await run('limits', [], server(['1', '2']));
   assert.match(printed(), /100/);
-  assert.match(said.at(-1), /نعم$/);
+  assert.equal(line('طلب واحد يكفي الكل'), ': نعم');
+  said = [];
   await run('limits', [], server(['1']));
-  assert.match(said.at(-1), /لا$/);
-  await run('limits', [], ({ url }) => running(url.searchParams.get('assignee') === '1' ? ['1'] : []));
-  assert.match(said.at(-1), /مش معروف/);
+  assert.equal(line('طلب واحد يكفي الكل'), ': لا');
+  await runLimits({ now: { 1: timer('1') } });
+  assert.match(line('طلب واحد يكفي الكل'), /مش معروف/);
+});
+
+test('limits: every running timer in one time_entries request is enough', async () => {
+  await runLimits({ now: two() });
+  for (const label of [RANGED, OPEN_ENDED]) {
+    assert.equal(line(`${label}رجع شغال`), ': 2 من 2');
+    assert.equal(line(`${label}طلب واحد يكفي`), ': نعم');
+  }
+  assert.equal(sent.length, 6, 'nobody is read again');
+  const [ranged, openEnded] = sent.slice(-2).map(({ url }) => Object.fromEntries(url.searchParams));
+  const wanted = { assignee: '1,2,3', start_date: String(YESTERDAY), include_location_names: 'true' };
+  assert.deepEqual(ranged, { ...wanted, end_date: String(YESTERDAY + 2 * DAY - 1) });
+  assert.deepEqual(openEnded, wanted);
+  assert.match(line('حجم الرد بتاريخ نهاية'), /^: \d+\.\d كيلوبايت$/);
+});
+
+test('limits: a timer counts only as the same entry, of the same person, still running', async () => {
+  const wrong = [[], [timer('2', 'entry-other')], [timer('3', 'entry-2')], [timer('2', 'entry-2', { duration: 60_000 })]];
+  for (const others of wrong) {
+    await runLimits({ now: two(), ranged: [timer('1'), ...others], openEnded: Object.values(two()) });
+    assert.equal(line(`${RANGED}رجع شغال`), ': 1 من 2');
+    assert.equal(line(`${RANGED}طلب واحد يكفي`), ': لا');
+    assert.equal(line(`${OPEN_ENDED}طلب واحد يكفي`), ': نعم');
+    assert.equal(sent.length, 7, 'only the missing one is read again');
+  }
+  await runLimits({ now: two(), ranged: [] });
+  assert.equal(line(`${RANGED}رجع شغال`), ': 0 من 2');
+  assert.equal(line(`${OPEN_ENDED}طلب واحد يكفي`), ': لا');
+});
+
+test('limits: a timer that changed in between is left out of the comparison', async () => {
+  const now = { ...two(), 3: timer('3') };
+  for (const changed of [timer('3', 'entry-new'), null]) {
+    await runLimits({ now, later: { ...now, 3: changed }, ranged: Object.values(two()) });
+    assert.equal(line('تايمرات اتغيرت أو ما اتأكدناش منها، فسبناها بره المقارنة'), ': 1');
+    assert.equal(line(`${RANGED}رجع شغال`), ': 2 من 2');
+    assert.equal(line(`${RANGED}طلب واحد يكفي`), ': نعم');
+  }
+  await runLimits({ now: two(), later: { 1: timer('1') }, ranged: [timer('1')] });
+  assert.match(line(`${RANGED}طلب واحد يكفي`), /مش معروف.*تايمرين/, 'one is left');
+});
+
+test('limits: a failed time_entries request is not an answer', async () => {
+  await runLimits({ now: two(), ranged: failure(500), openEnded: Object.values(two()) });
+  assert.match(line(`${RANGED}طلب واحد يكفي`), /مش معروف/);
+  assert.equal(line(`${OPEN_ENDED}طلب واحد يكفي`), ': نعم');
+  assert.equal(sent.length, 6);
+});
+
+test('limits: says how many timers have no task, and how many started before today', async () => {
+  const midnight = YESTERDAY + DAY;
+  await runLimits({ now: {
+    1: timer('1', 'entry-1', { task: undefined, start: String(midnight - 1) }),
+    2: timer('2', 'entry-2', { task: '0', start: String(midnight) }),
+    3: timer('3'),
+  } });
+  assert.equal(line('منها من غير مهمة'), ': 2');
+  assert.equal(line('منها بدأت قبل النهارده'), ': 1');
+});
+
+test('limits: tells a reset that stays from one that moves, and says when headers are absent', async () => {
+  const reset = 'x-ratelimit-reset اتحرك بين أول وآخر طلب';
+  const seconds = NOW / 1000;
+  const withReset = (resetAt) => (count) => ({ 'x-ratelimit-remaining': String(100 - count), 'x-ratelimit-reset': String(resetAt(count)) });
+  await runLimits({ now: two(), headers: withReset(() => seconds + 60) });
+  assert.equal(line('x-ratelimit-remaining موجود'), ': نعم');
+  assert.equal(line('x-ratelimit-reset موجود'), ': نعم');
+  assert.equal(line(reset), ': لا، 0 ثانية في مدة 5 ثانية');
+  await runLimits({ now: two(), headers: withReset((count) => seconds + 60 + count) });
+  assert.equal(line(reset), ': نعم، 5 ثانية في مدة 5 ثانية');
+  for (const headers of [() => ({}), () => ({ 'x-ratelimit-remaining': EMAIL, 'x-ratelimit-reset': `${KEY} 5` })]) {
+    await runLimits({ now: two(), headers });
+    assert.equal(line('حد الطلبات في الدقيقة (x-ratelimit-limit)'), ': مش موجود');
+    assert.equal(line('x-ratelimit-remaining موجود'), ': لا');
+    assert.equal(line('x-ratelimit-reset موجود'), ': لا');
+    assert.equal(line(reset), ': مش معروف');
+  }
+});
+
+// fresh
+
+const STEPS = ['تشغيل التايمر', 'نقل التايمر', 'وقف التايمر', 'تغيير الحالة', 'تغيير Current Action', 'إضافة تعليق'];
+const [STARTED, SWITCHED, STOPPED, STATUS, ACTION, COMMENT] = STEPS;
+const HOUR = 3_600_000;
+
+/**
+ * Runs `fresh` against an invented ClickUp whose clock is an hour ahead of this computer's. `steps` gives by name what the
+ * owner does after pressing Enter: 's', nothing, or { task, lag, moves, entry, ends }. The change is made 2 seconds after
+ * the key; `task` appears `lag` ms later unless that is Infinity; `entry` is the timer then running, or null.
+ * `answer(call)` may answer in place of the server.
+ */
+async function runFresh(steps, { pasted = ['secreta', 'secretb'], answer = () => null, task = {}, date = true } = {}) {
+  sent = []; said = []; asked = [];
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['Date'], now: NOW });
+  const starts = [];
+  const old = NOW - DAY;
+  const tasks = new Map(['secreta', 'secretb', 'secretother'].map((id) => [id, { updated: old, seenFrom: 0 }]));
+  let running = null;
+  const ended = [];
+  const clock = () => Date.now() + HOUR;
+  const due = []; // changes on their way
+  const settle = () => {
+    for (const one of due.splice(0)) {
+      if (one.at > clock()) due.push(one);
+      else one.make();
+    }
+  };
+  const taskJson = (id) => ({ id, name: NAME, list: { id: '201', name: NAME }, date_updated: String(tasks.get(id).updated), ...task });
+
+  stubFetch((call) => {
+    mock.timers.tick(200);
+    starts.push(Date.now());
+    settle();
+    const { url } = call;
+    const headers = date ? { date: new Date(clock()).toUTCString() } : {};
+    const reply = (body) => new Response(JSON.stringify(body), { headers });
+    const other = answer(call);
+    if (other) return other;
+    const path = url.pathname.replace('/api/v2', '');
+    if (path === '/team/100/task') {
+      const since = Number(url.searchParams.get('date_updated_gt'));
+      return reply({ tasks: [...tasks].filter(([, { updated, seenFrom }]) => updated > since && clock() >= seenFrom).map(([id]) => taskJson(id)) });
+    }
+    if (isCurrent(url)) return reply({ data: running && timer('1', running) });
+    if (path === '/team/100/time_entries') return reply({ data: ended.map((id) => timer('1', id, { duration: 60_000 })) });
+    return reply(taskJson(path.split('/').at(-1)));
+  });
+
+  const typed = [...pasted];
+  const ask = async (question, options = {}) => {
+    asked.push({ question, ...options });
+    if (typed.length) return typed.shift();
+    const step = steps[STEPS.find((name) => question.startsWith(name))];
+    mock.timers.tick(5000);
+    if (step === 's') return 's';
+    if (step) {
+      const at = clock() + 2000;
+      due.push({ at, make() {
+        if (step.task) tasks.set(step.task, { updated: at, seenFrom: at + (step.lag ?? 0) });
+        if (step.entry !== undefined) {
+          if (running && step.lists !== false) ended.push(running);
+          running = step.entry;
+        }
+      } });
+    }
+    return '';
+  };
+  try {
+    await COMMANDS.fresh({
+      config: CONFIG, ask, say: (one) => said.push(one), send: makeSend(KEY, async (ms) => { mock.timers.tick(ms); }),
+    });
+  } finally {
+    assert.deepEqual(writes(), []);
+    for (let i = 1; i < starts.length; i += 1) assert.ok(starts[i] - starts[i - 1] >= GAP_MS, 'the pace is kept');
+    for (const secret of [KEY, 'Nour', EMAIL, 'secret', '201', 'entry-']) assert.ok(!printed().includes(secret), secret);
+  }
+}
+const SKIP = Object.fromEntries(STEPS.map((name) => [name, 's']));
+const APPEARED = '، ظهر مع اللي اتغير';
+const MOVED = '، date_updated اتحرك في المهمة نفسها';
+const LISTED = '، الوقت اللي خلص كان في time_entries أول ما التايمر اتغير';
+const secondsIn = (text) => Number(/حوالي (\d+) ثانية/.exec(text)[1]);
+const polls = () => sent.filter(({ url }) => url.pathname === '/api/v2/team/100/task');
+
+test('fresh: asks exactly as the changes source does', async () => {
+  await runFresh({ ...SKIP, [STATUS]: { task: 'secreta' } });
+  const asProbe = polls()[0].url;
+  const since = asProbe.searchParams.get('date_updated_gt');
+  const env = { CLICKUP_API_KEY: KEY, CLICKUP_CONFIG: JSON.stringify(CONFIG) };
+  sent = [];
+  stubFetch(() => ({ tasks: [] }));
+  await readSource(env, Number(since), 'changes', new URLSearchParams({ since, page: '0' }));
+  const sorted = (url) => [url.origin + url.pathname, ...[...url.searchParams].map(String).sort()];
+  assert.deepEqual(sorted(asProbe), sorted(sent[0].url));
+});
+
+test('fresh: each change appears, with its delay by the clock of ClickUp', async () => {
+  await runFresh({
+    [STARTED]: { task: 'secreta', entry: 'entry-1' },
+    [SWITCHED]: { task: 'secretb', entry: 'entry-2' },
+    [STOPPED]: { task: 'secretb', entry: null, lists: false },
+    [STATUS]: { task: 'secreta', lag: 20_000 },
+    [ACTION]: { task: 'secreta' },
+    [COMMENT]: { task: 'secreta' },
+  });
+  for (const name of STEPS) assert.match(line(name + APPEARED), /^: نعم/);
+  assert.ok(secondsIn(line(ACTION + APPEARED)) <= 2);
+  const slow = secondsIn(line(STATUS + APPEARED));
+  assert.ok(slow >= 19 && slow <= 22, String(slow));
+  assert.equal(line(SWITCHED + LISTED), ': نعم');
+  assert.equal(line(STOPPED + LISTED), ': لا');
+  assert.match(said.at(-1), new RegExp(`^الخلاصة: أطول تأخير: حوالي ${slow} ثانية`));
+  assert.ok(said.at(-1).includes(`اتحرك مع: ${STEPS.join('، ')}. وما اتحركش مع: مفيش`));
+  assert.ok(said.some((one) => one.includes('رجع الحالة')));
+  assert.deepEqual(asked.slice(0, 2).map(({ hidden }) => hidden), [true, true]);
+});
+
+test('fresh: gives up after 45 seconds, and tells a late change from one that moved nothing', async () => {
+  await runFresh({ ...SKIP, [STATUS]: { task: 'secreta', lag: Infinity }, [COMMENT]: {} });
+  for (const name of [STATUS, COMMENT]) assert.equal(line(name + APPEARED), ': لا، في 45 ثانية');
+  assert.equal(line(STATUS + MOVED), ': نعم');
+  assert.equal(line(COMMENT + MOVED), ': لا');
+  assert.ok(polls().length <= 2 * Math.ceil(45_000 / GAP_MS));
+  assert.match(said.at(-1), /أطول تأخير: مش معروف/);
+  assert.ok(said.at(-1).includes(`وما اتحركش مع: ${COMMENT}`));
+  assert.ok(said.at(-1).includes(`واتحرك بس ما ظهرش في 45 ثانية: ${STATUS}`));
+});
+
+test("fresh: somebody else's change is not taken for the owner's", async () => {
+  await runFresh({ ...SKIP, [STATUS]: { task: 'secretother' } });
+  assert.equal(line(STATUS + APPEARED), ': لا، في 45 ثانية');
+  assert.equal(line(STATUS + MOVED), ': لا');
+});
+
+test('fresh: a skipped step asks for no changes, and nothing has to be put back', async () => {
+  await runFresh(SKIP);
+  assert.equal(polls().length, 0);
+  assert.equal(said.filter((one) => one.endsWith(': اتعدت')).length, STEPS.length);
+  assert.ok(!said.some((one) => one.includes('رجع الحالة')));
+});
+
+test('fresh: with one task there is no switch, and without a running timer the entry is not known', async () => {
+  await runFresh({ ...SKIP, [STOPPED]: { task: 'secreta' } }, { pasted: ['secreta', ''] });
+  assert.ok(!asked.some(({ question }) => question.startsWith(SWITCHED)));
+  assert.match(line(STOPPED + APPEARED), /^: نعم/);
+  assert.match(line(STOPPED + LISTED), /مش معروف/);
+});
+
+test('fresh: a timer that never changed is said so', async () => {
+  await runFresh({ ...SKIP, [STARTED]: { task: 'secreta', entry: 'entry-1' }, [STOPPED]: { task: 'secreta' } });
+  assert.match(line(STOPPED + APPEARED), /^: نعم/);
+  assert.match(line(STOPPED + LISTED), /مش معروف، التايمر ما اتغيرش/);
+});
+
+test('fresh: failed requests are not a "no"', async () => {
+  let reads = 0;
+  const answer = ({ url }) => {
+    if (url.pathname === '/api/v2/team/100/task') return failure(429, { err: EMAIL });
+    reads += 1;
+    return reads > 4 ? failure(500) : null; // the two tasks and the two timer reads come first
+  };
+  await runFresh({ ...SKIP, [STATUS]: { task: 'secreta' } }, { answer });
+  assert.match(line(STATUS + APPEARED), /مش معروف/);
+  assert.equal(line(STATUS + MOVED), ': مش معروف');
+  assert.ok(said.at(-1).includes(`ومش معروف مع: ${STATUS}`));
+});
+
+test('fresh: takes a link, and a custom ID with the workspace it belongs to', async () => {
+  await runFresh(SKIP, { pasted: ['https://app.clickup.com/t/secreta?comment=5', ''] });
+  assert.equal(sent[0].url.href, `${V2}/task/secreta`);
+  await runFresh(SKIP, { pasted: ['https://app.clickup.com/t/100/ABC-7', ''], answer: ({ url }) => (
+    url.pathname.endsWith('/ABC-7') ? new Response(JSON.stringify({ id: 'secreta', list: { id: '201' }, date_updated: '5000' }), { headers: { date: new Date().toUTCString() } }) : null
+  ) });
+  assert.equal(sent[0].url.href, `${V2}/task/ABC-7?custom_task_ids=true&team_id=100`);
+});
+
+test('fresh: stops before the steps when the task or the clock cannot be used', async () => {
+  const cases = [
+    [{ pasted: ['not a link'] }, /رابط/],
+    [{ pasted: [''] }, /رابط/],
+    [{ pasted: ['secreta', 'secreta'] }, /نفس المهمة/],
+    [{ pasted: ['secreta'], task: { list: { id: '999' } } }, /القوايم/],
+    [{ pasted: ['secreta'], task: { parent: 'secretb' } }, /فرعية/],
+    [{ pasted: ['secreta', ''], date: false }, /الوقت/],
+    [{ pasted: ['secreta'], answer: () => failure(404, { err: NAME }) }, /404/],
+  ];
+  for (const [options, message] of cases) {
+    await assert.rejects(runFresh(SKIP, options), (error) => error instanceof Stop && message.test(error.message));
+    assert.equal(polls().length, 0);
+  }
+});
+
+test('fresh: stopping in the middle still asks to put the status back', async () => {
+  const steps = { ...SKIP, [STATUS]: { task: 'secreta' } };
+  Object.defineProperty(steps, ACTION, { get() { throw new Stop('stopped'); } });
+  await assert.rejects(runFresh(steps), Stop);
+  assert.match(said.at(-1), /رجع الحالة/);
 });
 
 // chat

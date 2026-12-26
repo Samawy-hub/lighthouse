@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Answers the open questions about ClickUp (task 3 of the plan), one command per question:
- *   node server/scripts/probe.mjs <limits|chat|leave|action|overlap|rules> --config <private JSON file outside the repo>
+ *   node server/scripts/probe.mjs <limits|fresh|chat|leave|action|overlap|rules> --config <private JSON file outside the repo>
  *
  * The key is typed at a hidden prompt and stays in memory. No file is written. What is printed is statuses, counts and
  * yes/no only: nothing ClickUp sends is ever printed as it came, because the output is pasted in public notes.
@@ -12,6 +12,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { addDays, dayStart } from '../../src/rules/time.js';
 import { overlapFilter } from '../src/writes.js';
 
 const V2 = 'https://api.clickup.com/api/v2';
@@ -20,6 +21,8 @@ const TIMEOUT_MS = 15_000;
 export const GAP_MS = 1_100; // between two starts: at most 55 requests a minute
 const DAY_MS = 86_400_000;
 const MAX_PAGES = 30;
+const WATCH_MS = 45_000; // how long `fresh` waits for one change to appear
+const BEFORE_MS = 5_000; // how far before a step `fresh` asks from
 
 // 9 and 10 January 2035, 04:00 in Cairo: far ahead, so the test never meets real leave.
 const LEAVE_START = Date.UTC(2035, 0, 9, 2);
@@ -89,6 +92,21 @@ const timersRequest = (config, users) => get(`${V2}/team/${config.team}/time_ent
 const entriesRequest = (config, user, from, to) => get(`${V2}/team/${config.team}/time_entries`, {
   assignee: user, start_date: from, end_date: to,
 });
+/** Yesterday and today in Cairo, for several people, as the server's `entries` source asks. */
+function teamEntriesRequest(config, users, now, { withEnd = true } = {}) {
+  const today = cairoDay(now);
+  return get(`${V2}/team/${config.team}/time_entries`, {
+    assignee: users.join(','),
+    start_date: dayStart(addDays(today, -1)),
+    ...(withEnd && { end_date: dayStart(addDays(today, 1)) - 1 }),
+    include_location_names: 'true',
+  });
+}
+/** The first page of the server's `changes` source. A test compares the two. */
+const changesRequest = (config, since) => get(`${V2}/team/${config.team}/task`, {
+  page: 0, 'list_ids[]': config.lists.map((list) => list.id), date_updated_gt: since,
+  include_closed: 'true', subtasks: 'false', order_by: 'updated',
+});
 const changedRequest = (listId, since, page) => get(`${V2}/list/${listId}/task`, {
   date_updated_gt: since, order_by: 'updated', include_closed: 'true', page,
 });
@@ -107,7 +125,8 @@ const leaveList = (config) => config.lists.find((list) => list.kind === 'leave')
 // ------------------------------------------------------------------- Sending
 
 /**
- * One request, tried once. The answer is { status, ok, data, limit, ms }; status is null when no answer came.
+ * One request, tried once. The answer is { status, ok, data, limit, remaining, reset, date, bytes, ms }; status is null
+ * when no answer came. `date` is ClickUp's own clock in ms, in whole seconds, or null.
  * The original error is dropped, because it may hold the address.
  */
 export function makeSend(key, pause = (ms) => new Promise((done) => { setTimeout(done, ms); })) {
@@ -126,11 +145,31 @@ export function makeSend(key, pause = (ms) => new Promise((done) => { setTimeout
         method, headers, body: body && JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
-      return { status: null, ok: false, data: null, limit: null, ms: performance.now() - began };
+      return {
+        status: null, ok: false, data: null, limit: null, remaining: null, reset: null, date: null, bytes: 0, ms: performance.now() - began,
+      };
     }
-    const data = await res.json().catch(() => null);
-    return { status: res.status, ok: res.ok, data, limit: res.headers.get('x-ratelimit-limit'), ms: performance.now() - began };
+    const text = await res.text().catch(() => '');
+    return {
+      status: res.status,
+      ok: res.ok,
+      data: parsed(text),
+      limit: res.headers.get('x-ratelimit-limit'),
+      remaining: res.headers.get('x-ratelimit-remaining'),
+      reset: res.headers.get('x-ratelimit-reset'),
+      date: Date.parse(res.headers.get('date') ?? '') || null,
+      bytes: Buffer.byteLength(text),
+      ms: performance.now() - began,
+    };
   };
+}
+
+function parsed(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 // ------------------------------------------------------------------ Printing
@@ -176,32 +215,260 @@ const fieldOf = (task, id) => (Array.isArray(task?.custom_fields) ? task.custom_
 const hasUser = (people, user) => Array.isArray(people) && people.some((person) => String(person?.id) === user);
 const sameText = (a, b) => typeof a === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
 const entriesOf = ({ data }) => [data?.data ?? []].flat();
+const isRead = ({ ok, data }) => ok && data !== null;
+
+/** The person's running timer, from an answer of `time_entries/current`. */
+const timerOf = (answer, user) => entriesOf(answer).find((entry) => String(entry?.user?.id) === user && entry.id != null);
+/** The same entry, of the same person, with a duration that passes. A running timer has a negative one. */
+const hasEntry = (answer, user, id, isRight) => entriesOf(answer).some((entry) => String(entry?.id) === id
+  && String(entry?.user?.id) === user && isRight(Number(entry.duration ?? NaN)));
 
 // ---------------------------------------------------------------- limits (4)
 
-async function limits({ config, say, send }) {
-  const isRunning = (answer, user) => entriesOf(answer).some((entry) => String(entry?.user?.id) === user);
+async function limits({ config, say, send: sendOne }) {
+  const good = []; // the headers of the normal answers, in order
+  const send = async (request) => {
+    const answer = await sendOne(request);
+    if (answer.ok) good.push({ remaining: answer.remaining, reset: answer.reset, at: Date.now() });
+    return answer;
+  };
+
   const running = [];
   let failed = 0;
   let limit = null;
   for (const user of config.people) {
     const answer = await send(timersRequest(config, [user]));
     limit = answer.limit ?? limit;
+    const timer = timerOf(answer, user);
     if (!answer.ok) failed += 1;
-    else if (isRunning(answer, user)) running.push(user);
+    else if (timer) running.push({ user, id: String(timer.id), timer });
   }
   const together = await send(timersRequest(config, config.people));
-  const found = running.filter((user) => isRunning(together, user)).length;
+  const found = running.filter(({ user }) => timerOf(together, user)).length;
+
+  const now = Date.now();
+  const ranged = await send(teamEntriesRequest(config, config.people, now));
+  const openEnded = await send(teamEntriesRequest(config, config.people, now, { withEnd: false }));
+  const compared = await stillRunning({ config, send }, running, [ranged, openEnded].filter(isRead));
 
   say(`حد الطلبات في الدقيقة (x-ratelimit-limit): ${wholeNumber(together.limit ?? limit)}`);
   say(`طلب لكل شخص: ${config.people.length} طلب، فشل منهم ${failed}`);
   say(`تايمرات شغالة دلوقتي: ${running.length}`);
   say(resultLine('طلب واحد لكل الناس', together));
-  if (running.length < 2) say('طلب واحد يكفي الكل: مش معروف. جرب تاني لما يكون فيه تايمرين شغالين على الأقل');
+  if (running.length < 2) say(`طلب واحد يكفي الكل: ${TOO_FEW}`);
   else {
     say(`رجع منهم في الطلب الواحد: ${found}`);
     say(`طلب واحد يكفي الكل: ${yesNo(together.ok && found === running.length)}`);
   }
+
+  say('');
+  say('هل طلب time_entries واحد بيرجع التايمرات الشغالة كمان؟');
+  say(`تايمرات اتغيرت أو ما اتأكدناش منها، فسبناها بره المقارنة: ${running.length - compared.length}`);
+  say(`تايمرات في المقارنة: ${compared.length}`);
+  say(`منها من غير مهمة: ${compared.filter(({ timer }) => !hasTask(timer)).length}`);
+  say(`منها بدأت قبل النهارده: ${compared.filter(({ timer }) => Number(timer.start ?? NaN) < dayStart(cairoDay(now))).length}`);
+  sayWhatCameBack(say, 'time_entries بتاريخ نهاية', ranged, compared);
+  say(`حجم الرد بتاريخ نهاية: ${ranged.ok ? `${(ranged.bytes / 1024).toFixed(1)} كيلوبايت` : 'مش معروف'}`);
+  sayWhatCameBack(say, 'time_entries من غير تاريخ نهاية', openEnded, compared);
+
+  say('');
+  sayHeaders(say, good);
+}
+
+const TOO_FEW = 'مش معروف. جرب تاني لما يكون فيه تايمرين شغالين على الأقل';
+const hasTask = (entry) => entry.task?.id != null;
+const isBack = (answer, { user, id }) => hasEntry(answer, user, id, (duration) => duration < 0);
+
+/** Without the timers that were missing from an answer because they stopped or changed in between. */
+async function stillRunning({ config, send }, running, answers) {
+  const still = [];
+  for (const one of running) {
+    if (!answers.every((answer) => isBack(answer, one))) {
+      const again = await send(timersRequest(config, [one.user]));
+      if (!isRead(again) || String(timerOf(again, one.user)?.id) !== one.id) continue;
+    }
+    still.push(one);
+  }
+  return still;
+}
+
+function sayWhatCameBack(say, label, answer, compared) {
+  say(resultLine(label, answer));
+  const enough = `${label}، طلب واحد يكفي`;
+  if (!isRead(answer)) return say(`${enough}: مش معروف، الطلب نفسه فشل`);
+  const back = compared.filter((one) => isBack(answer, one)).length;
+  say(`${label}، رجع شغال: ${back} من ${compared.length}`);
+  return say(`${enough}: ${compared.length < 2 ? TOO_FEW : yesNo(back === compared.length)}`);
+}
+
+/** A reset that stays, or jumps by about 60, is a fixed minute. One that moves as much as the time that passed is sliding. */
+function sayHeaders(say, good) {
+  const isNumber = (text) => /^\d{1,13}$/.test(text ?? '');
+  const resets = good.filter(({ reset }) => isNumber(reset));
+  say(`x-ratelimit-remaining موجود: ${yesNo(good.some(({ remaining }) => isNumber(remaining)))}`);
+  say(`x-ratelimit-reset موجود: ${yesNo(resets.length > 0)}`);
+  const label = 'x-ratelimit-reset اتحرك بين أول وآخر طلب';
+  if (resets.length < 2) return say(`${label}: مش معروف`);
+  const [first, last] = [resets[0], resets.at(-1)];
+  const moved = Number(last.reset) - Number(first.reset);
+  return say(`${label}: ${yesNo(moved !== 0)}، ${moved} ثانية في مدة ${Math.round((last.at - first.at) / 1000)} ثانية`);
+}
+
+// ------------------------------------------- fresh (how soon a change appears)
+
+const FRESH_STEPS = [
+  { name: 'تشغيل التايمر', todo: 'شغل التايمر على المهمة الأولى' },
+  { name: 'نقل التايمر', todo: 'شغل التايمر على المهمة التانية من غير ما توقف الأول', needsSecond: true, endsTimer: true },
+  { name: 'وقف التايمر', todo: 'وقف التايمر', endsTimer: true },
+  { name: 'تغيير الحالة', todo: 'غير حالة المهمة الأولى', toPutBack: true },
+  { name: 'تغيير Current Action', todo: 'غير Current Action (أو أي خانة تانية) في المهمة الأولى', toPutBack: true },
+  { name: 'إضافة تعليق', todo: 'اكتب تعليق على المهمة الأولى' },
+];
+
+async function fresh(tools) {
+  const { config, ask, say } = tools;
+  // ClickUp's clock against this computer's. Its Date header is cut to whole seconds and arrives late, so every answer
+  // puts it a little behind, and the answer that puts it least behind is the nearest.
+  let ahead = -Infinity;
+  const send = async (request) => {
+    const answer = await tools.send(request);
+    if (answer.date !== null) ahead = Math.max(ahead, answer.date - Date.now());
+    return answer;
+  };
+  const reading = { config, say, send, clickupNow: () => Date.now() + ahead };
+
+  say('هنشوف التغيير بيظهر بعد قد إيه. محتاج مهمة تجربة (والأحسن اتنين) في القوايم المتابعة. الأداة بتقرا بس، ومش بتغير حاجة.');
+  say('إنت اللي بتغير بإيدك في ClickUp: في كل خطوة اضغط Enter الأول، وبعدها غير على طول. ولو عايز تعدي الخطوة اكتب s واضغط Enter.');
+
+  // Hidden, because the screen is copied into public notes.
+  const first = await ask('الصق رابط مهمة التجربة أو رقمها (مش هيظهر) واضغط Enter:', { hidden: true });
+  const tasks = [await readTestTask(reading, first)];
+  const second = await ask('الصق رابط المهمة التانية (مش هيظهر)، أو اضغط Enter بس لو مفيش:', { hidden: true });
+  if (second) tasks.push(await readTestTask(reading, second));
+  if (tasks[0].id === tasks[1]?.id) throw new Stop('المهمتين دول نفس المهمة. شغل الأمر تاني بمهمتين مختلفتين.');
+  if (ahead === -Infinity) throw new Stop('ClickUp ما بعتش الوقت بتاعه، فمش هعرف أقيس.');
+
+  const results = [];
+  let toPutBack = false;
+  try {
+    for (const step of FRESH_STEPS) {
+      say('');
+      if (step.needsSecond && tasks.length < 2) {
+        say(`${step.name}: اتعدت، محتاجة مهمة تانية`);
+        continue;
+      }
+      // Read before the question, while the timer that is about to end is surely the one running.
+      const timer = step.endsTimer ? timerOf(await send(timersRequest(config, [config.owner])), config.owner) : undefined;
+      const reply = await ask(`${step.name}: اضغط Enter، وبعدها على طول ${step.todo}:`);
+      if (['s', 'س'].includes(reply.toLowerCase())) {
+        say(`${step.name}: اتعدت`);
+        continue;
+      }
+      toPutBack ||= Boolean(step.toPutBack);
+      results.push(await watchStep(reading, step, tasks, timer && String(timer.id)));
+    }
+  } finally {
+    // Also after Ctrl+C.
+    if (toPutBack) say('دلوقتي رجع الحالة وCurrent Action زي ما كانوا، بإيدك في ClickUp.');
+  }
+  say('');
+  sayFreshSummary(say, results);
+}
+
+/** A task the changes source can return, as { id, seen }: `seen` is the last date_updated we know of. */
+async function readTestTask(tools, text) {
+  const { config } = tools;
+  const label = 'قراءة مهمة التجربة';
+  const id = text.split(/[?#]/)[0].split('/').filter(Boolean).at(-1);
+  if (!isId(id)) throw new Stop('ده مش شكل رابط مهمة أو رقمها.');
+  // Only a custom ID has a dash, and ClickUp wants to be told.
+  const request = id.includes('-')
+    ? get(`${V2}/task/${encodeURIComponent(id)}`, { custom_task_ids: 'true', team_id: config.team })
+    : taskRequest(id);
+  const task = await mustRead(tools, label, request);
+  if (!config.lists.some((list) => list.id === String(task.list?.id))) throw new Stop('المهمة دي مش في القوايم المتابعة.');
+  if (task.parent) throw new Stop('دي مهمة فرعية، والمهام الفرعية مش بترجع مع اللي اتغير. اختار مهمة عادية.');
+  const seen = Number(task.date_updated ?? NaN);
+  if (!isId(task.id) || !Number.isSafeInteger(seen)) throw new Stop(`${label}: الرد ناقص`);
+  return { id: task.id, seen };
+}
+
+/**
+ * Asks for changes until one of the test tasks appears, and for at most WATCH_MS. When a timer ends in the step, its reads
+ * take turns with these at the same pace, so there the seconds are a little less exact.
+ * Gives { name, moved, appeared, delay }: `moved` and `delay` are null when not known.
+ */
+async function watchStep({ config, say, send, clickupNow }, step, tasks, timerId) {
+  const { owner } = config;
+  const start = clickupNow();
+  const until = Date.now() + WATCH_MS;
+  /** The times of the changes made since the step began. Another person's task is not looked at. */
+  const takeNew = (found) => tasks.flatMap((task) => {
+    const updated = Number(found.find((one) => one?.id === task.id)?.date_updated ?? NaN);
+    if (!(updated > start && updated > task.seen)) return [];
+    task.seen = updated;
+    return [updated];
+  });
+
+  let appeared = null; // { delay }, in seconds, or null seconds when that answer had no Date
+  let answered = 0;
+  let failed = 0;
+  let listed = timerId ? 'waiting' : null; // whether the ended entry was in time_entries; null is not known
+  for (let round = 0; round < WATCH_MS / GAP_MS && Date.now() + GAP_MS <= until; round += 1) {
+    if (!appeared) {
+      const answer = await send(changesRequest(config, start - BEFORE_MS));
+      if (isRead(answer)) answered += 1;
+      else failed += 1;
+      const times = isRead(answer) ? takeNew([answer.data.tasks ?? []].flat()) : [];
+      if (times.length) {
+        appeared = { delay: answer.date === null ? null : Math.max(0, Math.round((answer.date - Math.min(...times)) / 1000)) };
+      }
+    }
+    if (listed === 'waiting') {
+      const current = await send(timersRequest(config, [owner]));
+      if (isRead(current) && String(timerOf(current, owner)?.id) !== timerId) {
+        const entries = await send(teamEntriesRequest(config, [owner], Date.now()));
+        listed = isRead(entries) ? hasEntry(entries, owner, timerId, (duration) => duration >= 0) : null;
+      }
+    }
+    if (appeared && listed !== 'waiting') break;
+  }
+
+  let moved = true;
+  const label = `${step.name}، ظهر مع اللي اتغير`;
+  if (appeared) {
+    say(`${label}: نعم، بعد ${appeared.delay === null ? 'وقت مش معروف' : `حوالي ${appeared.delay} ثانية`}`);
+  } else {
+    say(`${label}: ${answered ? `لا، في ${WATCH_MS / 1000} ثانية` : 'مش معروف، الطلبات فشلت'}`);
+    // The task itself tells a change that is late from one that never moves date_updated.
+    const answers = [];
+    for (const { id } of tasks) answers.push(await send(taskRequest(id)));
+    if (!takeNew(answers.filter(isRead).map(({ data }) => data)).length) moved = answers.every(isRead) ? false : null;
+    say(`${step.name}، date_updated اتحرك في المهمة نفسها: ${moved === null ? 'مش معروف' : yesNo(moved)}`);
+  }
+  if (failed) say(`${step.name}، طلبات فشلت: ${failed}`);
+  if (step.endsTimer) {
+    const listedLine = `${step.name}، الوقت اللي خلص كان في time_entries أول ما التايمر اتغير`;
+    if (!timerId) say(`${listedLine}: مش معروف، ما لقيتش تايمر شغال قبل الخطوة`);
+    else if (listed === 'waiting') say(`${listedLine}: مش معروف، التايمر ما اتغيرش`);
+    else say(`${listedLine}: ${listed === null ? 'مش معروف' : yesNo(listed)}`);
+  }
+  return { name: step.name, moved, appeared: appeared !== null, delay: appeared?.delay ?? null };
+}
+
+function sayFreshSummary(say, results) {
+  const namesOf = (isRight) => results.filter(isRight).map(({ name }) => name).join('، ') || 'مفيش';
+  const delays = results.map(({ delay }) => delay).filter((delay) => delay !== null);
+  const parts = [
+    `أطول تأخير: ${delays.length ? `حوالي ${Math.max(...delays)} ثانية` : 'مش معروف'}`,
+    `date_updated اتحرك مع: ${namesOf(({ moved }) => moved === true)}`,
+    `وما اتحركش مع: ${namesOf(({ moved }) => moved === false)}`,
+  ];
+  if (results.some(({ moved }) => moved === null)) parts.push(`ومش معروف مع: ${namesOf(({ moved }) => moved === null)}`);
+  if (results.some(({ moved, appeared }) => moved && !appeared)) {
+    parts.push(`واتحرك بس ما ظهرش في ${WATCH_MS / 1000} ثانية: ${namesOf(({ moved, appeared }) => moved && !appeared)}`);
+  }
+  say(`الخلاصة: ${parts.join('. ')}.`);
 }
 
 // ------------------------------------------------------------ chat (2 and 6)
@@ -427,7 +694,7 @@ async function rules({ config, say, send }) {
   say(`أبطأ شخص بالثواني: ${seconds(Math.max(...perPerson))}`);
 }
 
-export const COMMANDS = { limits, chat, leave, action, overlap, rules };
+export const COMMANDS = { limits, fresh, chat, leave, action, overlap, rules };
 
 // ---------------------------------------------------------- What is typed in
 
