@@ -13,7 +13,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { addDays, dayStart } from '../../src/rules/time.js';
-import { overlapFilter } from '../src/writes.js';
+import { isRightChannel, overlapFilter } from '../src/writes.js';
 
 const V2 = 'https://api.clickup.com/api/v2';
 const V3 = 'https://api.clickup.com/api/v3';
@@ -485,8 +485,12 @@ async function chat(tools) {
 
   const opened = await send(ownChatRequest(config));
   say(resultLine('فتح الشات بتاعك', opened));
-  const channel = opened.data?.data ?? opened.data;
-  if (!opened.ok || channel?.type !== 'DM' || !isId(channel.id)) throw new Stop('الشات بتاعك ما اتفتحش، فمفيش رسالة اتبعتت.');
+  if (!opened.ok) throw new Stop('الشات بتاعك ما اتفتحش، فمفيش رسالة اتبعتت.');
+  // As sendMessage in writes.js reads it.
+  const channel = opened.data?.data;
+  if (!isRightChannel(channel, new Set([config.owner]))) {
+    throw new Stop('ClickUp رد، بس شكل الشات أو الناس اللي فيه مش زي ما Lighthouse مستني، فمفيش رسالة اتبعتت. ابعت الجملة دي للمدير قبل أول رسالة حقيقية.');
+  }
 
   const message = await send(messageRequest(config, channel.id));
   say(resultLine('إرسال الرسالة', message));

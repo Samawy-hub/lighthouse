@@ -207,6 +207,17 @@ describe('api', () => {
     await assertion;
   });
 
+  it('gives a write 60 seconds, because the server may still be working on it', async () => {
+    const api = createApi((_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    }));
+    let error = null;
+    api.send('message', { id: 'w1' }).catch((one) => { error = one; });
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(error).toBe(null);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(error).toMatchObject({ name: 'ApiError', code: 'offline' });
+  });
   it('keeps the 20 s timeout running while reading the body and maps hanging/broken body to offline', async () => {
     const fetchHangingBody = vi.fn(async () => ({
       ok: true,

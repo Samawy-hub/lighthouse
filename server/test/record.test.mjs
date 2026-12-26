@@ -209,6 +209,34 @@ test('a NULL row is removed together with the save or not at all, in two trips t
   assert.deepEqual(await rows(), [before[0], row('t2', 'Working on it', NOON + 2 * HOUR, 1)]);
 });
 
+test('services on hold, blocked or done with an action that waits for us are noted beside the history, which stays as it is', async () => {
+  const typed = (id, status, type, value = 'opt-c') => ({ ...service(id, value), status: { status, type } });
+  const idle = async () => Object.fromEntries((await env.DB.prepare('SELECT * FROM idle_services').all()).results
+    .map((one) => [one.list_key, JSON.parse(one.task_ids)]));
+  const usual = [typed('t1', 'in progress', 'custom'), typed('t2', 'qc', 'done'), typed('t3', 'author review', 'done')];
+  await record(usual, NOON);
+  const before = await rows();
+  assert.deepEqual(await idle(), { covers: [] });
+  await record([
+    typed('t1', ' Hold ', 'custom'), typed('t2', 'blocked', 'custom'), typed('t3', 'printed', 'done'), typed('t4', 'hold', 'custom', 'opt-a'),
+  ], NOON + HOUR);
+  await record([typed('t9', 'hold', 'custom')], NOON + HOUR, LAYOUT);
+  assert.deepEqual(await idle(), { covers: ['t1', 't2', 't3'], layout: ['t9'] });
+  await record(usual, NOON + 24 * HOUR);
+  assert.deepEqual((await idle()).covers, []);
+  assert.deepEqual((await rows()).filter(({ task_id: id }) => ['t1', 't2', 't3'].includes(id)), before, 'no time restarted');
+});
+
+test('a service on two pages of one read is noted by its last status only', async () => {
+  const typed = (id, status) => ({ ...service(id, 'opt-c'), status: { status, type: 'custom' } });
+  const others = Array.from({ length: 97 }, (_, i) => service(`f${i}`, 'opt-w'));
+  await record([
+    typed('t1', 'hold'), typed('t2', 'qc'), typed('t3', 'hold'), ...others, typed('t1', 'qc'), typed('t2', 'hold'), typed('t3', 'hold'),
+  ], NOON);
+  const { task_ids: idle } = await env.DB.prepare('SELECT task_ids FROM idle_services').first();
+  assert.deepEqual(JSON.parse(idle).sort(), ['t2', 't3']);
+});
+
 test('a service that moved to another list is not marked as gone there', async () => {
   await record([service('t1', 'opt-w')], NOON);
   await record([], NOON, LAYOUT);

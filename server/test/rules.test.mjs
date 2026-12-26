@@ -167,6 +167,11 @@ async function save({ people = { [NOUR]: person() }, rules = {}, trial = LONG_AG
   for (const rule of ['seen', 'unexplained', 'behind', 'stuck', 'reminder']) await insert('rule_trials', { rule, day: trial });
 }
 
+/** What a finished trial of a server's rule leaves behind. Without it a scheduled run starts the trial again. */
+const trialHappened = async (day = LONG_AGO) => {
+  for (const rule of ['seen', 'unexplained']) await insert('jobs', { name: `rule:${rule}`, last_ok: at('10:30', day), last_error: null });
+};
+
 const addWrite = (more) => insert('writes', {
   id: `press-${Math.random()}`, kind: 'message', user_id: NOUR, rule: null, trial: 0, state: 'sent', created_at: SEEN - HOUR, ...more,
 });
@@ -326,6 +331,7 @@ test('after "slow down" or a refused key nobody else is tried, and the next run 
   for (const [path, status, code] of [[TIMER, 429, 'slow_down'], [LEAVES, 403, 'key_refused'], [`${CHAT}/direct_message`, 429, 'slow_down']]) {
     await clearDay();
     await save({ people });
+    await trialHappened();
     sent = [];
     asked = [];
     let calls = 0;
@@ -423,18 +429,30 @@ test('when the reads of a person use up the requests, no message is begun', asyn
 
 test('the store is asked fewer than 50 times in the longest run', async () => {
   const { people } = manyPeople();
-  await save({ people });
-  let statements = 0;
   const real = env.DB;
+  let statements = 0;
   const counting = (one) => ({
     ...one,
     bind: (...values) => counting(one.bind(...values)),
     ...Object.fromEntries(['run', 'all', 'first'].map((name) => [name, (...args) => { statements += 1; return one[name](...args); }])),
   });
-  env.DB = { prepare: (sql) => counting(real.prepare(sql)), batch: (list) => { statements += list.length; return real.batch(list); } };
-  assert.equal((await runScheduled(env, SEEN)).ok, true);
-  assert.equal(sent.length, 8);
-  assert.ok(statements < 50, String(statements));
+  const auto = { on: true, mode: 'auto' };
+  const cases = {
+    'every trial happened': async () => { await save({ people }); await trialHappened(); },
+    'four trials to move': () => save({ people, rules: { seen: auto, unexplained: auto, behind: auto, stuck: auto } }),
+  };
+  for (const [name, start] of Object.entries(cases)) {
+    env.DB = real;
+    await clearDay();
+    sent = [];
+    await start();
+    statements = 0;
+    env.DB = { prepare: (sql) => counting(real.prepare(sql)), batch: (list) => { statements += list.length; return real.batch(list); } };
+    assert.equal((await runScheduled(env, SEEN)).ok, true, name);
+    assert.equal(sent.length, 8, name);
+    assert.equal((await rows('rule_trials')).filter(({ day }) => day === LONG_AGO).length, name === 'four trials to move' ? 1 : 5, name);
+    assert.ok(statements < 50, `${name}: ${statements}`);
+  }
 });
 
 test('a person who could not be read still fails the run when the requests run out after them', async () => {
@@ -467,15 +485,16 @@ test('a message that failed for a while is sent once by the next run, on the tri
     [OPEN_CHAT, () => { throw new TypeError('fetch failed'); }, 'clickup_down'], [SAY, fails(429), 'slow_down'],
   ];
   for (const trial of [LONG_AGO, TODAY]) {
-    const [to, prefix] = trial === TODAY ? ['self', 'trial-'] : [NOUR, ''];
+    const [to, prefix, lastOk] = trial === TODAY ? ['self', 'trial-', null] : [NOUR, '', at('10:30', LONG_AGO)];
     for (const [path, answer, code] of causes) {
       await clearDay();
       await save({ trial });
+      if (trial === LONG_AGO) await trialHappened();
       sent = [];
       broken = { [trial === TODAY ? path.replace(`chan-${NOUR}`, SELF) : path]: answer };
       assert.deepEqual([(await runScheduled(env, SEEN)).code, sent], [code, []]);
       assert.deepEqual((await rows('writes')).map(({ state, error }) => [state, error]), [['failed', code]]);
-      assert.deepEqual([await checks(), await jobRow('rule:seen')], [[], { name: 'rule:seen', last_ok: null, last_error: code }]);
+      assert.deepEqual([await checks(), await jobRow('rule:seen')], [[], { name: 'rule:seen', last_ok: lastOk, last_error: code }]);
 
       broken = { [SERVICES]: () => Response.json({ tasks: [], last_page: true }) };
       for (const minutes of [10, 20]) await runScheduled(env, SEEN + minutes * MINUTE);
@@ -657,6 +676,7 @@ test('unexplained goes once for one missed day, also when the day after became a
 
 test('seen and unexplained both fit: only seen', async () => {
   await save({ rules: { seen: { on: true, at: 660 } } }); // both at 11:00
+  await trialHappened();
   for (let run = 0; run < 3; run += 1) await runScheduled(env, ELEVEN + run * 10 * MINUTE);
   assert.equal(sent.length, 1);
   assert.deepEqual((await rows('writes')).map(({ rule }) => rule), ['seen']);
@@ -731,6 +751,197 @@ test('a trial repeated the same day sends nothing twice', async () => {
   assert.equal((await jobRow('rule:seen')).last_ok, at('14:00'), 'it ran again');
   await runRule(env, at('14:00', '2026-12-21'), 'seen');
   assert.deepEqual(sent.map(({ to }) => to), ['self', NOUR]);
+});
+
+// A trial that did not happen moves on
+
+const MONDAY = '2026-12-21';
+const TUESDAY = '2026-12-22';
+const trialOf = async (rule) => (await rows('rule_trials')).find((row) => row.rule === rule).day;
+const to = () => sent.map((one) => one.to);
+const nothingToRecord = () => { broken[SERVICES] = () => Response.json({ tasks: [], last_page: true }); };
+
+/** Every run of the cron in the 45 minutes of the rule. */
+async function runAll(time, day) {
+  for (let i = 0; i < 5; i += 1) await runScheduled(env, at(time, day) + i * 10 * MINUTE);
+}
+
+/** Only this rule is on, and sends by itself. */
+const only = (rule, more = {}) => ({
+  rules: { ...Object.fromEntries(['seen', 'unexplained', 'behind', 'stuck', 'reminder'].map((name) => [name, { on: false }])), [rule]: { on: true, mode: 'auto', ...more } },
+});
+
+test('ClickUp down on the whole trial day: the next working day is the trial, for both rules of the server', async () => {
+  for (const [rule, time] of [['seen', '10:30'], ['unexplained', '11:00']]) {
+    await clearDay();
+    sent = [];
+    await save({ ...only(rule), trial: TODAY });
+    broken = { [TIMER]: fails(500) };
+    nothingToRecord();
+    await runAll(time, TODAY);
+    assert.deepEqual([to(), (await jobRow(`rule:${rule}`)).last_ok], [[], null], rule);
+    broken = {};
+    nothingToRecord();
+    await runAll(time, MONDAY);
+    assert.deepEqual([to(), await trialOf(rule)], [['self'], MONDAY], rule);
+    await runAll(time, TUESDAY);
+    assert.deepEqual([to(), await trialOf(rule)], [['self', NOUR], MONDAY], rule);
+  }
+});
+
+test('a trial that happened is not moved, also when it had nobody to write about', async () => {
+  nothingToRecord();
+  await save({ ...only('seen'), trial: TODAY });
+  timers[NOUR] = running(NOUR, SEEN - HOUR);
+  await runAll('10:30', TODAY);
+  timers = {};
+  await runAll('10:30', MONDAY);
+  assert.deepEqual([to(), await trialOf('seen')], [[NOUR], TODAY]);
+});
+
+test('an untested rule is not tested late: when its time is over, the trial is on the next day', async () => {
+  nothingToRecord();
+  await save({ ...only('seen'), trial: TODAY });
+  await runScheduled(env, at('11:16', MONDAY));
+  assert.equal(await trialOf('seen'), TUESDAY);
+});
+
+test('a holiday right after the missed trial day is passed over', async () => {
+  nothingToRecord();
+  await save({ ...only('seen'), trial: TODAY, holidays: [{ day: MONDAY, name: 'Invented' }] });
+  await runAll('10:30', MONDAY);
+  assert.deepEqual([to(), await trialOf('seen')], [[], TUESDAY]);
+  await runAll('10:30', TUESDAY);
+  await runAll('10:30', '2026-12-23');
+  assert.deepEqual(to(), ['self', NOUR]);
+});
+
+const pressOn = (name, day, subject = day) => {
+  mock.timers.setTime(at('11:10', day));
+  return press({ name, day, subject });
+};
+
+test('no page open on the trial day, or nobody stuck: the first press after it goes to the owner, the next day to the member', async () => {
+  // The second time no run came in between, as when the cron stood still.
+  for (const cron of [true, false]) {
+    await clearDay();
+    sent = [];
+    nothingToRecord();
+    await save({ ...only('stuck'), trial: TODAY });
+    if (cron) await runAll('11:00', MONDAY);
+    assert.equal(await trialOf('stuck'), cron ? MONDAY : TODAY);
+    assert.equal((await pressOn('stuck', MONDAY)).body.state, 'sent');
+    assert.equal(await trialOf('stuck'), MONDAY);
+    assert.equal((await pressOn('stuck', TUESDAY)).body.state, 'sent');
+    assert.deepEqual(to(), ['self', NOUR]);
+  }
+});
+
+test('a trial message counts when it was sent or may have been, not when it failed or came before the trial day', async () => {
+  const sunday = { rule: 'stuck', trial: 1, day: TODAY, created_at: ELEVEN };
+  const cases = [
+    [{ ...sunday }, NOUR], [{ ...sunday, state: 'unknown' }, NOUR], [{ ...sunday, state: 'failed' }, 'self'],
+    [{ ...sunday, state: 'pending' }, NOUR], // its end could not be saved
+    [{ ...sunday, day: THURSDAY }, 'self'], [{ ...sunday, rule: 'behind' }, 'self'], [{ ...sunday, trial: 0, user_id: OMAR }, 'self'],
+  ];
+  for (const [write, expected] of cases) {
+    await clearDay();
+    sent = [];
+    await save({ ...only('stuck'), trial: TODAY });
+    await addWrite(write);
+    assert.equal((await pressOn('stuck', MONDAY)).body.state, 'sent');
+    assert.deepEqual(to(), [expected], JSON.stringify(write));
+  }
+});
+
+test('behind has its trial on its own weekday only', async () => {
+  const [wednesday, second, third] = ['2026-12-23', '2026-12-30', '2027-01-06'];
+  nothingToRecord();
+  await save({ ...only('behind'), trial: wednesday });
+  await runScheduled(env, at('09:00', '2026-12-24'));
+  assert.equal(await trialOf('behind'), second);
+  assert.equal((await pressOn('behind', second, '2026-12-27')).body.state, 'sent');
+  assert.equal((await pressOn('behind', third, '2027-01-03')).body.state, 'sent');
+  assert.deepEqual([to(), await trialOf('behind')], [['self', NOUR], second]);
+});
+
+test('settings saved after a trial day that did not happen: still to the owner first', async () => {
+  nothingToRecord();
+  await save({ ...only('seen'), trial: TODAY });
+  mock.timers.setTime(at('09:00', MONDAY));
+  await putSeen(1, 840);
+  assert.equal(await trialOf('seen'), TODAY, 'a save does not look at a day that is over');
+  await runAll('14:00', MONDAY);
+  await runAll('14:00', TUESDAY);
+  assert.deepEqual(to(), ['self', NOUR]);
+});
+
+test('a save that starts the trial again right before it is moved wins', async () => {
+  nothingToRecord();
+  await save({ ...only('seen'), trial: TODAY });
+  const real = env.DB;
+  let times = 0;
+  env.DB = {
+    ...real,
+    prepare(sql) {
+      if (/^UPDATE rule_trials/.test(sql)) {
+        times += 1;
+        insert('rule_trials', { rule: 'seen', day: '2026-12-23' });
+      }
+      return real.prepare(sql);
+    },
+  };
+  await runScheduled(env, SEEN + 24 * HOUR);
+  assert.deepEqual([times, await trialOf('seen'), sent], [1, '2026-12-23', []]);
+});
+
+test('two runs at once after a missed trial day: one trial message', async () => {
+  await save({ ...only('seen'), trial: TODAY });
+  const got = await Promise.all([1, 2].map(() => runScheduled(env, SEEN + 24 * HOUR)));
+  assert.deepEqual(got.map(({ job, ok }) => [job, ok]), [['rule:seen', true], ['rule:seen', true]]);
+  assert.deepEqual([to(), await trialOf('seen')], [['self'], MONDAY]);
+});
+
+/** The first run opens the chat, a second run comes and goes, and then ClickUp fails for the first. Gives what the second left. */
+async function overlap(now, rule) {
+  let left;
+  broken[OPEN_CHAT] = async () => {
+    delete broken[OPEN_CHAT];
+    const { job, ok } = await runScheduled(env, now);
+    left = [job, ok, await checks(rule), (await jobRow(`rule:${rule}`))?.last_ok ?? null];
+    return fails(500)();
+  };
+  assert.equal((await runScheduled(env, now)).code, 'clickup_down');
+  return left;
+}
+
+test('a run that meets a message still on its way decides nothing: when that fails, the trial has not happened', async () => {
+  nothingToRecord();
+  await save({ ...only('seen'), trial: TODAY });
+  assert.deepEqual(await overlap(SEEN, 'seen'), ['rule:seen', true, [], null]);
+  assert.deepEqual([await checks(), (await jobRow('rule:seen')).last_ok, sent], [[], null, []]);
+  await runAll('10:30', MONDAY);
+  await runAll('10:30', TUESDAY);
+  assert.deepEqual(to(), ['self', NOUR]);
+});
+
+test('a reminder still on its way in another run does not finish the rule: when it fails, the next run sends it', async () => {
+  await save(only('reminder'));
+  await action('s1', 'Approved');
+  assert.deepEqual(await overlap(NOON, 'reminder'), ['rule:reminder', true, [], null]);
+  assert.deepEqual(sent, []);
+  await runRule(env, NOON + 10 * MINUTE, 'reminder');
+  assert.deepEqual(to(), ['self']);
+});
+
+test('prepared rules, the reminder and rules that are off keep their old trial day', async () => {
+  nothingToRecord();
+  const prepared = { on: true, mode: 'prepared' };
+  await save({ rules: { seen: prepared, unexplained: { on: false }, behind: prepared, stuck: prepared } });
+  await runScheduled(env, SEEN);
+  assert.deepEqual([...new Set((await rows('rule_trials')).map(({ day }) => day))], [LONG_AGO]);
+  assert.equal((await pressOn('stuck', TODAY)).body.state, 'sent');
+  assert.deepEqual(to(), [NOUR]);
 });
 
 // A save in the middle of a run
@@ -926,6 +1137,7 @@ test('both clock changes: hours in the first and the last minute of the missed d
 });
 
 test('the scheduled run does the rule first, then the ordinary jobs, and logs rule, state and code only', async () => {
+  await trialHappened();
   await worker.scheduled({ scheduledTime: SEEN }, env, {});
   assert.deepEqual(logged.map((line) => JSON.parse(line)), [
     { kind: 'message', state: 'sent', code: null },
@@ -936,9 +1148,10 @@ test('the scheduled run does the rule first, then the ordinary jobs, and logs ru
 });
 
 test('a run of a rule that fails keeps its code, and the next run takes the rule again', async () => {
+  await trialHappened();
   broken[TIMER] = fails(500);
   assert.deepEqual(await runScheduled(env, SEEN), { job: 'rule:seen', ok: false, code: 'clickup_down', requests: 2 });
-  assert.deepEqual(await jobRow('rule:seen'), { name: 'rule:seen', last_ok: null, last_error: 'clickup_down' });
+  assert.deepEqual(await jobRow('rule:seen'), { name: 'rule:seen', last_ok: at('10:30', LONG_AGO), last_error: 'clickup_down' });
   broken = {};
   assert.equal((await runScheduled(env, SEEN + 10 * MINUTE)).job, 'rule:seen');
   assert.equal((await jobRow('rule:seen')).last_error, null);
@@ -984,14 +1197,24 @@ test('the reminder goes to the owner only, and counts what waits', async () => {
   assert.ok(!paths().includes(HOME));
 });
 
-test('services of a list hidden in Settings are not counted for the reminder', async () => {
-  await save({ hiddenLists: ['covers'] });
-  await action('s1', 'Approved');
+test('the reminder counts no service whose status is not ours, by the last read of its own list', async () => {
+  for (const id of ['s1', 's2', 's3']) await action(id, 'Approved');
+  await insert('idle_services', { list_key: 'covers', task_ids: JSON.stringify(['s1', 'other']) });
+  await insert('idle_services', { list_key: 'layout', task_ids: JSON.stringify(['s2']) }); // where it was before
   await runRule(env, NOON, 'reminder');
-  assert.deepEqual(posts(), []);
-  await env.DB.prepare("UPDATE action_history SET list_key = 'other'").run();
-  await runRule(env, NOON + 10 * MINUTE, 'reminder');
-  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /^خدمتين/);
+});
+
+test('services of a list that is hidden, no longer in the config or of another kind are not counted for the reminder', async () => {
+  const layout = { key: 'layout', id: '990202', name: 'Layout', kind: 'services', waiting: [] };
+  env.CLICKUP_CONFIG = JSON.stringify({ ...CONFIG, lists: [...CONFIG.lists, layout] });
+  await save({ hiddenLists: ['covers'] });
+  const lists = ['covers', 'gone', 'home', 'layout', 'layout'];
+  for (const [i, key] of lists.entries()) {
+    await insert('action_history', { task_id: `s${i}`, list_key: key, action: 'Approved', first_seen: 1, exact: 1 });
+  }
+  await runRule(env, NOON, 'reminder');
+  assert.match(sent[0].text, /^خدمتين/);
 });
 
 test('every page of the lists is counted for the reminder', async () => {
@@ -1057,8 +1280,12 @@ function post(route, body) {
   return worker.fetch(new Request(`${APP}/api/${route}`, { method: 'POST', headers, body: JSON.stringify(body) }), env);
 }
 
+let presses = 0;
+
+/** Every press has its own ID, unless `more` gives one. */
 async function press(rule, more = {}) {
-  const res = await post('message', { user: NOUR, text: TEXT, rule: { day: TODAY, subject: TODAY, ...rule }, ...more });
+  presses += 1;
+  const res = await post('message', { id: `press-n${1000 + presses}`, user: NOUR, text: TEXT, rule: { day: TODAY, subject: TODAY, ...rule }, ...more });
   return { status: res.status, body: await res.json() };
 }
 
@@ -1070,14 +1297,14 @@ async function assertRefused(why, rule, more) {
   assert.deepEqual(asked, [], `${why}: ClickUp is not asked`);
 }
 
-test('a rule message pressed on the page: the server builds the ID and ignores the one it is given', async () => {
+test('a rule message pressed on the page: the server builds the ID, and keeps the one of the press beside it', async () => {
   mock.timers.setTime(NOON);
-  const { status, body } = await press({ name: 'stuck' }, { id: 'rule-of-my-own' });
+  const { status, body } = await press({ name: 'stuck' }, { id: 'press-mine' });
   assert.equal(status, 200);
   assert.equal(body.state, 'sent');
   assert.deepEqual(sent, [{ to: NOUR, text: TEXT }]);
   const [write] = await rows('writes');
-  assert.deepEqual([write.id, write.rule, write.trial], [ruleWriteId('stuck', NOUR, TODAY, TODAY), 'stuck', 0]);
+  assert.deepEqual([write.id, write.rule, write.trial, write.press_id], [ruleWriteId('stuck', NOUR, TODAY, TODAY), 'stuck', 0, 'press-mine']);
   await assertRefused('today', { name: 'stuck' });
 });
 
@@ -1102,6 +1329,7 @@ test('a rule message from the page that is not well formed is 400', async () => 
   mock.timers.setTime(NOON);
   const wrong = [
     [{ name: 'reminder' }], [{ name: 'other' }], [{ name: 'stuck', day: 'today' }], [{ name: 'stuck', subject: 5 }],
+    ...[undefined, 'short-7', 'rule-of-my-own', 'trial-of-my-own', ['press-0001']].map((id) => [{ name: 'stuck' }, { id }]),
     [{ name: 'stuck' }, { user: '1,2' }], [{ name: 'stuck' }, { text: '  ' }], [{ name: 'stuck' }, { text: 'x'.repeat(2001) }],
   ];
   for (const [rule, more] of wrong) assert.deepEqual(await press(rule, more), { status: 400, body: { error: { code: 'bad_request' } } });
@@ -1154,7 +1382,7 @@ test('behind and stuck from the page look at the leave of today right before sen
     }
     for (const answer of [fails(500), () => Response.json({})]) {
       broken[LEAVES] = answer;
-      assert.deepEqual(await press(rule), { status: 200, body: { state: 'failed', code: 'clickup_down', at: Date.now() } });
+      assert.deepEqual(await press(rule), { status: 200, body: { state: 'failed', code: 'clickup_down', isUnsaved: true, at: Date.now() } });
     }
     assert.deepEqual([posts(), await rows('writes')], [[], []]);
     broken = {};
@@ -1182,20 +1410,220 @@ test('the page cannot send for a rule that is off, not yet due, before its trial
 test('a rule that sends by itself from the page is not sent late, a prepared one may be', async () => {
   mock.timers.setTime(at('11:46'));
   await save({ rules: { stuck: { on: true, mode: 'auto' } } });
+  await addWrite({ rule: 'stuck', trial: 1, day: LONG_AGO, created_at: at('11:00', LONG_AGO) });
   await assertRefused('missed', { name: 'stuck' });
   mock.timers.setTime(at('11:45'));
   assert.equal((await press({ name: 'stuck' })).body.state, 'sent');
 });
 
-test('two devices at once send a rule message once', async () => {
+test('two devices at once send a rule message once: one hears that it went, the other is refused as for today', async () => {
   mock.timers.setTime(NOON);
+  for (const trial of [LONG_AGO, TODAY]) {
+    await clearDay();
+    await save({ trial });
+    sent = [];
+    let open;
+    const both = new Promise((resolve) => { open = resolve; });
+    let arrived = 0;
+    broken['/v2/team'] = async () => { arrived += 1; if (arrived === 2) open(); await both; };
+    const answers = await Promise.all([press({ name: 'stuck' }), press({ name: 'stuck' })]);
+    assert.equal(arrived, 2);
+    assert.equal(sent.length, 1);
+    answers.sort((a, b) => a.status - b.status);
+    assert.deepEqual([answers[0].status, answers[0].body.state], [200, 'sent'], trial);
+    assert.deepEqual(answers[1], refusedAs('today'), trial);
+  }
+});
+
+/** Presses `stuck` and stops while the message is on its way, until `finish` is called. */
+async function pressAndWait(id) {
+  let finish;
+  const gate = new Promise((resolve) => { finish = resolve; });
+  let answer;
+  await new Promise((resolve) => {
+    const hold = async () => { resolve(); await gate; };
+    broken = { [SAY]: hold, [`${CHAT}/${SELF}/messages`]: hold };
+    answer = press({ name: 'stuck' }, { id });
+  });
+  return async () => { finish(); return answer; };
+}
+
+test('the same press asked again hears how it stands; another press is refused, also while the first runs', async () => {
+  for (const trial of [LONG_AGO, TODAY]) {
+    mock.timers.setTime(NOON);
+    await clearDay();
+    await save({ trial });
+    const again = (id) => press({ name: 'stuck' }, { id });
+    const more = trial === TODAY ? { trial: true } : {};
+    const finish = await pressAndWait('press-first');
+    asked = [];
+    assert.deepEqual(await again('press-first'), { status: 200, body: { state: 'pending', at: NOON, ...more } });
+    assert.deepEqual(asked, [], 'ClickUp is not asked');
+    assert.deepEqual(await again('press-other'), refusedAs('today'));
+    assert.deepEqual(posts(), []);
+    asked = [];
+    mock.timers.setTime(NOON + MINUTE);
+    assert.deepEqual(await again('press-first'), { status: 200, body: { state: 'unknown', at: NOON, ...more } });
+    assert.equal((await finish()).body.state, 'sent');
+    // Whatever was changed since does not matter any more.
+    await save({ trial, rules: { on: false } });
+    await insert('skips', { user_id: NOUR, day: TODAY, rule: '' });
+    assert.deepEqual(await again('press-first'), { status: 200, body: { state: 'sent', at: NOON, ...more } });
+    assert.deepEqual(asked, []);
+    await save({ trial });
+    await env.DB.prepare('DELETE FROM skips').run();
+    assert.deepEqual(await again('press-other'), refusedAs('today'));
+    assert.equal((await rows('writes')).length, 1);
+  }
+});
+
+test('the same press asked again after a message that may have gone, or did not go', async () => {
+  mock.timers.setTime(NOON);
+  const again = (id) => press({ name: 'stuck' }, { id });
+  broken[SAY] = fails(500);
+  assert.equal((await again('press-first')).body.state, 'unknown');
+  assert.equal((await again('press-first')).body.state, 'unknown');
+  assert.deepEqual(await again('press-other'), refusedAs('today'));
+
+  await clearDay();
+  broken[SAY] = fails(429);
+  assert.equal((await again('press-first')).body.code, 'slow_down');
+  broken = {};
+  assert.deepEqual((await again('press-first')).body, { state: 'failed', code: 'slow_down', at: NOON });
+  assert.deepEqual(sent, []);
+  assert.equal((await again('press-other')).body.state, 'sent');
+  assert.deepEqual((await rows('writes')).map((write) => write.press_id), ['press-other']);
+  assert.equal((await again('press-other')).body.state, 'sent');
+  assert.deepEqual(await again('press-first'), refusedAs('today'));
+  assert.equal(sent.length, 1);
+});
+
+test('two requests of the same press on their way together: the second never says that it was not sent', async () => {
+  mock.timers.setTime(NOON);
+  const late = {
+    'ClickUp fails for it': () => fails(500)(),
+    'the person is off by then': () => { leaves = [leaveTask(NOUR, TODAY, TODAY)]; },
+    'nothing changed': () => {},
+  };
+  for (const [name, act] of Object.entries(late)) {
+    await clearDay();
+    sent = [];
+    leaves = [];
+    let calls = 0;
+    let first;
+    let arrive;
+    const secondIsThere = new Promise((resolve) => { arrive = resolve; });
+    broken['/v2/team'] = async () => {
+      calls += 1;
+      if (calls === 1) {
+        await secondIsThere;
+        return undefined;
+      }
+      arrive();
+      await first;
+      return act();
+    };
+    first = press({ name: 'stuck' }, { id: 'press-first' });
+    const second = press({ name: 'stuck' }, { id: 'press-first' });
+    assert.deepEqual([(await first).body.state, (await second).body.state], ['sent', 'sent'], name);
+    assert.equal(calls, 2, name);
+    assert.equal(sent.length, 1, name);
+  }
+});
+
+/** Both requests have looked at everything before either is saved. `beforeSecond` holds the later one longer. */
+function claimTogether(beforeSecond = async () => {}) {
+  const real = env.DB;
   let open;
   const both = new Promise((resolve) => { open = resolve; });
   let arrived = 0;
-  broken['/v2/team'] = async () => { arrived += 1; if (arrived === 2) open(); await both; };
-  await Promise.all([press({ name: 'stuck' }), press({ name: 'stuck' })]);
-  assert.equal(arrived, 2);
+  const hold = async () => {
+    arrived += 1;
+    if (arrived === 1) return both;
+    open();
+    return beforeSecond();
+  };
+  env.DB = {
+    ...real,
+    prepare(sql) {
+      if (!/^INSERT INTO writes/.test(sql)) return real.prepare(sql);
+      return { bind: (...values) => ({ all: async () => { await hold(); return real.prepare(sql).bind(...values).all(); } }) };
+    },
+  };
+  return () => { env.DB = real; return arrived; };
+}
+
+test('two requests of one press that are saved at the same moment: one message, and none is told that it was not sent', async () => {
+  mock.timers.setTime(NOON);
+  const finish = claimTogether();
+  const answers = await Promise.all([1, 2].map(() => press({ name: 'stuck' }, { id: 'press-first' })));
+  assert.equal(finish(), 2);
+  assert.deepEqual(answers.map(({ body }) => body.state).sort(), ['pending', 'sent']);
   assert.equal(sent.length, 1);
+});
+
+test('two requests of one press: after the first was reported as failed, the second does not send', async () => {
+  mock.timers.setTime(NOON);
+  broken[SAY] = () => { delete broken[SAY]; return fails(429)(); };
+  let answers = [];
+  const finish = claimTogether(() => Promise.race(answers));
+  answers = [1, 2].map(() => press({ name: 'stuck' }, { id: 'press-first' }));
+  const got = await Promise.all(answers);
+  assert.equal(finish(), 2);
+  assert.deepEqual(got.map(({ body }) => [body.state, body.code]), Array(2).fill(['failed', 'slow_down']));
+  assert.deepEqual(sent, []);
+  assert.equal((await press({ name: 'stuck' }, { id: 'press-other' })).body.state, 'sent');
+});
+
+test('a rule message whose time or day ends while ClickUp is read does not go', async () => {
+  const auto = { rules: { stuck: { on: true, mode: 'auto' } } };
+  const cases = [
+    ['missed', auto, '11:45', at('11:46')], ['hours', {}, '15:00', at('15:01')], ['day', {}, '12:00', at('12:00', MONDAY)],
+  ];
+  for (const [why, settings, from, then] of cases) {
+    await clearDay();
+    await save(settings);
+    await addWrite({ rule: 'stuck', trial: 1, day: LONG_AGO, created_at: at('11:00', LONG_AGO) });
+    mock.timers.setTime(at(from));
+    once(LEAVES, async () => { mock.timers.setTime(then); });
+    assert.deepEqual(await press({ name: 'stuck' }), refusedAs(why));
+    assert.deepEqual(posts(), [], why);
+  }
+});
+
+test('a rule message is saved with the time it was claimed at, after the reads', async () => {
+  mock.timers.setTime(NOON);
+  once(LEAVES, async () => { mock.timers.setTime(NOON + 50_000); });
+  let again;
+  broken[OPEN_CHAT] = async () => {
+    delete broken[OPEN_CHAT];
+    mock.timers.setTime(NOON + 70_000);
+    again = await press({ name: 'stuck' }, { id: 'press-first' });
+  };
+  assert.equal((await press({ name: 'stuck' }, { id: 'press-first' })).body.state, 'sent');
+  assert.deepEqual(again.body, { state: 'pending', at: NOON + 50_000 });
+
+  await clearDay();
+  await save(); // the press moved the trial of `seen`, which had never run
+  mock.timers.setTime(SEEN);
+  once(LEAVES, async () => { mock.timers.setTime(SEEN + 3 * MINUTE); });
+  await runRule(env, SEEN, 'seen');
+  assert.equal((await rows('writes'))[0].created_at, SEEN + 3 * MINUTE);
+});
+
+test('the answer says when a rule message went to the owner as a trial, whatever the page thinks', async () => {
+  const id = 'press-first';
+  for (const state of ['sent', 'unknown']) {
+    await clearDay();
+    await save({ ...only('stuck'), trial: TODAY }); // the page read this, and Sunday had no trial
+    broken = state === 'unknown' ? { [`${CHAT}/${SELF}/messages`]: fails(500) } : {};
+    mock.timers.setTime(at('11:10', MONDAY));
+    for (const time of ['first', 'again']) {
+      const { body } = await press({ name: 'stuck', day: MONDAY, subject: MONDAY }, { id });
+      assert.deepEqual([body.state, body.trial], [state, true], time);
+    }
+  }
+  assert.equal('trial' in (await pressOn('stuck', TUESDAY)).body, false);
 });
 
 test('two rules pressed at once from two devices: one message, and the other is refused as for today', async () => {
@@ -1267,7 +1695,7 @@ test('seen and unexplained from the page make the same reads right before sendin
     assert.deepEqual(await press(rule), refusedAs('not_needed'));
     leaves = [];
     broken[ENTRIES] = fails(500);
-    assert.deepEqual(await press(rule), { status: 200, body: { state: 'failed', code: 'clickup_down', at: NOON } });
+    assert.deepEqual(await press(rule), { status: 200, body: { state: 'failed', code: 'clickup_down', isUnsaved: true, at: NOON } });
     assert.deepEqual([posts(), await rows('writes')], [[], []]);
     broken = {};
     asked = [];
@@ -1282,7 +1710,7 @@ test('seen and unexplained from the page make the same reads right before sendin
 test('someone gone from the workspace gets nothing from the page either', async () => {
   mock.timers.setTime(NOON);
   team = team.filter(([id]) => id !== NOUR);
-  assert.deepEqual(await press({ name: 'stuck' }), { status: 200, body: { state: 'failed', code: 'not_monitored', at: NOON } });
+  assert.deepEqual(await press({ name: 'stuck' }), { status: 200, body: { state: 'failed', code: 'not_monitored', isUnsaved: true, at: NOON } });
   assert.deepEqual(posts(), []);
 });
 

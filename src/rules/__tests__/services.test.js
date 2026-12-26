@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { serviceStage, cleanTitle, findProject } from '../services.js';
+import { isOurTurn, serviceStage, cleanTitle, findProject } from '../services.js';
 
 const svc = (overrides = {}) => ({
   id: 's1',
@@ -88,6 +88,20 @@ describe('serviceStage', () => {
     expect(task.action).toBe('Printing');
 
     expect(serviceStage(svc({ status: 'custom stage', action: null }))).toBe('none');
+  });
+});
+
+describe('isOurTurn', () => {
+  it('is for a service to send or to answer', () => {
+    for (const action of ['Ready for Client', 'Client Feedback Received', 'Approved']) {
+      expect(isOurTurn(svc({ action })), action).toBe(true);
+      for (const status of ['qc', 'author review']) expect(isOurTurn(svc({ action, status, statusType: 'done' })), status).toBe(true);
+      for (const more of [{ status: 'hold' }, { status: 'blocked' }, { status: 'complete' }, { status: 'printed', statusType: 'done' }]) {
+        expect(isOurTurn(svc({ action, ...more })), more.status).toBe(false);
+      }
+    }
+    expect(isOurTurn(svc({ action: 'Awaiting Client' }))).toBe(false);
+    expect(isOurTurn(svc({ action: null }))).toBe(false);
   });
 });
 

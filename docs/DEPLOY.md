@@ -84,6 +84,8 @@ git status --short
 npx wrangler@4 d1 create lighthouse
 ```
 
+لو سألك يضيف قاعدة البيانات لملف الإعدادات بنفسه، اكتب `n`. الملف ده بيترفع مع المشروع، والرقم مكانه نسختك إنت بس (الخطوة 4.2).
+
 **المفروض تشوف:** `Successfully created DB 'lighthouse'`، وتحته سطر زي ده:
 
 ```toml
@@ -112,7 +114,15 @@ database_name = "lighthouse"
 database_id = "<الرقم الطويل>"
 ```
 
-احفظ (Ctrl+S) واقفل.
+احفظ (Ctrl+S) واقفل. وبعدها اتأكد إن الرقم ما اتكتبش في ملف بيترفع:
+
+```powershell
+git status --short
+```
+
+**المفروض تشوف:** ولا سطر.
+**لو طلع سطر فيه `wrangler.toml`:** الرقم اتكتب هناك. رجع الملف زي ما كان بالأمر `git restore wrangler.toml`، وشغل `git status --short` تاني.
+**لو طلع أي سطر تاني:** وقف وكلم المدير.
 
 ### 4.3 اعمل الجداول
 
@@ -120,9 +130,9 @@ database_id = "<الرقم الطويل>"
 npx wrangler@4 d1 migrations apply lighthouse --remote --config wrangler.local.toml
 ```
 
-هيعرض `0001_start.sql` و`0002_rules.sql` و`0003_sessions.sql` ويسألك تكمل؟ اكتب `y`.
+هيعرض `0001_start.sql` و`0002_rules.sql` و`0003_sessions.sql` و`0004_safe_sending.sql` ويسألك تكمل؟ اكتب `y`.
 
-**المفروض تشوف:** علامة ✅ جنب التلاتة.
+**المفروض تشوف:** علامة ✅ جنب الأربعة.
 **لو قال `No migrations to apply`:** الجداول معمولة خلاص، كمل.
 **لو قال `Couldn't find a D1 DB`:** ارجع للخطوة 4.2 وراجع الأسماء.
 

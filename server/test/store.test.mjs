@@ -44,9 +44,10 @@ test('the migration makes every table of the plan', async () => {
     dismissed_days: ['user_id', 'day'],
     skips: ['user_id', 'day', 'rule'],
     rule_trials: ['rule', 'day'],
-    writes: ['id', 'kind', 'user_id', 'task_id', 'rule', 'trial', 'state', 'error', 'day', 'created_at', 'done_at'],
+    writes: ['id', 'kind', 'user_id', 'task_id', 'rule', 'trial', 'state', 'error', 'day', 'created_at', 'done_at', 'press_id'],
     leave_locks: ['user_id', 'day', 'write_id', 'created_at'],
     rule_checks: ['rule', 'day', 'user_id'],
+    idle_services: ['list_key', 'task_ids'],
   };
   const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results;
   assert.deepEqual(tables.map((table) => table.name).sort(), Object.keys(columns).sort());
@@ -167,6 +168,23 @@ test('only a failed write of a rule is taken over, with the new time and without
       }
     }
   }
+});
+
+test('a write keeps the press it came from, and one that is taken over holds the new press', async () => {
+  const db = openD1();
+  const claim = (press) => claimWrite(db, {
+    id: 'rule-1', kind: 'message', user: '1', taskId: null, rule: 'seen', trial: false, day: '2026-12-20', now: 100, press,
+  });
+  assert.equal(await claim('press-a'), null);
+  assert.equal((await claim('press-b')).press, 'press-a');
+  await db.prepare("UPDATE writes SET state = 'failed'").run();
+  assert.equal(await claim('press-b'), null);
+  assert.equal((await claim('press-a')).press, 'press-b');
+  await db.prepare("UPDATE writes SET state = 'failed'").run();
+  assert.equal((await claim('press-b')).state, 'failed', 'the same press does not go again');
+  assert.equal(await claim(null), null, 'a scheduled run may');
+  await db.prepare("UPDATE writes SET state = 'failed'").run();
+  assert.equal(await claim('press-b'), null);
 });
 
 test('a failed write of a rule is not taken over once another message counts; a reminder is none', async () => {

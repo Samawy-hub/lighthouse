@@ -517,6 +517,9 @@ test.describe('Settings', () => {
     const clickup = page.locator('#b-cu');
     await expect(page.locator('#cus')).toContainText('Key refused');
     await expect(clickup.locator('ol')).toContainText('CLICKUP_API_KEY');
+    await expect(clickup.locator('ol')).toContainText(
+      'from the project\'s server folder, run npx wrangler@4 secret put CLICKUP_API_KEY --config wrangler.local.toml',
+    );
     await expect(clickup.locator('ol')).not.toContainText(/settings file|Restart/);
     await expect(clickup.locator('ol li').last()).toHaveText('Reload this page.');
     await expect(page.getByText('Lighthouse needs a new ClickUp key')).toHaveCount(1);

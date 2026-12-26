@@ -14,7 +14,7 @@ import { fail, json } from './guard.js';
 import { isDay, isTaskId, isUser, ourTeam, parsed, settingsFor } from './read.js';
 import { claimWrite, dismissDay, finishWrite, findLeaveLog, isBeingAnswered, lockDays, readSettings } from './store.js';
 
-const MINUTE_MS = 60 * 1000;
+const MINUTE_MS = 60 * 1000; // also how long a write may still be running: the page waits no longer for its answer
 const RECENT_MS = 10 * MINUTE_MS; // how long days stay held, and how old a request found after a lost reply may be
 const LEAVE_HOUR_MS = 4 * 60 * MINUTE_MS;
 const MAX_TEXT = 2000;
@@ -52,9 +52,10 @@ export async function readBody(request) {
 }
 
 /** The IDs of rules and their trials are built by the server only. */
-const isPageId = (id) => isWriteId(id) && !/^(rule|trial)/.test(id);
+export const isPageId = (id) => isWriteId(id) && !/^(rule|trial)/.test(id);
 
-// Results: {state, code?, link?, taskId?, days?}. `user`, `skipDay` and `unlock` are for the store only.
+// Results: {state, code?, link?, taskId?, days?, trial?}. `trial` is true when a rule's message went to the owner instead.
+// `user`, `skipDay` and `unlock` are for the store only.
 
 const failed = (code, more) => ({ state: 'failed', code, ...more });
 
@@ -78,12 +79,13 @@ function discard(res) {
 const linkToTask = (id) => `https://app.clickup.com/t/${id}`;
 
 /** The answer to an ID that was used before. */
-function repeated(row, { kind, user, taskId }, now) {
+export function repeated(row, { kind, user, taskId }, now) {
   const isSame = row.kind === kind && (user === null || row.user === user) && (taskId === null || row.taskId === taskId);
   if (!isSame) return { ...failed('refused'), at: now };
-  const state = row.state === 'pending' ? 'unknown' : row.state;
+  const state = row.state === 'pending' && now - row.at >= MINUTE_MS ? 'unknown' : row.state;
   const result = { state, at: row.at };
   if (row.code) result.code = row.code;
+  if (row.trial && state !== 'failed') result.trial = true;
   if (kind === 'leave_log' && row.taskId) result.taskId = row.taskId;
   if (kind !== 'message' && row.taskId && state !== 'failed') result.link = linkToTask(row.taskId);
   return result;
@@ -92,7 +94,8 @@ function repeated(row, { kind, user, taskId }, now) {
 /** Runs `work` once per ID: the ID is saved before ClickUp is asked. What `work` throws came before its write. */
 async function once(env, now, write, work) {
   const row = await claimWrite(env.DB, { ...write, day: cairoDay(now), now });
-  if (row?.isTaken) return { ...failed('today'), at: now };
+  // The ID of a rule's message is the same for every press: only the one that sent it may hear how it went.
+  if (row && (row.isTaken || row.press !== (write.press ?? null))) return { ...failed('today'), at: now };
   if (row) return repeated(row, write, now);
   let result;
   try {
@@ -109,7 +112,7 @@ async function once(env, now, write, work) {
     // ClickUp has already answered: say what happened. The row stays pending, so this ID is never used again.
   }
   console.log(JSON.stringify({ kind: write.kind, state, code }));
-  return { ...answer, at: now };
+  return { ...answer, ...(write.trial && state !== 'failed' && { trial: true }), at: now };
 }
 
 // What is read before a write
@@ -152,7 +155,7 @@ async function readStatus(env, list, name) {
 const memberId = (member) => String(member?.user?.id ?? member?.id ?? member);
 
 /** A direct chat with exactly the `expected` people, as far as ClickUp's answer says. */
-function isRightChannel(channel, expected) {
+export function isRightChannel(channel, expected) {
   if (!isText(channel?.id) || !/^[A-Za-z0-9_-]{1,100}$/.test(channel.id)) return false;
   if (channel.type !== undefined && channel.type !== 'DM') return false;
   if (channel.members === undefined) return true;
@@ -163,17 +166,19 @@ function isRightChannel(channel, expected) {
 
 /**
  * `toSelf` sends it to the owner's own chat, and `user` is then only who it is about. It never comes from a request.
+ * `press` is the page's own ID of a rule's message, whose `id` the server builds.
  * `member` is the person as the workspace has them, from a caller that has just checked that they may be written to.
  * A rule's message to a member fails with `today` when any other message to them today counts.
  */
-export async function sendMessage(env, now, { id, user, text, rule = null, toSelf = false, member = null, run = { requests: 0 } }) {
+export async function sendMessage(env, now, { id, user, text, rule = null, press = null, toSelf = false, member = null, run = { requests: 0 } }) {
   const isGood = isWriteId(id) && isOneUser(user) && isMessageText(text) && (rule === null || isRule(rule));
   if (!isGood) return { ...failed('bad_request'), at: now };
   const config = readConfig(env);
   const isPersonRule = PERSON_RULES.includes(rule?.name);
   const trial = toSelf && (user !== config.owner || isPersonRule);
   const aloneSince = isPersonRule && !trial ? dayStart(cairoDay(now)) : null;
-  return once(env, now, { id, kind: 'message', user, taskId: null, rule: rule?.name ?? null, trial, aloneSince }, async () => {
+  const write = { id, kind: 'message', user, taskId: null, rule: rule?.name ?? null, trial, aloneSince, press };
+  return once(env, now, write, async () => {
     if (!toSelf && !member) {
       if (!isShown(await settingsNow(env, config), user)) return failed('not_monitored');
       if (!(await readMember(env, config, user))) return failed('not_monitored');
@@ -386,7 +391,7 @@ export const respond = (result) => (result.code === 'bad_request' ? fail('bad_re
 /** `sendRuleMessage` is handed in: rules.js is built on this file. */
 export async function postMessage(request, env, now, sendRuleMessage) {
   const { id, user, text, rule = null } = await readBody(request);
-  if (rule !== null) return sendRuleMessage(env, now, { user, text, rule });
+  if (rule !== null) return sendRuleMessage(env, now, { id, user, text, rule });
   if (!isPageId(id)) return fail('bad_request');
   return respond(await sendMessage(env, now, { id, user, text }));
 }

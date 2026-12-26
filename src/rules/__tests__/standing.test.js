@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { withDefaults } from '../settings.js';
-import { mayWrite, messagesTo, ruleDue, ruleSubject, ruleWriteId, trialDayFor } from '../standing.js';
+import { mayWrite, messagesTo, nextTrialDay, ruleDue, ruleSubject, ruleWriteId, trialDayFor } from '../standing.js';
 import { addDays, dayStart } from '../time.js';
 
 const NOUR = '770002';
@@ -94,6 +94,22 @@ describe('trialDayFor', () => {
     expect(trialDayFor('seen', at('10:29', '2027-05-02', '+03:00'), settings())).toBe('2027-05-02');
     expect(trialDayFor('seen', at('10:29', '2027-10-28', '+03:00'), settings())).toBe('2027-10-28');
     expect(trialDayFor('seen', at('10:30', '2027-10-28', '+03:00'), settings())).toBe('2027-10-31');
+  });
+});
+
+describe('nextTrialDay', () => {
+  it('is today until the 45 minutes are over, then the next day the rule runs', () => {
+    const day = (...when) => nextTrialDay('seen', at(...when), settings());
+    expect(['10:00', '10:30', '11:15'].map((time) => day(time))).toEqual(Array(3).fill('2026-12-20'));
+    expect(day('11:16')).toBe('2026-12-21');
+    expect(day('11:16', '2026-12-24')).toBe('2026-12-27');
+    expect(day('10:30', '2026-12-25')).toBe('2026-12-27');
+  });
+
+  it('for behind is on its weekday', () => {
+    expect(nextTrialDay('behind', at('11:00'), settings())).toBe('2026-12-23');
+    expect(nextTrialDay('behind', at('11:45', '2026-12-23'), settings())).toBe('2026-12-23');
+    expect(nextTrialDay('behind', at('11:46', '2026-12-23'), settings())).toBe('2026-12-30');
   });
 });
 

@@ -16,8 +16,8 @@ function KeySteps() {
           In ClickUp, open <b>Settings</b>, then <b>Apps</b>, and make a new token. That is the key.
         </li>
         <li>
-          Save it as the server&apos;s secret <b>CLICKUP_API_KEY</b>: run{' '}
-          <code>npx wrangler secret put CLICKUP_API_KEY</code> and paste the key when it asks.
+          Save it as the server&apos;s secret <b>CLICKUP_API_KEY</b>: from the project&apos;s <b>server</b> folder, run{' '}
+          <code>npx wrangler@4 secret put CLICKUP_API_KEY --config wrangler.local.toml</code> and paste the key when it asks.
         </li>
         <li>Reload this page.</li>
       </ol>

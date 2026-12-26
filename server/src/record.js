@@ -1,13 +1,14 @@
 /** The run every 10 minutes: a standing rule when one is due, else one small job: changes of Current Action, or a long list to count. */
 
 import { optionName } from '../../src/rules/option.js';
+import { isOurTurn } from '../../src/rules/services.js';
 import { RULES } from '../../src/rules/standing.js';
 import { cairoDay, cairoMinutes } from '../../src/rules/time.js';
 import { clickup, ClickUpError } from './clickup.js';
 import { listsOfKind, NotSetUp, readConfig } from './config.js';
 import { goSlowly } from './live.js';
 import { settingsFor } from './read.js';
-import { isServerDue, ruleJob, runRule } from './rules.js';
+import { isServerDue, ruleJob, runRule, settleTrials } from './rules.js';
 import { readRecorded, readRunState, saveActions, saveCount, saveFailure } from './store.js';
 import { countRequest } from './writes.js';
 
@@ -152,14 +153,22 @@ function actionOf(task, fieldId) {
   return optionName(task.custom_fields?.find(({ id }) => id === fieldId)) ?? '';
 }
 
+/** {open: Map of ID to action, idle: Set of the IDs whose action waits for us and whose status does not}. */
 async function readOpenActions(env, run, list, fieldId) {
   const open = new Map();
+  const idle = new Set();
   for (let page = 0; ; page += 1) {
     const { tasks, last_page: last } = await readPage(await askPage(env, run, list, page, { include_closed: 'false' }));
     for (const task of tasks) {
-      if (!FINISHED.includes(task.status.status.trim().toLowerCase())) open.set(task.id, actionOf(task, fieldId));
+      const { status, type } = task.status;
+      if (FINISHED.includes(status.trim().toLowerCase())) continue;
+      const action = actionOf(task, fieldId);
+      open.set(task.id, action);
+      // A task can slip onto a second page while they are read: its last status counts, as its last action does.
+      if (isOurTurn({ action }) && !isOurTurn({ action, status, statusType: type })) idle.add(task.id);
+      else idle.delete(task.id);
     }
-    if (last === true || !tasks.length) return open;
+    if (last === true || !tasks.length) return { open, idle };
   }
 }
 
@@ -167,7 +176,7 @@ async function readOpenActions(env, run, list, fieldId) {
 export async function recordActions(env, now, list, run = { requests: 0 }) {
   const job = actionsJob(list);
   await recorded(env, job, async () => {
-    const open = await readOpenActions(env, run, list, readConfig(env).fields.action);
+    const { open, idle } = await readOpenActions(env, run, list, readConfig(env).fields.action);
     const { lastOk, latest } = await readRecorded(env.DB, job, list.key);
     const before = new Map(latest.map((row) => [row.task_id, row]));
     const changes = [];
@@ -183,7 +192,7 @@ export async function recordActions(env, now, list, run = { requests: 0 }) {
       if (action !== null && !open.has(id)) changes.push({ task_id: id, action: null });
     }
     const exact = lastOk !== null && now - lastOk < EXACT_MS ? 1 : 0;
-    await saveActions(env.DB, { job, listKey: list.key, now, exact, changes, falseGaps });
+    await saveActions(env.DB, { job, listKey: list.key, now, exact, changes, falseGaps, idle: [...idle] });
   });
 }
 
@@ -224,6 +233,7 @@ export async function runScheduled(env, startedAt, wait = sleep) {
   let job = null;
   try {
     const config = readConfig(env);
+    await settleTrials(env, now);
     const { saved, ...state } = await readRunState(env.DB);
     const chosen = pickJob(now, { config, settings: settingsFor(config, saved), ...state });
     if (chosen) {

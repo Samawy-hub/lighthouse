@@ -147,7 +147,8 @@ A run every 10 minutes does one small job:
 
 - **Action changes.** It reads one services list per run, so each list is read about once an hour, and notes each
   service's Current Action and when it was first seen. Before the first day the waiting time is unknown and shows as
-  "since at least 3 Jan", never as an exact number.
+  "since at least 3 Jan", never as an exact number. Beside the history it keeps which services have an action that waits
+  for the lead but a status that does not (on hold, blocked, done), so the reminder counts what Today counts.
 - **Long waiting lists** (backlog, files waiting for a fix). Counted once a day, at night, over several runs. ClickUp
   gives no count per status, so pages must be read. The number shows the day it was counted.
 - **Standing rules** (section 6). When a rule's time comes, that run does only the rule and leaves the other jobs to the
@@ -182,12 +183,17 @@ The rule "read-only toward ClickUp" in `CLAUDE.md` changes to "exactly three wri
 | Create a request in the leave list (D-18) | Monitored member, valid dates and type, no overlap with a waiting or approved request, read at that moment |
 
 - Messages sent by a standing rule pass the same checks, log and write IDs. Their ID is built from the rule, the person,
-  the Cairo date and the day or book they are about, so two runs cannot send the same one.
+  the Cairo date and the day or book they are about, so two runs cannot send the same one. The page's own ID of the press
+  is kept beside it: the same press asked again hears how its message went, any other is refused as "today".
 - For a press, the page waits 5 seconds with Undo before it calls the server. Pointer or deliberate focus on the toast pauses it.
 - If the page is closed in those 5 seconds, nothing is sent. The device keeps it, and the next opening says "Not sent:
   the page was closed or asleep" with `Send now` and `Discard`.
 - Every write carries its own ID. The server saves the ID before it calls ClickUp and refuses one it has seen, so a
-  retry never sends twice.
+  retry never sends twice. A repeated ID gets the saved result, or "pending" while the first request may still be running
+  (60 seconds).
+- The page waits 60 seconds for a write. When the answer is "pending" or never arrives, it asks again every 3 seconds with
+  the same ID: while the server says "pending" until it knows the end, without any answer for at most 2 minutes from the
+  first request. A request that never arrived goes out then, and never later.
 - If ClickUp's answer never arrives, the write is marked "unknown" and never repeated blindly. For leave the server
   reads ClickUp again to find out. For a message the page says "Not sure it was sent", with a link to the chat.
 - The page shows success only after ClickUp confirms.
@@ -358,7 +364,9 @@ The owner's choice (D-20). Each rule has a switch, a time and, for the first fou
 - **Hours:** never before 10:00 or after 15:00, never on a day off or holiday. A rule that misses its time by more than
   45 minutes is skipped, not sent late, and Today says so.
 - **Trial.** A rule newly switched on writes to the lead only, on its first working day, with the member's name on top.
-  From the next day it writes to the team, unless the lead switches it off.
+  From the next day it writes to the team, unless the lead switches it off. For a rule that sends by itself, a trial day
+  that passed without a trial moves to the next day the rule runs: when the server could not finish its rule that day, or
+  when the lead got no trial message of a rule the page sends (no page was open, or nobody was behind or stuck).
 - One switch stops all rules.
 - **Never by a rule:** approving or declining leave, logging leave, anything to a client.
 
