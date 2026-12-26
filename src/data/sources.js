@@ -175,11 +175,33 @@ function kept(make) {
   };
 }
 
+const listOr = (value) => (Array.isArray(value) ? value : []);
+const plainOr = (value) => (isPlain(value) ? value : {});
+
+/** Every field that the page reads is there, with an empty value of its type when the store has none. */
 function normalizeStorePayload(raw) {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!isPlain(raw)) return null;
+  const config = plainOr(raw.config);
   return {
     ...raw,
     settings: withDefaults(raw.settings),
+    version: Number.isFinite(raw.version) ? raw.version : 0,
+    config: {
+      ...config,
+      team: config.team ?? null,
+      owner: config.owner ?? null,
+      people: listOr(config.people),
+      fields: plainOr(config.fields),
+      lists: listOr(config.lists),
+    },
+    actions: listOr(raw.actions),
+    counts: listOr(raw.counts),
+    jobs: listOr(raw.jobs),
+    dismissed: listOr(raw.dismissed),
+    skips: listOr(raw.skips),
+    trials: listOr(raw.trials),
+    writes: listOr(raw.writes),
+    loggedLeaveIds: listOr(raw.loggedLeaveIds),
   };
 }
 
@@ -198,6 +220,11 @@ export function readStore() {
 /** Reads the store and what changed in ClickUp again at once, after leave was written. */
 export function readLeave() {
   current?.readLeave();
+}
+
+/** Reads the earlier hours again at once. False when that is not possible now, or a read is on its way or waits after a failure. */
+export function readOlder() {
+  return current?.readOlder() ?? false;
 }
 
 /** Reads what is due for 2 minutes although the tab is hidden. True when that begins now. */
@@ -572,6 +599,8 @@ export function createSources({
             changed = true;
           } else {
             sinceEmptyAt.set(id, now());
+            if (next[id] !== null) changed = true;
+            next[id] = null; // asked, and there is none: not the same as not known
           }
         }
         if (changed) sinceData = next;
@@ -1380,10 +1409,30 @@ export function createSources({
       dropRunning();
       emit();
     }
-    if (!started || signedOut) return;
+    if (!started) return;
+    if (signedOut) {
+      askForSession();
+      return;
+    }
     if (nextDue.store != null) nextDue.store = Math.min(nextDue.store, now());
     comeBack();
     schedule();
+  }
+
+  let isAskingForSession = false;
+
+  /** Someone may have signed in meanwhile, on an iPhone in a sheet over the page. One question for each return. */
+  async function askForSession() {
+    if (isAskingForSession) return;
+    isAskingForSession = true;
+    try {
+      await api.store();
+      if (signedOut) retry();
+    } catch {
+      // Still signed out, or not reached: the next return asks again.
+    } finally {
+      isAskingForSession = false;
+    }
   }
 
   /** The page is on the screen or on the network again: what it shows may be old, and what failed may work now. */
@@ -1452,6 +1501,13 @@ export function createSources({
     if (started && canRead()) schedule();
   }
 
+  function readOlderHere() {
+    if (!started || !storeBootstrapped || !canRead() || active.has('older') || failures.older > 0) return false;
+    nextDue.older = now();
+    schedule();
+    return true;
+  }
+
   function readLeaveHere() {
     leaveAsks += 1;
     if (storeBootstrapped) nextDue.changes = now(); // before that, leave was not read at all yet
@@ -1472,6 +1528,7 @@ export function createSources({
     applySettings: applySettingsHere,
     readStore: readStoreHere,
     readLeave: readLeaveHere,
+    readOlder: readOlderHere,
   };
   return sources;
 }

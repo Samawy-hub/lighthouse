@@ -364,6 +364,40 @@ test.describe('By itself', () => {
     await expect(ready(page).locator('.rq')).toHaveCount(0);
   });
 
+  test('hours added for yesterday a few minutes ago count, although the earlier hours are read once an hour', async ({ page }) => {
+    const { messages, workspace } = await start(page, { time: '10:50', workspace: withRules({ behind: AUTO }) });
+    const from = cairoMs('2026-12-22', '15:00');
+    workspace.entries.push({
+      id: 'added', user: { id: 101 }, start: String(from), end: String(from + 5 * 3_600_000), duration: String(5 * 3_600_000), task: null,
+    });
+    await pass(page, 660_000);
+    expect(messages().map((body) => body.user)).toEqual(['102']); // so the rule did run
+  });
+
+  test('when the new read of the earlier hours fails nothing goes, and it is not asked again and again', async ({ page }) => {
+    const fail = {};
+    let reads = 0;
+    const { messages } = await start(page, { time: '10:52', fail, workspace: withRules({ behind: AUTO }) });
+    page.on('request', (one) => {
+      if (new URL(one.url()).pathname === '/api/read/entries') reads += 1;
+    });
+    fail.older = 'clickup_down';
+    await pass(page, 1_080_000); // until 11:10
+    expect(messages()).toEqual([]);
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThanOrEqual(4); // each wait after a failure is twice as long
+    delete fail.older;
+    await pass(page, 310_000);
+    expect(messages().map((body) => body.user)).toEqual(['101', '102']);
+  });
+
+  test('Stuck sends nothing while the projects, where due dates come from, are not known', async ({ page }) => {
+    const { messages } = await start(page, { fail: { projects: 'clickup_down' }, workspace: withRules({ stuck: AUTO }, withNewlyStuck) });
+    await pass(page, 40_000);
+    expect(messages()).toEqual([]);
+    await expect(ready(page)).toContainText("Stuck: not known. Projects didn't load.");
+  });
+
   test('sends nothing when the hours did not load', async ({ page }) => {
     const { messages } = await start(page, { fail: { older: 'clickup_down' }, workspace: withRules({ behind: AUTO }) });
     await pass(page, 40_000);

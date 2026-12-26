@@ -7,11 +7,11 @@ import Photo from '../parts/Photo.jsx';
 import { ActionPill, StatusPill } from '../parts/Pill.jsx';
 import Text from '../parts/Text.jsx';
 import { ExtIcon, CalIcon, FindIcon, WarnIcon } from '../parts/Icons.jsx';
-import { formatAgo, formatClock, formatDateMonth, formatDays, formatDue, formatNames } from '../parts/format.js';
+import { formatAgo, formatClock, formatDue, formatNames, formatWait } from '../parts/format.js';
 import { buildListStatusColors } from '../parts/helpers.js';
 import { PHONE, useMediaMatches } from '../parts/useMediaMatches.js';
 import { matchesSearch } from './axis.js';
-import { dayDiff, safeExternalUrl } from './StuckList.jsx';
+import { safeExternalUrl } from './StuckList.jsx';
 import './lower.css';
 
 export const STAGES = Object.freeze([
@@ -78,20 +78,6 @@ export function RecordingNote({ rec, now }) {
   );
 }
 
-export function formatServiceWait(item, today) {
-  if (item.since == null) return '?';
-  const sinceDay = cairoDay(item.since);
-  if (!item.exact) {
-    return `since at least ${formatDateMonth(sinceDay)}`;
-  }
-  if (sinceDay === today) return 'Today';
-  if (item.info?.days != null) {
-    return item.info.days === 0 ? 'Today' : formatDays(item.info.days);
-  }
-  const diff = dayDiff(today, sinceDay);
-  return diff == null || diff <= 0 ? 'Today' : formatDays(diff);
-}
-
 export const ServiceRow = React.memo(function ServiceRow({ item, showPill, teamById, listStatusColors, today }) {
   const task = item.task;
   const shownPeople = (item.people || []).filter((p) => p.shown);
@@ -110,7 +96,6 @@ export const ServiceRow = React.memo(function ServiceRow({ item, showPill, teamB
   const clickupUrl = safeExternalUrl(task.url);
   const dueText = task.due ? formatDue(task.due, today, true) : '';
   const dueLate = Boolean(task.due && task.due <= today);
-  const waitText = formatServiceWait(item, today);
   const statusColorHex =
     task.listKey && item.status
       ? listStatusColors.get(`${task.listKey}\0${item.status.toLowerCase()}`) || null
@@ -150,7 +135,7 @@ export const ServiceRow = React.memo(function ServiceRow({ item, showPill, teamB
           </div>
         ) : null}
       </div>
-      <span className={item.info ? 'bad' : 'mut'}>{waitText}</span>
+      <span className={item.info ? 'bad' : 'mut'}>{formatWait(item)}</span>
     </li>
   );
 });

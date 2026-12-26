@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Header from './Header.jsx';
+import { headerLive } from './headerLive.js';
 import { usePath, screenForPath } from './route.js';
 import { ModelProvider, useModel } from './useModel.js';
 import Notes from './parts/Notes.jsx';
@@ -34,30 +35,6 @@ export function applyMode(mode) {
   return value;
 }
 
-function headerLive(status, signedOut, data) {
-  if (signedOut) {
-    return { text: 'Signed out', short: 'Sign in', tone: 'none' };
-  }
-  const values = Object.values(status || {});
-  if (values.some((s) => s.code === 'key_refused')) {
-    return { text: 'ClickUp key needed', short: 'Key needed', tone: 'none' };
-  }
-  const anyOk = values.some((s) => s.state === 'ok');
-  const anyLoading = values.some((s) => s.state === 'loading');
-  const anyFailed = values.some((s) => s.state === 'failed');
-
-  if (!anyOk && anyLoading) {
-    return { text: 'Connecting to ClickUp', short: 'Connecting', tone: 'off' };
-  }
-  if (!anyOk && anyFailed && !data?.members) {
-    return { text: 'Not connected', short: 'Offline', tone: 'none' };
-  }
-  if (anyFailed) {
-    return { text: 'Live, some data missing', short: 'Partly live', tone: 'break' };
-  }
-  return { text: 'Live from ClickUp', short: 'Live', tone: 'work' };
-}
-
 function Shell({ mode, onModeChange }) {
   const path = usePath();
   const screen = screenForPath(path);
@@ -79,7 +56,7 @@ function Shell({ mode, onModeChange }) {
     return count;
   }, [data?.leaves, team]);
 
-  const live = useMemo(() => headerLive(status, signedOut, data), [status, signedOut, data]);
+  const live = useMemo(() => headerLive(status, signedOut), [status, signedOut]);
 
   return (
     <>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { applySettings, createSources, readLeave, readStore, wake } from '../sources.js';
+import { applySettings, createSources, readLeave, readOlder, readStore, wake } from '../sources.js';
 import { ApiError } from '../api.js';
 import { cairoDay as cairoDayOf } from '../../rules/time.js';
 import { makeClock, makeMembers, makeMemoryDevice, makeRawLeave, makeRawTask, makeSources, makeStore, makeStubApi, START } from './fakes.js';
@@ -1514,6 +1514,7 @@ describe('sources', () => {
     expect(sources.snapshot().status.books.state).toBe('failed');
     expect(sources.snapshot().status.books.code).toBe('clickup_down');
     expect(sources.snapshot().data.tasks.digitization.map((t) => t.id)).toEqual(['b1', 'b-empty']);
+    expect(sources.snapshot().data.since).toEqual({}); // not known, for either
     expect(sinceRequests).toHaveLength(1);
 
     // A minute later: b2 came with the changes, since still fails -> asks b1, b-empty, b2; books stays failed
@@ -1534,7 +1535,7 @@ describe('sources', () => {
     expect(sources.snapshot().status.books.code).toBeNull();
     expect(sources.snapshot().data.since.b1).toBe(1700000000000);
     expect(sources.snapshot().data.since.b2).toBe(1700000000000);
-    expect(sources.snapshot().data.since['b-empty']).toBeUndefined();
+    expect(sources.snapshot().data.since['b-empty']).toBeNull(); // asked, and there is none
 
     // Next 9 minutes (minutes 3..11): b-empty must NOT be asked again
     await clock.advance(9 * 60_000);
@@ -2464,5 +2465,170 @@ describe('after the second review', () => {
       expect(books()).toEqual(['in progress']);
       sources.stop();
     });
+  });
+});
+
+describe('a store without some of its fields', () => {
+  const EMPTY = {
+    version: 0, actions: [], counts: [], jobs: [], dismissed: [], skips: [], trials: [], writes: [], loggedLeaveIds: [],
+    config: { team: null, owner: null, people: [], fields: {}, lists: [] },
+  };
+
+  for (const [name, kept] of [
+    ['none of them', {}],
+    ['fields of the wrong type', { version: 'x', actions: {}, counts: null, jobs: 3, writes: 'no', config: { lists: {}, fields: [], people: null } }],
+    ['a config that is no object', { config: [] }],
+  ]) {
+    it(`has an empty value of the right type for each: ${name}`, async () => {
+      const device = makeMemoryDevice({ store: { data: kept, at: START - 1000 } });
+      const { clock, sources } = makeSources({ device, handlers: { store: () => new Promise(() => {}) } });
+      sources.start();
+      await clock.flush();
+      const { settings, ...rest } = sources.snapshot().data.store;
+      expect(rest).toEqual(EMPTY);
+      expect(settings.people).toEqual({});
+      sources.stop();
+    });
+  }
+
+  it('keeps every field that is there', async () => {
+    const store = makeStore();
+    const { clock, sources } = makeSources({ storeData: store, membersData: makeMembers(['101', '102']) });
+    sources.start();
+    await clock.flush();
+    const { settings: _settings, ...rest } = store;
+    expect(sources.snapshot().data.store).toMatchObject(rest);
+    sources.stop();
+  });
+});
+
+describe('readOlder', () => {
+  const MIN = 60_000;
+  const olderReads = (api) => api.calls.filter(({ source }) => source === 'entries').length;
+
+  async function open(handlers = {}) {
+    const all = makeSources({ storeData: makeStore({ peopleIds: ['101'] }), membersData: makeMembers(['101']), handlers });
+    all.sources.start();
+    await all.clock.flush();
+    return all;
+  }
+
+  it('reads the earlier hours at once, and nothing else', async () => {
+    const { clock, api, sources } = await open();
+    await clock.advance(20 * MIN);
+    const before = api.calls.length;
+    expect(readOlder()).toBe(true); // of the sources last started
+    await clock.flush();
+    expect(api.calls.slice(before).map(({ source }) => source)).toEqual(['entries']);
+    expect(sources.snapshot().status.older).toEqual({ at: clock.now(), state: 'ok', code: null });
+    sources.stop();
+  });
+
+  it('asks once while a read is on its way', async () => {
+    let answer;
+    let isHeld = false;
+    const entries = () => (isHeld ? new Promise((resolve) => { answer = resolve; }) : { data: [] });
+    const { clock, api, sources } = await open({ entries });
+    isHeld = true;
+    const before = olderReads(api);
+    expect(sources.readOlder()).toBe(true);
+    await clock.flush();
+    expect(sources.readOlder()).toBe(false);
+    answer({ data: [] });
+    await clock.flush();
+    expect(olderReads(api) - before).toBe(1);
+    sources.stop();
+  });
+
+  it('leaves the wait after a failed read as it is', async () => {
+    let isDown = false;
+    const entries = () => {
+      if (isDown) throw new ApiError('clickup_down');
+      return { data: [] };
+    };
+    const { clock, api, sources } = await open({ entries });
+    isDown = true;
+    sources.readOlder();
+    await clock.flush();
+    expect(sources.snapshot().status.older.state).toBe('failed');
+    const before = olderReads(api);
+    expect(sources.readOlder()).toBe(false);
+    await clock.flush();
+    expect(olderReads(api)).toBe(before);
+    sources.stop();
+  });
+
+  it('does nothing in a hidden tab, or before the store named the people', async () => {
+    const { clock, api, sources } = await open();
+    sources.visibility(false);
+    const before = api.calls.length;
+    expect(sources.readOlder()).toBe(false);
+    await clock.flush();
+    expect(api.calls).toHaveLength(before);
+    sources.stop();
+
+    const { clock: other, sources: early } = makeSources({ handlers: { store: () => new Promise(() => {}) } });
+    early.start();
+    await other.flush();
+    expect(early.readOlder()).toBe(false);
+    early.stop();
+  });
+});
+
+describe('signed out, and on the screen again', () => {
+  /** Signed out from the start. `session.is` is what the server says from then on: a code, or null for a good session. */
+  async function open() {
+    const session = { is: 'signed_out' };
+    const store = makeStore({ peopleIds: ['101'] });
+    const guard = (answer) => () => {
+      if (session.is) throw new ApiError(session.is);
+      return answer();
+    };
+    const all = makeSources({
+      storeData: store,
+      membersData: makeMembers(['101']),
+      handlers: { store: guard(() => structuredClone(store)), members: guard(() => makeMembers(['101'])), timer: guard(() => ({ data: null })) },
+    });
+    all.sources.start();
+    await all.clock.flush();
+    expect(all.sources.snapshot().signedOut).toBe(true);
+    const comeBack = async () => {
+      all.sources.visibility(false);
+      all.sources.visibility(true);
+      await all.clock.flush();
+    };
+    return { ...all, session, comeBack };
+  }
+
+  it('asks the server once at each return, and stays signed out while there is no session', async () => {
+    const { clock, api, sources, comeBack } = await open();
+    for (let i = 0; i < 2; i += 1) {
+      const before = api.calls.length;
+      await comeBack();
+      await clock.advance(10 * 60_000);
+      expect(api.calls.slice(before).map(({ source }) => source)).toEqual(['store']);
+      expect(sources.snapshot().signedOut).toBe(true);
+    }
+    sources.stop();
+  });
+
+  it('goes on when there is a session now', async () => {
+    const { sources, session, comeBack } = await open();
+    session.is = null;
+    await comeBack();
+    expect(sources.snapshot().signedOut).toBe(false);
+    for (const name of ['store', 'members', 'timers', 'leave']) expect(sources.snapshot().status[name].state, name).toBe('ok');
+    sources.stop();
+  });
+
+  it('stays signed out when the question gets lost, and asks again at the next return', async () => {
+    const { sources, session, comeBack } = await open();
+    session.is = 'offline';
+    await comeBack();
+    expect(sources.snapshot().signedOut).toBe(true);
+    session.is = null;
+    await comeBack();
+    expect(sources.snapshot().signedOut).toBe(false);
+    sources.stop();
   });
 });

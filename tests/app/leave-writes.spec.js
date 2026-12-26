@@ -290,6 +290,95 @@ test.describe('Answering a request', () => {
   });
 });
 
+test.describe('Until leave was read again after an answer', () => {
+  const DOWN = { live: 'clickup_down', changes: 'clickup_down' }; // all that brings what changed
+  const LINK = 'https://app.clickup.com/t/lv_ask_1';
+  const heal = (fail) => { for (const key of Object.keys(fail)) delete fail[key]; };
+
+  test('Approved stays in place of the buttons, for as long as it takes', async ({ page }) => {
+    const fail = {};
+    const { calls } = await startLeaves(page, { fail });
+    const tessa = request(page, 'Tessa Holt');
+    await press(tessa, "Approve Tessa's leave");
+    Object.assign(fail, DOWN);
+    await pass(page, 5100);
+    await expect(tessa).toContainText('Approved');
+    await pass(page, 240_000);
+    await expect(tessa).toContainText('Approved');
+    await expect(tessa.getByRole('button')).toHaveCount(0);
+    heal(fail);
+    await pass(page, 70_000);
+    await expect(tessa).toHaveCount(0);
+    expect(paths(calls)).toEqual([ANSWER]);
+  });
+
+  test('Not sure, with the link, then the buttons again when the list says it still waits', async ({ page }) => {
+    const fail = {};
+    const { calls } = await startLeaves(page, { fail, answers: { [ANSWER]: { state: 'unknown', code: 'clickup_down', link: LINK } } });
+    const tessa = request(page, 'Tessa Holt');
+    await press(tessa, "Approve Tessa's leave");
+    Object.assign(fail, DOWN);
+    const looked = page.waitForRequest((one) => new URL(one.url()).pathname === '/api/read/changes');
+    await pass(page, 5100);
+    await looked; // it asks at once what became of it
+    await expect(tessa).toContainText('Not sure');
+    await expect(tessa.getByRole('link', { name: 'Open the leave' })).toHaveAttribute('href', LINK);
+    await pass(page, 180_000);
+    await expect(tessa.getByRole('button')).toHaveCount(0);
+    heal(fail);
+    await pass(page, 100_000);
+    await expect(tessa.getByRole('button')).toHaveCount(2);
+    await expect(tessa).not.toContainText('Not sure');
+    expect(paths(calls)).toEqual([ANSWER]);
+  });
+
+  for (const [state, words] of [['sent', 'Logged'], ['unknown', 'Not sure']]) {
+    test(`Log leave, ${state}: ${words} stays in place of the button`, async ({ page }) => {
+      const fail = {};
+      const { calls } = await start(page, { fail, answers: state === 'sent' ? {} : { [LOG]: { state, code: 'clickup_down' } } });
+      await press(card(page, '102'), 'Log leave for Nour Hamed');
+      Object.assign(fail, DOWN);
+      await menu(page).locator('[data-type="Sick"]').click();
+      await pass(page, 5100);
+      const slot = card(page, '102').locator('[data-lv]');
+      await expect(slot).toHaveText(words);
+      await pass(page, 180_000);
+      await expect(slot).toHaveText(words);
+      await expect(slot.getByRole('button')).toHaveCount(0);
+      heal(fail);
+      await pass(page, 100_000);
+      if (state === 'sent') await expect(card(page, '102')).toContainText('On leave');
+      else await expect(slot.getByRole('button', { name: 'Log leave for Nour Hamed' })).toBeVisible();
+      expect(paths(calls).filter((path) => path === LOG)).toEqual([LOG]);
+    });
+  }
+
+  test('Log leave, other dates: days that may be logged already can not be logged a second time', async ({ page }) => {
+    let isHeld = false; // the reads hang: if they failed, nothing could be sent at all
+    const delay = (url) => (isHeld && ['/api/live', '/api/read/changes'].includes(url.pathname) ? new Promise(() => {}) : null);
+    const { calls } = await start(page, { delay, answers: { [LOG]: { state: 'unknown', code: 'clickup_down' } } });
+    const choose = async (from, to) => {
+      await press(card(page, '102'), 'Log leave for Nour Hamed');
+      await menu(page).getByRole('button', { name: 'Other dates' }).click();
+      await menu(page).getByLabel('To').fill(to);
+      await menu(page).getByLabel('From').fill(from);
+    };
+    await choose('2026-12-27', '2026-12-28');
+    isHeld = true;
+    await menu(page).locator('[data-type="Sick"]').click();
+    await pass(page, 5100);
+    await choose('2026-12-28', '2026-12-29'); // today is not one of the days, so the button is there
+    await expect(menu(page)).toContainText('Not sure if leave on these days was logged. Wait until leave is read again.');
+    await expect(menu(page).locator('[data-type="Sick"]')).toHaveAttribute('aria-disabled', 'true');
+    await menu(page).locator('[data-type="Sick"]').click({ force: true });
+    await menu(page).getByLabel('To').fill('2026-12-30');
+    await menu(page).getByLabel('From').fill('2026-12-29');
+    await expect(menu(page).locator('[data-type="Sick"]')).not.toHaveAttribute('aria-disabled', 'true');
+    await pass(page, 10_000);
+    expect(paths(calls)).toEqual([LOG]);
+  });
+});
+
 test.describe('Logging leave', () => {
   test('on a card that has not started: today, Sick, and after five seconds it says On leave', async ({ page }) => {
     const { calls } = await start(page);

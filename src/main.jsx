@@ -10,6 +10,7 @@ import '@fontsource/ibm-plex-sans-arabic/600.css';
 import '@fontsource/ibm-plex-sans-arabic/700.css';
 import './styles/app.css';
 import { startClean } from './data/signedOut.js';
+import ErrorBoundary from './ui/ErrorBoundary.jsx';
 
 // Set theme before the first paint (CSP forbids inline scripts). App.jsx, which owns it, comes later.
 function setEarlyMode() {
@@ -30,7 +31,9 @@ async function start() {
   document.documentElement.dataset.mode = readMode(); // cleaning can have changed it
   ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
-      <App />
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </React.StrictMode>,
   );
 }

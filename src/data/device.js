@@ -2,6 +2,9 @@ import Dexie from 'dexie';
 
 export const DB_NAME = 'lighthouse-3';
 
+/** The shape of what is saved. Raise it whenever a saved field changes: a copy with another number is never read. */
+export const SHAPE = 1;
+
 function openDefaultDb() {
   const db = new Dexie(DB_NAME);
   db.version(1).stores({
@@ -24,18 +27,23 @@ export function createDevice(db, storage) {
   }
 
   async function saveSource(name, data, at) {
-    await getDb().sources.put({ name, data, at });
+    await getDb().sources.put({ name, data, at, shape: SHAPE });
   }
 
   async function loadAll() {
     const rows = await getDb().sources.toArray();
     const out = {};
     for (const row of rows) {
-      if (row && typeof row.name === 'string') {
+      if (row && row.shape === SHAPE && typeof row.name === 'string') {
         out[row.name] = { data: row.data, at: row.at };
       }
     }
     return out;
+  }
+
+  /** Only the saved copy of what the server has. The storage holds what is not sent yet and typed texts, and stays. */
+  async function drop() {
+    await getDb().sources.clear();
   }
 
   async function wipe() {
@@ -51,7 +59,7 @@ export function createDevice(db, storage) {
     }
   }
 
-  return { saveSource, loadAll, wipe };
+  return { saveSource, loadAll, drop, wipe };
 }
 
 const defaultDevice = createDevice();
@@ -59,4 +67,5 @@ const defaultDevice = createDevice();
 export const device = defaultDevice;
 export const saveSource = (name, data, at) => defaultDevice.saveSource(name, data, at);
 export const loadAll = () => defaultDevice.loadAll();
+export const drop = () => defaultDevice.drop();
 export const wipe = () => defaultDevice.wipe();

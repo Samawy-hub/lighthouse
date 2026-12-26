@@ -4,7 +4,11 @@
  * booksModel(data, settings, now) →
  * {
  *   stuck: StuckItem[] | null,       // sorted newest stuckSince first, earlier due, title; null if store or any visible books/services list never loaded
- *   stuckToday: number | null,       // count of stuck items with info.stuckSince === today; null when stuck is null
+ *   stuckToday: number | null,       // count of stuck items with info.stuckSince === today; null when stuck is null or may lack some
+ *   stuckGaps: {                     // what `stuck` may lack, null when nothing (or when stuck is null)
+ *     times: number,                 // books whose time in their step was not read; data.since[id] is null when there is none
+ *     projects: boolean,             // the projects, where services take their due dates from, are not loaded
+ *   } | null,
  *   projects: ProjectSummary[] | null, // one item per visible 'books', 'projects', 'counts' list in config order; null without store
  *   services: {                      // null if store or any visible services list never loaded
  *     work: ServiceItem[],           // each stage sorted longest wait first (earliest since), unknown waits last
@@ -38,6 +42,7 @@
  *   stage: 'work' | 'send' | 'client' | 'reply' | 'none',
  *   kindName: string,                // the services list's name
  *   project: Task | null,            // matched via findProject
+ *   days: number | null,             // working days since `since`, stuck or not
  * }
  *
  * ProjectSummary:
@@ -51,7 +56,7 @@
 
 import { cairoDay } from '../rules/time.js';
 import { DEFAULT_SETTINGS } from '../rules/settings.js';
-import { openStatuses, stuckInfo, sortStuck } from '../rules/stuck.js';
+import { openStatuses, stepLimit, stuckInfo, sortStuck, workingDaysSince } from '../rules/stuck.js';
 import { serviceStage, findProject } from '../rules/services.js';
 
 function norm(value) {
@@ -264,7 +269,7 @@ function buildProjects(projectConfigLists, data) {
 export function booksModel(data, settings, now) {
   const configLists = Array.isArray(data?.store?.config?.lists) ? data.store.config.lists : null;
   if (!configLists) {
-    return { stuck: null, stuckToday: null, projects: null, services: null, needUs: null };
+    return { stuck: null, stuckToday: null, projects: null, services: null, needUs: null, stuckGaps: null };
   }
 
   const s = settings || DEFAULT_SETTINGS;
@@ -352,6 +357,7 @@ export function booksModel(data, settings, now) {
           stage,
           kindName: list.name,
           project,
+          days: workingDaysSince(since, today, s),
         });
 
         if (info !== null) {
@@ -369,9 +375,11 @@ export function booksModel(data, settings, now) {
 
   let stuck = null;
   let stuckToday = null;
+  let stuckGaps = null;
 
   if (booksLoaded && servicesLoaded) {
     const stuckItems = [...stuckFromServices];
+    let times = 0;
 
     for (const list of bookLists) {
       const listInfo = { key: list.key, name: list.name, kind: list.kind };
@@ -383,6 +391,7 @@ export function booksModel(data, settings, now) {
           continue;
         }
         const { since, exact } = bookTiming(task, data.since);
+        if (data.since?.[String(task.id)] === undefined && stepLimit(task, s) !== null) times += 1;
         const info = stuckInfo(task, { since, today }, s);
         if (info === null) continue;
 
@@ -402,8 +411,11 @@ export function booksModel(data, settings, now) {
     }
 
     stuck = sortStuck(stuckItems);
-    stuckToday = stuck.filter((item) => item.info.stuckSince === today).length;
+    const isWithoutProjects =
+      serviceLists.length > 0 && !projectTaskLists.every((l) => Array.isArray(data.tasks[l.key]));
+    if (times > 0 || isWithoutProjects) stuckGaps = { times, projects: isWithoutProjects };
+    else stuckToday = stuck.filter((item) => item.info.stuckSince === today).length;
   }
 
-  return { stuck, stuckToday, projects, services, needUs };
+  return { stuck, stuckToday, stuckGaps, projects, services, needUs };
 }

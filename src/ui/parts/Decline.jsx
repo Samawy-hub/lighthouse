@@ -5,12 +5,11 @@ import { messageFor } from '../../rules/messages.js';
 import { dropDraft, readDraft, saveDraft } from '../person/draft.js';
 import { offProps } from './Compose.jsx';
 import { SendIcon, TickIcon } from './Icons.jsx';
-import { LeaveWindow, WindowPerson } from './LogLeave.jsx';
+import { LeaveState, LeaveWindow, WindowPerson } from './LogLeave.jsx';
 import { formatDateRange, formatDays } from './format.js';
-import { messageAction, queueFrom, useWriting } from './writing.js';
+import { isLeaveReadSince, messageAction, queueFrom, useWriting } from './writing.js';
 
 const MAX_TEXT = 2000; // the server refuses more
-const JUST_NOW_MS = 2 * 60_000; // by then the leave was read again
 
 const WAITING = { approve: 'Approving…', decline: 'Declining…', cancel: 'Cancelling…' };
 const DONE = { approve: 'Approved', decline: 'Declined', cancel: 'Cancelled' };
@@ -29,13 +28,14 @@ function answerAction(person, leave, days, words, { pair = crypto.randomUUID(), 
   };
 }
 
-/** What to say instead of the buttons while the answer is on its way, and until the leave is read again. */
-function answerState(outbox, leave, now) {
+/** {words, link?} instead of the buttons while the answer is on its way, and until the leave was read after it. Then null: the list decides. */
+function answerState(outbox, leave, status) {
   const isIt = ({ kind, body }) => kind === 'leave_answer' && body.taskId === leave.id;
   const waiting = outbox.waiting.find(isIt);
-  if (waiting) return WAITING[waiting.after.words];
+  if (waiting) return { words: WAITING[waiting.after.words] };
   const last = outbox.results.findLast(isIt);
-  return last?.state === 'sent' && now - last.at < JUST_NOW_MS ? DONE[last.after.words] : null;
+  if (!last || last.state === 'failed' || isLeaveReadSince(status, last)) return null;
+  return last.state === 'sent' ? { words: DONE[last.after.words] } : { words: 'Not sure', link: last.link };
 }
 
 function DeclineWindow({ person, leave, days, onClose, onAnswer }) {
@@ -142,9 +142,9 @@ function DeclineWindow({ person, leave, days, onClose, onAnswer }) {
 
 /** Approve and Decline. `onAnswer` runs before the answer is queued. */
 export function AnswerButtons({ person, leave, days, suggested = 'approve', onAnswer }) {
-  const { now, off, outbox } = useWriting();
+  const { status, off, outbox } = useWriting();
   const [isDeclining, setIsDeclining] = useState(false);
-  const state = answerState(outbox, leave, now);
+  const state = answerState(outbox, leave, status);
   const className = (name) => `bt${suggested === name ? ' go' : ''}`;
 
   const approve = (event) => {
@@ -156,7 +156,7 @@ export function AnswerButtons({ person, leave, days, suggested = 'approve', onAn
   return (
     <span className="act" data-rq={leave.id}>
       {state ? (
-        <span className="bt wt">{state}</span>
+        <LeaveState {...state} />
       ) : (
         <>
           <button
@@ -194,11 +194,11 @@ export function AnswerButtons({ person, leave, days, suggested = 'approve', onAn
 
 /** For leave logged here only. Asks once. */
 export function CancelLeave({ person, leave, days }) {
-  const { now, off, outbox } = useWriting();
+  const { status, off, outbox } = useWriting();
   const [isAsking, setIsAsking] = useState(false);
   const slotRef = useRef(null);
   const wasAsking = useRef(false);
-  const state = answerState(outbox, leave, now);
+  const state = answerState(outbox, leave, status);
 
   useEffect(() => {
     // The pressed button is gone, so the focus goes to what took its place.
@@ -214,7 +214,7 @@ export function CancelLeave({ person, leave, days }) {
 
   let content;
   if (state) {
-    content = <span className="bt wt">{state}</span>;
+    content = <LeaveState {...state} />;
   } else if (isAsking) {
     content = (
       <span className="act" role="group" aria-label="Cancel this leave?">

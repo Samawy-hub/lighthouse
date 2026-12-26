@@ -281,3 +281,85 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
     await expect(page.locator('.nb')).toContainText(/new ClickUp key/i);
   });
 });
+
+test.describe('The words beside the live dot', () => {
+  const EVERYTHING = ['store', 'members', 'live', 'older', 'books', 'services', 'projects', 'leave', 'home'];
+  const down = (code) => Object.fromEntries(EVERYTHING.map((name) => [name, code]));
+
+  const expectWords = async (page, long, short) => {
+    await expect(page.locator('#lvt')).toHaveText(long);
+    await expect(page.locator('#lvs')).toHaveText(short);
+  };
+
+  test('all well', async ({ page }) => {
+    await setup(page);
+    await page.goto('/');
+    await expectWords(page, 'Live from ClickUp', 'Live');
+  });
+
+  test('one part failed', async ({ page }) => {
+    await setup(page, { fail: { services: 'clickup_down' } });
+    await page.goto('/');
+    await expect(page.locator('.nb')).toHaveCount(1);
+    await expectWords(page, 'Live, some data missing', 'Partly live');
+  });
+
+  test('the first start is offline', async ({ page }) => {
+    await setup(page, { fail: down('offline') });
+    await page.goto('/');
+    await expect(page.locator('.nb')).toHaveCount(1);
+    await expectWords(page, 'Not connected', 'Offline');
+  });
+
+  test('saved data with a server that does not answer', async ({ page }) => {
+    const fail = {};
+    await setup(page, { fail });
+    await page.goto('/');
+    await expect(page.locator('.svs .sgs')).toBeVisible();
+    await expect(page.locator('#lvt')).toHaveText('Live from ClickUp');
+    Object.assign(fail, down('clickup_down'));
+    await page.reload();
+    await expect(page.locator('.cd h3 button')).toHaveCount(8);
+    await expect(page.locator('.nb')).toHaveCount(1);
+    await expectWords(page, 'Not connected', 'Offline');
+  });
+
+  for (const [code, note] of [['signed_out', 'Sign in to Lighthouse'], ['key_refused', 'Lighthouse needs a new ClickUp key']]) {
+    test(`Leaves does not blame ClickUp's answer: ${code}`, async ({ page }) => {
+      await setup(page, { fail: { ...down(code), store: code === 'signed_out' ? code : undefined } });
+      await page.goto('/leaves');
+      await expect(page.locator('.nb b').first()).toHaveText(note);
+      await expect(page.locator('#app > *')).toHaveCount(1);
+      await expect(page.locator('#app')).not.toContainText("ClickUp didn't answer");
+    });
+  }
+});
+
+test('signed out, and signed in somewhere over the page: the return asks once and goes on', async ({ page }) => {
+  const fail = { store: 'signed_out', members: 'signed_out', live: 'signed_out' };
+  await setup(page, { fail });
+  let asked = 0;
+  page.on('request', (one) => {
+    if (one.url().includes('/api/')) asked += 1;
+  });
+  await page.goto('/');
+  await expect(page.locator('.nb b')).toHaveText('Sign in to Lighthouse');
+  const comeBack = async () => {
+    for (const state of ['hidden', 'visible']) {
+      await page.evaluate((value) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, state);
+    }
+  };
+  asked = 0;
+  await comeBack();
+  await page.clock.runFor(60_000);
+  await expect.poll(() => asked).toBe(1);
+  await expect(page.locator('.nb b')).toHaveText('Sign in to Lighthouse');
+
+  for (const key of Object.keys(fail)) delete fail[key];
+  await comeBack();
+  await expect(page.locator('.cd h3 button')).toHaveCount(8);
+  await expect(page.locator('.nb')).toHaveCount(0);
+});

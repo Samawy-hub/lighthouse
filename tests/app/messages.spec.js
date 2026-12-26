@@ -19,8 +19,8 @@ const CHECK = 'مساء الفل يا سناء\nأخبارك إيه؟ الدني
 
 const ALL_READS = ['store', 'members', 'live', 'entries', 'list', 'tasks', 'changes', 'since'];
 
-/** Waits until the page is drawn, then stops its clock: from here on time passes only with `pass`. */
-async function settle(page, ready = '.cd') {
+/** Waits until the page is drawn, then stops its clock: from here on time passes only with `pass`. The shapes of loading are cards too, without a person. */
+async function settle(page, ready = '.cd [data-open]') {
   await page.clock.resume();
   await expect(page.locator(ready).first()).toBeVisible();
   await page.waitForLoadState('networkidle');
@@ -71,6 +71,26 @@ test.describe('Messages', () => {
     await pass(page, 10_000);
     expect(calls).toEqual([]);
   });
+
+  for (const [part, what] of [['leave', 'leave'], ['timers', 'the running timers'], ['older', 'the earlier hours']]) {
+    test(`while ${what} did not load, one press sends nothing and opens the text`, async ({ page }) => {
+      const { calls } = await start(page, { fail: { [part]: 'clickup_down' } });
+      for (const path of ['/', '/week']) {
+        if (path !== '/') await page.click(`header .tabs a[href="${path}"]`);
+        const button = slot(page, '105').locator('button');
+        if (path !== '/' && (await button.count()) === 0) continue; // the week can't be drawn without its hours
+        await button.click();
+        await expect(page.locator('#dlg[open]')).toBeVisible();
+        await expect(page.locator('#nt')).toBeFocused();
+        await expect(page.locator('#nt')).toHaveValue(CHECK);
+        await expect(toast(page)).toBeHidden();
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#dlg[open]')).toHaveCount(0);
+      }
+      await pass(page, 10_000);
+      expect(calls).toEqual([]);
+    });
+  }
 
   test('five seconds, stopped by the pointer and by a focus the person moved there', async ({ page }) => {
     const { calls } = await start(page);

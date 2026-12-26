@@ -97,6 +97,7 @@ export default function Projects({ active = false }) {
 
   const projects = books.projects;
   const stuck = Array.isArray(books.stuck) ? books.stuck : null;
+  const atLeast = books.stuckGaps ? 'at least ' : '';
   const totalStuck = stuck ? stuck.length : 0;
   const svcStuck = stuck ? stuck.filter((item) => item.list?.kind === 'services').length : 0;
   const hereStuck = totalStuck - svcStuck;
@@ -178,7 +179,7 @@ export default function Projects({ active = false }) {
                           onClick={() => openStuckWith({ pj: p.list.name, st: normStatus })}
                         >
                           <StatusPill name={s.status} count={s.count} color={s.color} />
-                          <small>{stuckCount} stuck</small>
+                          <small>{atLeast}{stuckCount} stuck</small>
                         </button>
                       );
                     }
@@ -196,8 +197,9 @@ export default function Projects({ active = false }) {
 
       {stuck && totalStuck > 0 ? (
         <p className="pjn">
+          {atLeast ? 'At least ' : ''}
           {hereStuck} {hereStuck === 1 ? 'book is' : 'books are'} stuck here
-          {svcStuck > 0 ? `. The other ${svcStuck} of ${totalStuck} are in Services.` : '.'}
+          {svcStuck > 0 ? `. The other ${svcStuck} of ${atLeast}${totalStuck} are in Services.` : '.'}
         </p>
       ) : stuck == null && status?.services?.state === 'failed' ? (
         <p className="pjn">Stuck services are not known right now.</p>

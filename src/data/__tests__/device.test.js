@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { createDevice, DB_NAME } from '../device.js';
+import { createDevice, DB_NAME, SHAPE } from '../device.js';
 
-function createFakeDb() {
-  const rows = new Map();
+function createFakeDb(kept = []) {
+  const rows = new Map(kept.map((row) => [row.name, row]));
   let closed = false;
   let deleted = false;
   return {
@@ -18,6 +18,9 @@ function createFakeDb() {
       },
       async toArray() {
         return [...rows.values()].map((r) => structuredClone(r));
+      },
+      async clear() {
+        rows.clear();
       },
     },
     close() {
@@ -67,6 +70,26 @@ describe('device', () => {
       members: { data: [{ id: '101', name: 'Nour Adel', first: 'Nour', photo: null }], at: 1000 },
       store: { data: { version: 3 }, at: 3000 },
     });
+  });
+
+  it('never reads what was saved in another shape, or before shapes had a number', async () => {
+    const db = createFakeDb([
+      { name: 'store', data: { version: 1 }, at: 1000 },
+      { name: 'members', data: [], at: 1000, shape: SHAPE - 1 },
+      { name: 'leave', data: [], at: 1000, shape: SHAPE + 1 },
+      { name: 'home', data: [], at: 1000, shape: SHAPE },
+    ]);
+    expect(await createDevice(db, createFakeStorage()).loadAll()).toEqual({ home: { data: [], at: 1000 } });
+  });
+
+  it('drop() removes the saved copy and leaves the storage alone', async () => {
+    const storage = createFakeStorage();
+    storage.setItem('lh-outbox', '[]');
+    const device = createDevice(createFakeDb(), storage);
+    await device.saveSource('store', { version: 2 }, 2000);
+    await device.drop();
+    expect(await device.loadAll()).toEqual({});
+    expect(storage.length).toBe(1);
   });
 
   it('wipe() closes and deletes the database and clears localStorage', async () => {

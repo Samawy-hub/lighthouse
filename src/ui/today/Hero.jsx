@@ -297,7 +297,7 @@ export default function Hero({
           key: 'stuck',
           count: '?',
           label: 'stuck today',
-          sub: unknownSub(['store', 'books', 'services'], status),
+          sub: unknownSub(['store', 'books', 'services', 'projects'], status),
           go: 'stuck',
         }
       : {

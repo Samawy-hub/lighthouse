@@ -85,13 +85,14 @@ export function leaveServer(answers = {}) {
     const attempt = calls.filter((call) => call.path === path).length;
     const answer = typeof given === 'function' ? await given(attempt) : given;
     const { status = 200, ...rest } = answer ?? {};
+    const at = await route.request().frame().evaluate(() => Date.now()); // the server has the time of the page
     let reply;
     if (path === '/api/day/dismiss') {
       if (status === 200) ws.store.dismissed = [...ws.store.dismissed, { user: body.user, day: body.day }];
       reply = status === 200 ? { ok: true } : rest;
     } else if (status !== 200) reply = rest;
-    else if (rest.state && rest.state !== 'sent') reply = { at: DEFAULT_NOW, ...rest };
-    else reply = { state: 'sent', at: DEFAULT_NOW, ...APPLY[path](body, ws), ...rest };
+    else if (rest.state && rest.state !== 'sent') reply = { at, ...rest };
+    else reply = { state: 'sent', at, ...APPLY[path](body, ws), ...rest };
     await route.fulfill({
       status,
       headers: { 'content-type': 'application/json; charset=utf-8' },

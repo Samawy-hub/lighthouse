@@ -149,6 +149,7 @@ describe('booksModel', () => {
       projects: null,
       services: null,
       needUs: null,
+      stuckGaps: null,
     });
   });
 
@@ -596,6 +597,63 @@ describe('booksModel', () => {
       since: at('2026-12-20', 10),
       exact: true,
     });
+  });
+
+  describe('stuckGaps: what the stuck list may lack', () => {
+    const now = at('2026-12-21', 10);
+    const withTasks = (tasks, more = {}) => baseData({ tasks: { ...baseData().tasks, ...tasks }, ...more });
+    const model = (data) => booksModel(data, baseSettings(), now);
+
+    it('names the books whose time in their step was never read, and keeps the known stuck ones', () => {
+      const res = model(withTasks(
+        { digitization: [makeBook({ id: 'b1', due: '2026-12-20' }), makeBook({ id: 'b2' }), makeBook({ id: 'b3' })] },
+        { since: { b3: at('2026-12-20', 10) } },
+      ));
+      expect(res.stuck.map((item) => item.task.id)).toEqual(['b1']);
+      expect(res.stuckGaps).toEqual({ times: 2, projects: false });
+      expect(res.stuckToday).toBeNull();
+    });
+
+    it('a book for which the server answered that there is no time is judged by its due date alone', () => {
+      const res = model(withTasks({ digitization: [makeBook({ id: 'b1' })] }, { since: { b1: null } }));
+      expect(res).toMatchObject({ stuck: [], stuckToday: 0, stuckGaps: null });
+    });
+
+    it('a book whose time could change nothing is not missed', () => {
+      const books = [makeBook({ id: 'b1', status: 'hold' }), makeBook({ id: 'b2', status: 'a step without a limit' })];
+      expect(model(withTasks({ digitization: books })).stuckGaps).toBeNull();
+    });
+
+    it('names the projects while they are not loaded, but only where services take their due dates from them', () => {
+      expect(model(withTasks({ projects: undefined })).stuckGaps).toEqual({ times: 0, projects: true });
+      const data = withTasks({ projects: undefined });
+      const settings = withDefaults({ hiddenLists: ['covers', 'typesetting'] });
+      expect(booksModel(data, settings, now).stuckGaps).toBeNull();
+    });
+
+    it('is null while the stuck list itself is not known', () => {
+      expect(model(withTasks({ digitization: undefined })).stuckGaps).toBeNull();
+    });
+  });
+
+  it('counts how long a service waits in working days, stuck or not', () => {
+    const waiting = (day) => ({
+      ...baseData().store,
+      actions: [{ task_id: 's1', list_key: 'covers', action: 'Working on it', first_seen: at(day, 10), exact: 1 }],
+    });
+    const daysOf = (firstDay, today) => {
+      const data = baseData({ tasks: { ...baseData().tasks, covers: [makeService()] }, store: waiting(firstDay) });
+      const [item] = booksModel(data, baseSettings(), at(today, 10)).services.work;
+      return [item.days, item.info !== null];
+    };
+    // From Thursday on: the weekend is no work, so the number never jumps back when the service gets stuck.
+    expect(daysOf('2026-12-17', '2026-12-17')).toEqual([0, false]);
+    expect(daysOf('2026-12-17', '2026-12-20')).toEqual([1, false]);
+    const later = daysOf('2026-12-17', '2026-12-31');
+    expect(later).toEqual([10, true]);
+
+    const unknown = booksModel(baseData({ tasks: { ...baseData().tasks, covers: [makeService()] } }), baseSettings(), at('2026-12-21', 10));
+    expect(unknown.services.work[0].days).toBeNull();
   });
 
   it('never mutates input data or settings', () => {
