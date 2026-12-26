@@ -191,7 +191,7 @@ https://lighthouse.<اسم الحساب>.workers.dev
 
 1. من القايمة: **Google Auth Platform ← Overview ← Get started**.
 2. **App name:** `Lighthouse`. **User support email:** إيميلك. اضغط **Next**.
-3. **Audience:** اختار **External**، وبعدها **Next**.
+3. **Audience:** اختار **External**، وبعدها **Next**. ما تختارش **Personal**: Google ما بيرجعش فيها بعد كده.
 4. **Contact information:** إيميلك، وبعدها **Next**.
 5. وافق على الشروط، وبعدها **Continue** و**Create**.
 
@@ -201,7 +201,7 @@ https://lighthouse.<اسم الحساب>.workers.dev
 2. سيب الحالة **Testing**. ما تضغطش **Publish app**.
 3. تحت **Test users** اضغط **Add users**، واكتب الإيميل اللي هتدخل بيه، وبعدها **Save**.
 
-كده Google نفسه بيمنع أي حساب تاني، والخادم بتاعنا بيمنعه كمان.
+دي خطوة احتياطي عشان حسابك إنت ما يتوقفش. اللي بيمنع أي حساب تاني هو الخادم بتاعنا (`ALLOWED_EMAIL`)، مش القايمة دي: إحنا بنطلب الإيميل بس، وGoogle في الحالة دي بيعدي أي حساب.
 
 ### 7.4 المفتاح
 
@@ -216,7 +216,7 @@ https://lighthouse.<اسم الحساب>.workers.dev/api/callback
 
 5. اضغط **Create**. هيظهر **Client ID** و**Client secret**.
 
-ما تقفلش النافذة دي غير بعد الخطوة 8: **Client secret** ممكن ما يظهرش تاني. لو ضاع، اعمل واحد جديد من نفس الصفحة.
+ما تقفلش النافذة دي غير بعد الخطوة 8: **Client secret** بيظهر مرة واحدة بس. لو ضاع، افتح `Lighthouse` من صفحة **Clients** واضغط **Add secret**، وبعد ما الجديد يشتغل وقف القديم (**Disable**) وامسحه.
 
 ## 8. الأسرار الستة
 
@@ -281,7 +281,7 @@ curl.exe -s -o NUL -w "%{http_code}" "https://lighthouse.<اسم الحساب>.w
 المفروض تشوف `401`، يعني الخادم رفض. لو `200` وقف فورا وكلم المدير. لو `500` يبقى فيه سر ناقص أو مكتوب غلط: ارجع للخطوة 8.
 
 **3. حساب تاني.** في النافذة الخاصة اضغط **Sign in** وادخل بحساب Google تاني.
-المفروض ما يدخلش: يا إما Google يقول `Access blocked`، يا إما صفحتنا تقول `This Google account can't open Lighthouse`.
+المفروض ما يدخلش، وصفحتنا تقول `This Google account can't open Lighthouse`. لو Google نفسه قال `Access blocked` يبقى تمام برضه.
 
 **4. حسابك.** ادخل بحسابك من عنوان الموقع. Google ممكن يقول إن التطبيق لسه تحت التجربة: ده طبيعي، اضغط **Continue**.
 المفروض الصفحة تفتح وتبدأ تتملي بالبيانات. الدخول بيفضل 30 يوم على الجهاز.
@@ -289,7 +289,7 @@ curl.exe -s -o NUL -w "%{http_code}" "https://lighthouse.<اسم الحساب>.w
 | لو ظهر | السبب | الحل |
 |---|---|---|
 | `Lighthouse isn't set up yet` | سر ناقص أو شكله غلط | راجع جدول الخطوة 8، وأكتر حاجة بتحصل `/` في آخر `APP_ORIGIN` |
-| `redirect_uri_mismatch` من Google | العنوان في الخطوة 7.4 مش مطابق | لازم يبقى `APP_ORIGIN` وبعده `/api/callback` بالظبط. التعديل ممكن ياخد دقايق |
+| `redirect_uri_mismatch` من Google | العنوان في الخطوة 7.4 مش مطابق | لازم يبقى `APP_ORIGIN` وبعده `/api/callback` بالظبط. التعديل ممكن ياخد من 5 دقايق لكام ساعة |
 | `Access blocked` بحسابك إنت | إيميلك مش في **Test users** | الخطوة 7.3 |
 | `This Google account can't open Lighthouse` بحسابك إنت | `ALLOWED_EMAIL` غلط | حطه تاني |
 | `Sign-in didn't work` | الدخول أخد أكتر من 10 دقايق، أو `GOOGLE_CLIENT_SECRET` غلط | جرب تاني، ولو اتكررت حط السر تاني |
