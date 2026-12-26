@@ -1,16 +1,19 @@
-/** What stands on the screen when the page itself breaks. A saved copy may be why, so the first time it is dropped and the page loads again. */
+/** What stands on the screen when the page itself breaks. A saved copy may be why, so it is dropped and the page loads again, once an hour at most. */
 
 import React from 'react';
 import { drop } from '../data/device.js';
 
 const FLAG = 'lh-broke';
 const LONGEST_DROP = 3000;
+const DROP_AGAIN_AFTER = 60 * 60_000; // an installed app keeps its window, and this note, for days
 
-/** True once in this window. Where nothing can be noted down it never is, or the page could go round for ever. */
+/** True once an hour in this window. Where nothing can be noted down it never is, or the page could go round for ever. */
 function isFirstTime() {
   try {
-    if (sessionStorage.getItem(FLAG)) return false;
-    sessionStorage.setItem(FLAG, '1');
+    const now = Date.now();
+    const last = sessionStorage.getItem(FLAG);
+    if (last !== null && Math.abs(now - Number(last)) < DROP_AGAIN_AFTER) return false;
+    sessionStorage.setItem(FLAG, String(now));
     return true;
   } catch {
     return false;

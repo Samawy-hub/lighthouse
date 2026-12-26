@@ -140,7 +140,7 @@ test.describe('Trouble notes, failed sources, and stale data', () => {
     // 2. clickup_down (502 from ClickUp)
     await page.unroute('**/api/**');
     await installFakeApi(page, {
-      fail: { store: 'clickup_down', members: 'clickup_down' },
+      fail: { members: 'clickup_down', live: 'clickup_down', older: 'clickup_down' }, // the store is the server's own
     });
     await page.goto('/');
 
@@ -302,6 +302,13 @@ test.describe('The words beside the live dot', () => {
     await page.goto('/');
     await expect(page.locator('.nb')).toHaveCount(1);
     await expectWords(page, 'Live, some data missing', 'Partly live');
+  });
+
+  test('ClickUp is down and the server is not: the store alone is not live', async ({ page }) => {
+    await setup(page, { fail: { ...down('clickup_down'), store: undefined } });
+    await page.goto('/');
+    await expect(page.locator('.nb')).toContainText("ClickUp isn't answering");
+    await expectWords(page, 'Not connected', 'Offline');
   });
 
   test('the first start is offline', async ({ page }) => {

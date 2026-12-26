@@ -30,9 +30,14 @@ describe('headerLive', () => {
 
   it('says Live as soon as one source is ok, with what is missing', () => {
     expect(words(statusOf('ok'), false)).toBe('Live from ClickUp');
-    expect(words(statusOf('loading', { store: 'ok' }), false)).toBe('Live from ClickUp');
+    expect(words(statusOf('loading', { leave: 'ok' }), false)).toBe('Live from ClickUp');
     expect(words(statusOf('ok', { books: 'failed:clickup_down' }), false)).toBe('Live, some data missing');
-    expect(words(statusOf('failed:clickup_down', { store: 'ok' }), false)).toBe('Live, some data missing');
+    expect(words(statusOf('ok', { store: 'failed:clickup_down' }), false)).toBe('Live, some data missing');
+  });
+
+  it('the store alone says nothing about ClickUp', () => {
+    expect(words(statusOf('loading', { store: 'ok' }), false)).toBe('Connecting to ClickUp');
+    expect(words(statusOf('failed:clickup_down', { store: 'ok' }), false)).toBe('Not connected');
   });
 
   it('signed out and a refused key come first', () => {

@@ -10,7 +10,7 @@ import Panel from './Panel.jsx';
 import Photo from './Photo.jsx';
 import { formatDateRange, formatDayShort } from './format.js';
 import { langOf } from './helpers.js';
-import { isLeaveReadSince, messageAction, queueFrom, useWriting } from './writing.js';
+import { isLeaveReadSince, leaveOffReason, messageAction, queueFrom, useWriting } from './writing.js';
 
 // As they are named in ClickUp. The server looks the name up in the list's own options.
 const TYPES = ['Sick', 'Without Cause', 'Family Affairs', 'Other'];
@@ -90,7 +90,8 @@ function problemWith(from, to, today, settings) {
 }
 
 function LogWindow({ person, day, onClose }) {
-  const { now, settings, status, off, outbox } = useWriting();
+  const { now, settings, status, off: allOff, outbox } = useWriting();
+  const off = leaveOffReason(allOff, status);
   const today = cairoDay(now);
   const first = day ?? today;
   const [isOther, setIsOther] = useState(false);
@@ -204,7 +205,8 @@ function LogWindow({ person, day, onClose }) {
 
 /** `day` is the one already chosen in the window, when it is not today. */
 export default function LogLeave({ person, day = null }) {
-  const { now, status, off, outbox } = useWriting();
+  const { now, status, off: allOff, outbox } = useWriting();
+  const off = leaveOffReason(allOff, status);
   const [isOpen, setIsOpen] = useState(false);
   const state = logState(outbox, person, day, cairoDay(now), status);
 

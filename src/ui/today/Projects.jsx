@@ -97,10 +97,20 @@ export default function Projects({ active = false }) {
 
   const projects = books.projects;
   const stuck = Array.isArray(books.stuck) ? books.stuck : null;
-  const atLeast = books.stuckGaps ? 'at least ' : '';
+  const gaps = books.stuckGaps; // the times are of the books here, the projects give the due dates of services
+  const isHereAtLeast = gaps?.times > 0;
   const totalStuck = stuck ? stuck.length : 0;
   const svcStuck = stuck ? stuck.filter((item) => item.list?.kind === 'services').length : 0;
   const hereStuck = totalStuck - svcStuck;
+
+  let inServices = '.';
+  if (svcStuck > 0) {
+    inServices = gaps
+      ? `. ${gaps.projects ? 'At least ' : ''}${svcStuck} more ${svcStuck === 1 ? 'is' : 'are'} in Services.`
+      : `. The other ${svcStuck} of ${totalStuck} are in Services.`;
+  } else if (gaps?.projects) {
+    inServices = '. Stuck services are not known right now.';
+  }
 
   return (
     <section className={sectionClass}>
@@ -179,7 +189,7 @@ export default function Projects({ active = false }) {
                           onClick={() => openStuckWith({ pj: p.list.name, st: normStatus })}
                         >
                           <StatusPill name={s.status} count={s.count} color={s.color} />
-                          <small>{atLeast}{stuckCount} stuck</small>
+                          <small>{isHereAtLeast ? 'at least ' : ''}{stuckCount} stuck</small>
                         </button>
                       );
                     }
@@ -197,9 +207,9 @@ export default function Projects({ active = false }) {
 
       {stuck && totalStuck > 0 ? (
         <p className="pjn">
-          {atLeast ? 'At least ' : ''}
+          {isHereAtLeast ? 'At least ' : ''}
           {hereStuck} {hereStuck === 1 ? 'book is' : 'books are'} stuck here
-          {svcStuck > 0 ? `. The other ${svcStuck} of ${atLeast}${totalStuck} are in Services.` : '.'}
+          {inServices}
         </p>
       ) : stuck == null && status?.services?.state === 'failed' ? (
         <p className="pjn">Stuck services are not known right now.</p>

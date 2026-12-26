@@ -498,7 +498,7 @@ describe('a gap in the changes', () => {
     server.changesAt = START + 55 * SECOND;
     await clock.advance(1.5 * MINUTE); // the page hears of a newer time every 30 s
     for (const kind of ['books', 'services', 'projects', 'leave', 'home']) {
-      expect(snap().status[kind], kind).toEqual({ at: START + 55 * SECOND, state: 'ok', code: null });
+      expect(snap().status[kind], kind).toMatchObject({ at: START + 55 * SECOND, state: 'ok', code: null });
     }
     expect(reads('changes')).toEqual([]);
     sources.stop();
@@ -516,7 +516,7 @@ describe('a gap in the changes', () => {
     expect(asked.at(-1).since).toBe('abcdef012345.1');
     expect(reads('changes').map(({ params }) => params)).toEqual([{ since: START - 5 * MINUTE - SECOND, page: 0 }]); // the device's clock may be a second fast
     expect(snap().data.leaves.map(({ id }) => id)).toEqual(['missed']);
-    expect(snap().status.leave).toEqual({ at: clock.now(), state: 'ok', code: null });
+    expect(snap().status.leave).toMatchObject({ at: clock.now(), state: 'ok', code: null });
     await clock.advance(MINUTE);
     expect(reads('changes')).toHaveLength(1);
     sources.stop();
@@ -530,7 +530,7 @@ describe('a gap in the changes', () => {
     await clock.flush();
     server.changesFrom = START + 3 * SECOND;
     await clock.advance(6 * SECOND);
-    expect(snap().status.leave).toEqual({ at: START, state: 'failed', code: 'clickup_down' });
+    expect(snap().status.leave).toMatchObject({ at: START, state: 'failed', code: 'clickup_down' });
     await clock.advance(7 * MINUTE); // after 60 s, 120 s, 240 s
     expect(reads('changes')).toHaveLength(4);
     expect(snap().status.leave.at).toBe(START);

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { applySettings, createSources, readLeave, readOlder, readStore, wake } from '../sources.js';
 import { ApiError } from '../api.js';
 import { cairoDay as cairoDayOf } from '../../rules/time.js';
-import { makeClock, makeMembers, makeMemoryDevice, makeRawLeave, makeRawTask, makeSources, makeStore, makeStubApi, START } from './fakes.js';
+import { makeClock, makeHub, makeMembers, makeMemoryDevice, makeRawLeave, makeRawTask, makeSources, makeStore, makeStubApi, START } from './fakes.js';
 
 describe('sources', () => {
   it('takes members only as {team} of the configured workspace; anything else is clickup_down', async () => {
@@ -2628,6 +2628,220 @@ describe('signed out, and on the screen again', () => {
     expect(sources.snapshot().signedOut).toBe(true);
     session.is = null;
     await comeBack();
+    expect(sources.snapshot().signedOut).toBe(false);
+    sources.stop();
+  });
+});
+describe('when the leave on the page was read', () => {
+  const HOUR = 3_600_000;
+  const people = { storeData: makeStore({ peopleIds: ['101'] }), membersData: makeMembers(['101']) };
+  const readAt = (sources) => sources.snapshot().status.leave.from;
+
+  it('is when the full read began, not when it ended', async () => {
+    let release;
+    const tasks = async ({ key }) => {
+      if (key === 'leave') await new Promise((resolve) => { release = resolve; });
+      return { tasks: [], last_page: true };
+    };
+    const { clock, sources } = makeSources({ ...people, handlers: { tasks, live: () => new Promise(() => {}) } });
+    sources.start();
+    await clock.flush();
+    expect(readAt(sources)).toBeNull();
+    await clock.advance(9000);
+    release();
+    await clock.flush();
+    expect(sources.snapshot().status.leave).toMatchObject({ at: START + 9000, from: START });
+    sources.stop();
+  });
+
+  for (const skew of [0, HOUR, -HOUR]) {
+    it(`by the page's own time, also when an answer brings nothing new (server ${skew} ms ahead)`, async () => {
+      const clock = makeClock();
+      const now = () => clock.now() + skew;
+      const hub = makeHub({ handlers: {}, users: () => ['101'], now });
+      let lookedAt = null; // the server gives an old look for as long as this is set
+      const api = makeStubApi({ ...people, now, handlers: { live: async (since) => ({ ...(await hub(since)), ...(lookedAt && { changesAt: lookedAt }) }) } });
+      const { sources } = makeSources({ clock, api });
+      sources.start();
+      await clock.flush();
+      await clock.advance(12_000);
+      lookedAt = now();
+      await clock.advance(60_000);
+      expect(readAt(sources)).toBeLessThanOrEqual(START + 12_000);
+      lookedAt = null;
+      await clock.advance(60_000);
+      expect(readAt(sources)).toBeGreaterThan(START + 72_000);
+      expect(readAt(sources)).toBeLessThanOrEqual(clock.now());
+      sources.stop();
+    });
+  }
+
+  it('is no later than the question, however long the answer takes', async () => {
+    let isSlow = false;
+    const all = makeSources({ ...people });
+    const { live } = all.api;
+    all.api.live = async (since) => {
+      if (isSlow) await new Promise((resolve) => { all.clock.setTimer(resolve, 15_000); });
+      return live(since);
+    };
+    all.sources.start();
+    await all.clock.flush();
+    isSlow = true;
+    await all.clock.advance(6000 + 15_000 + 21_000); // two slow ones, the second asked at 27 s
+    const { at, from } = all.sources.snapshot().status.leave;
+    expect(at - from).toBeGreaterThanOrEqual(15_000);
+    all.sources.stop();
+  });
+
+  it('goes on when the clock of the device is put back', async () => {
+    const clock = makeClock();
+    let ahead = 0;
+    const { sources } = makeSources({ clock, api: makeStubApi({ ...people, now: () => clock.now() + ahead }) });
+    sources.start();
+    await clock.flush();
+    await clock.advance(60_000);
+    const before = readAt(sources);
+    clock.jump(-HOUR);
+    ahead = HOUR; // the server's own time goes on
+    await clock.advance(60_000);
+    expect(readAt(sources)).toBeGreaterThan(before + 20_000);
+    sources.stop();
+  });
+});
+
+describe('while the saved copy is being read', () => {
+  const store = makeStore({ peopleIds: ['101'] });
+
+  function openSlowly(isVisible = () => true) {
+    const device = makeMemoryDevice({
+      store: { data: store, at: START - 1000 },
+      members: { data: [{ id: '9', name: 'Old Person', first: 'Old', photo: null }], at: START - 1000 },
+      leave: { data: [], at: START - 1000 },
+    });
+    const { loadAll } = device;
+    let release;
+    device.loadAll = async () => {
+      await new Promise((resolve) => { release = resolve; });
+      return loadAll();
+    };
+    const all = makeSources({ device, isVisible, storeData: store, membersData: makeMembers(['101']) });
+    all.sources.start();
+    return { ...all, release: async () => { release(); await all.clock.flush(); } };
+  }
+
+  it('nothing is asked, whatever the page is told, and then all is read once', async () => {
+    const { clock, api, sources, release } = openSlowly();
+    await clock.flush();
+    sources.visibility(false);
+    sources.visibility(true);
+    sources.comeBack();
+    sources.retry();
+    readStore();
+    await clock.advance(2000);
+    expect(api.calls).toEqual([]);
+    await release();
+    const { data, status } = sources.snapshot();
+    expect(data.members.map(({ id }) => id)).toEqual(['101']);
+    for (const name of Object.keys(status)) expect(status[name].state, name).toBe('ok');
+    expect(api.calls.filter(({ source }) => source === 'members')).toHaveLength(1);
+    sources.stop();
+  });
+
+  it('a page that comes on the screen meanwhile reads afterwards', async () => {
+    const { clock, sources, release } = openSlowly(() => false);
+    await clock.flush();
+    sources.visibility(true);
+    await release();
+    expect(sources.snapshot().status.leave.state).toBe('ok');
+    expect(sources.snapshot().status.timers.state).toBe('ok');
+    sources.stop();
+  });
+
+  it('a hidden page is not woken, and stays unread', async () => {
+    const { clock, api, sources, release } = openSlowly(() => false);
+    await clock.flush();
+    expect(sources.wake()).toBe(false);
+    await release();
+    expect(api.calls).toEqual([]);
+    sources.stop();
+  });
+});
+
+describe('signed out, and the question about the session takes long', () => {
+  /** Every question to the store waits in `open` until the test answers it. */
+  async function start() {
+    const store = makeStore({ peopleIds: ['101'] });
+    const open = [];
+    let isFirst = true;
+    const all = makeSources({
+      storeData: store,
+      membersData: makeMembers(['101']),
+      handlers: {
+        store: () => {
+          if (isFirst) {
+            isFirst = false;
+            throw new ApiError('signed_out');
+          }
+          return new Promise((resolve, reject) => {
+            open.push({ yes: () => resolve(structuredClone(store)), no: () => reject(new ApiError('signed_out')) });
+          });
+        },
+      },
+    });
+    all.sources.start();
+    await all.clock.flush();
+    expect(all.sources.snapshot().signedOut).toBe(true);
+    const comeBack = async () => {
+      all.sources.visibility(false);
+      all.sources.visibility(true);
+      await all.clock.flush();
+    };
+    return { ...all, open, comeBack };
+  }
+
+  it('a return meanwhile is asked about once when that one ends, and then no more', async () => {
+    const { clock, sources, open, comeBack } = await start();
+    await comeBack();
+    await comeBack();
+    await comeBack();
+    expect(open).toHaveLength(1);
+    open[0].no();
+    await clock.flush();
+    expect(open).toHaveLength(2);
+    open[1].no();
+    await clock.advance(10 * 60_000);
+    expect(open).toHaveLength(2);
+    expect(sources.snapshot().signedOut).toBe(true);
+    sources.stop();
+  });
+
+  it('a page that is hidden again asks at its next return only', async () => {
+    const { clock, sources, open, comeBack } = await start();
+    await comeBack();
+    await comeBack();
+    sources.visibility(false);
+    open[0].no();
+    await clock.flush();
+    expect(open).toHaveLength(1);
+    sources.visibility(true);
+    await clock.flush();
+    expect(open).toHaveLength(2);
+    sources.stop();
+  });
+
+  it('an answer after a stop or a new start changes nothing, and the new start asks for itself', async () => {
+    const { clock, sources, open, comeBack } = await start();
+    await comeBack();
+    sources.stop();
+    sources.start();
+    await clock.flush();
+    open[0].yes();
+    await clock.flush();
+    expect(sources.snapshot().signedOut).toBe(true);
+    await comeBack();
+    expect(open).toHaveLength(2);
+    open[1].yes();
+    await clock.flush();
     expect(sources.snapshot().signedOut).toBe(false);
     sources.stop();
   });

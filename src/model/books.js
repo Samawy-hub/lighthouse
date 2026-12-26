@@ -9,6 +9,7 @@
  *     times: number,                 // books whose time in their step was not read; data.since[id] is null when there is none
  *     projects: boolean,             // the projects, where services take their due dates from, are not loaded
  *   } | null,
+ *   isWithoutProjects: boolean,      // the same, also while `stuck` is null: the services may be shown already
  *   projects: ProjectSummary[] | null, // one item per visible 'books', 'projects', 'counts' list in config order; null without store
  *   services: {                      // null if store or any visible services list never loaded
  *     work: ServiceItem[],           // each stage sorted longest wait first (earliest since), unknown waits last
@@ -269,7 +270,7 @@ function buildProjects(projectConfigLists, data) {
 export function booksModel(data, settings, now) {
   const configLists = Array.isArray(data?.store?.config?.lists) ? data.store.config.lists : null;
   if (!configLists) {
-    return { stuck: null, stuckToday: null, projects: null, services: null, needUs: null, stuckGaps: null };
+    return { stuck: null, stuckToday: null, projects: null, services: null, needUs: null, stuckGaps: null, isWithoutProjects: false };
   }
 
   const s = settings || DEFAULT_SETTINGS;
@@ -376,6 +377,8 @@ export function booksModel(data, settings, now) {
   let stuck = null;
   let stuckToday = null;
   let stuckGaps = null;
+  const isWithoutProjects =
+    serviceLists.length > 0 && !projectTaskLists.every((l) => Array.isArray(data.tasks[l.key]));
 
   if (booksLoaded && servicesLoaded) {
     const stuckItems = [...stuckFromServices];
@@ -411,11 +414,9 @@ export function booksModel(data, settings, now) {
     }
 
     stuck = sortStuck(stuckItems);
-    const isWithoutProjects =
-      serviceLists.length > 0 && !projectTaskLists.every((l) => Array.isArray(data.tasks[l.key]));
     if (times > 0 || isWithoutProjects) stuckGaps = { times, projects: isWithoutProjects };
     else stuckToday = stuck.filter((item) => item.info.stuckSince === today).length;
   }
 
-  return { stuck, stuckToday, stuckGaps, projects, services, needUs };
+  return { stuck, stuckToday, stuckGaps, isWithoutProjects, projects, services, needUs };
 }

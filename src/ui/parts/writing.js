@@ -58,8 +58,17 @@ export function isTextKnown(person, status) {
   );
 }
 
-/** Whether the leave on the page was read after this result came, so that it shows what became of it. */
-export const isLeaveReadSince = (status, { at }) => status?.leave?.at > at;
+/** Whether the read of the leave on the page began after this result came, so that it shows what became of it. */
+export const isLeaveReadSince = (status, { cameAt }) => status?.leave?.from > cameAt;
+
+/**
+ * Why leave can't be written now, or null. `off` is why nothing can be sent.
+ * What an earlier page wrote is not known here, so its saved list is not enough.
+ */
+export function leaveOffReason(off, status) {
+  if (off || status?.leave?.from != null) return off;
+  return status?.leave?.state === 'failed' ? NOT_LOADED.leave : 'Leave is still being read.';
+}
 
 /** {text, complete, seen?}. `item` is the stuck book it is about. */
 export function suggestText(person, item, settings, now) {

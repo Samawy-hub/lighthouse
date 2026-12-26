@@ -31,7 +31,7 @@ async function open(page, { size, ...insets }, path = '/', ready = '.cd [data-op
   }, insets);
 }
 
-/** What can be read or pressed inside `where` and lies under an inset, or under the tabs. Only what is on the screen counts. */
+/** What can be read or pressed inside `where` and lies under an inset, or under the tabs. Only what is on the screen counts, and there must be some. */
 const covered = (page, screen, where) =>
   page.evaluate(
     ({ where, top, bottom, left, right }) => {
@@ -39,9 +39,11 @@ const covered = (page, screen, where) =>
       const isInDialog = Boolean(document.querySelector('dialog[open]'));
       const tabsTop = !isInDialog && getComputedStyle(tabs).position === 'fixed' ? tabs.getBoundingClientRect().top : Infinity;
       const out = [];
+      let seen = 0;
       for (const el of document.querySelectorAll(where)) {
         const r = el.getBoundingClientRect();
         if (!r.width || r.bottom <= 0 || r.top >= innerHeight || el.closest('.vh, .lvl')) continue;
+        seen += 1;
         const isTab = tabs.contains(el);
         const problems = [
           top > 0 && r.top < top - 0.5 && 'top', // without an inset it has only scrolled away
@@ -52,7 +54,7 @@ const covered = (page, screen, where) =>
         ].filter(Boolean);
         if (problems.length) out.push(`${el.tagName} "${el.textContent.trim().slice(0, 20)}": ${problems.join(', ')} ${JSON.stringify(r)}`);
       }
-      return out;
+      return seen > 0 ? out : [`nothing on the screen: ${where}`];
     },
     { where, ...screen },
   );
@@ -79,8 +81,7 @@ for (const [name, screen] of [['portrait', PORTRAIT], ['landscape', LANDSCAPE]])
         expect(await covered(page, { ...screen, bottom: 0 }, all('header')), path).toEqual([]);
         await page.waitForLoadState('networkidle');
         await toEnd(page.locator('html'));
-        const last = '#app > :last-child';
-        expect(await covered(page, { ...screen, top: 0 }, last), path).toEqual([]);
+        expect(await covered(page, { ...screen, top: 0 }, '#app > *'), path).toEqual([]);
         // What scrolls under the clock is not seen there.
         const over = await page.evaluate(() => getComputedStyle(document.body, '::before').height);
         expect(over, path).toBe(`${screen.top}px`);
@@ -101,6 +102,14 @@ for (const [name, screen] of [['portrait', PORTRAIT], ['landscape', LANDSCAPE]])
       const box = await page.locator('#dlg .msg').boundingBox();
       expect(box.y + box.height).toBeCloseTo(screen.size.height, 0); // it goes down to the edge, its content does not
       expect(await covered(page, screen, '#dlg .msg *')).toEqual([]);
+    });
+
+    test('the person panel without a message box, for someone on leave', async ({ page }) => {
+      await open(page, screen, '/?person=108', '#dlg[open] .hd');
+      await page.waitForLoadState('networkidle');
+      await expect(page.locator('#dlg .msg')).toHaveCount(0);
+      await toEnd(page.locator('#dlg'));
+      expect(await covered(page, { ...screen, top: 0 }, '#dlg .dw > *')).toEqual([]);
     });
 
     test('a toast over the person panel', async ({ page }) => {

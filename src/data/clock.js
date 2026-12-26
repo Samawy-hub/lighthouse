@@ -50,3 +50,6 @@ export function neverBack(deviceNow) {
 
 /** The one clock of this page. */
 export const clock = createClock();
+
+/** The one time of this page for what came before what: a result, and the start of a read. */
+export const pageNow = neverBack(() => Date.now());

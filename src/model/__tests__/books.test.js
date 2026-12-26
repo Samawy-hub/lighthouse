@@ -150,6 +150,7 @@ describe('booksModel', () => {
       services: null,
       needUs: null,
       stuckGaps: null,
+      isWithoutProjects: false,
     });
   });
 
@@ -633,6 +634,11 @@ describe('booksModel', () => {
 
     it('is null while the stuck list itself is not known', () => {
       expect(model(withTasks({ digitization: undefined })).stuckGaps).toBeNull();
+    });
+
+    it('says that the projects are missing also while the books are, because the services are shown already', () => {
+      expect(model(withTasks({ digitization: undefined, projects: undefined }))).toMatchObject({ stuckGaps: null, isWithoutProjects: true });
+      expect(model(withTasks({ digitization: undefined })).isWithoutProjects).toBe(false);
     });
   });
 

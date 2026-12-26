@@ -335,7 +335,9 @@ export default function StuckList({ onClose = closePanel }) {
   const statusLine = !stuck
     ? 'Not known'
     : hasFilters
-      ? `${filtered.length} of ${note ? '?' : total} match`
+      ? note
+        ? `${filtered.length} match among the known ones`
+        : `${filtered.length} of ${total} match`
       : `${note ? '?' : total} ${total === 1 && !note ? 'book' : 'books'}, newest first`;
 
   const clearFilters = () => {

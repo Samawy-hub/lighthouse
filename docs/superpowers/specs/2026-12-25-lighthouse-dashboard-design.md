@@ -104,7 +104,7 @@ or the page. The workspace, the leave list and the services folder are server co
 - Each source stands alone. One failing source never blanks the others.
 - The page keeps the last good data of each source on the device, with its time. It opens on that data, marked as old,
   while new data loads. `Sign out` deletes it. The copy carries the number of its shape: one with another number, or none, is
-  dropped. If the page breaks, it drops the copy and reloads once; if it breaks again, it says so with a `Reload` button.
+  dropped. If the page breaks, it drops the copy and reloads, once an hour at most; if it breaks again within the hour, it says so with a `Reload` button.
   Messages not sent yet and typed text are kept apart and stay.
 - When ClickUp says "slow down", the page waits as told and shows the age of its data. ClickUp allows 100 requests a minute
   for the key. The live updates take about 60 a minute for 7 people, however many devices are open. The full lists, older
@@ -197,7 +197,7 @@ The rule "read-only toward ClickUp" in `CLAUDE.md` changes to "exactly three wri
 - If ClickUp's answer never arrives, the write is marked "unknown" and never repeated blindly. For leave the server
   reads ClickUp again to find out. For a message the page says "Not sure it was sent", with a link to the chat.
 - The page shows success only after ClickUp confirms.
-- After an answer about leave, "Approved", "Logged" or "Not sure" stays in place of the buttons until leave was read again.
+- After an answer about leave, "Approved", "Logged" or "Not sure" stays in place of the buttons until a read of leave that began after the answer came. After a reload the buttons are off until the page has read leave.
   Then the list decides, so a second press cannot repeat a write.
 - The log keeps kind, person, task, time and result. It never keeps the text of a message.
 - A message to several people is one write per person. The result names anyone it did not reach.
@@ -436,7 +436,7 @@ request. It will also fire for leave the lead logs. Changing it is the owner's c
 | ClickUp does not answer | Last data, grey, with its time. Writing is off |
 | The key is refused | A red note with the steps to replace it |
 | The page cannot reach the server | Same as no answer, with a different sentence |
-| Nothing could be read and something failed | "Not connected" or "Offline" in the header, also over saved data. "Live" needs at least one source that was read |
+| Nothing could be read and something failed | "Not connected" or "Offline" in the header, also over saved data. "Live" needs at least one ClickUp source that was read: the store is the server's own |
 | The session ended | "Sign in again". Typed text stays on the device |
 | The recording run stopped | A note in Settings and beside the services' waiting times |
 | A write failed | It says so, nothing changes on screen, and the text is kept |

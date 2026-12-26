@@ -7,7 +7,8 @@ export function headerLive(status, signedOut) {
   if (values.some((s) => s.code === 'key_refused')) {
     return { text: 'ClickUp key needed', short: 'Key needed', tone: 'none' };
   }
-  const anyOk = values.some((s) => s.state === 'ok');
+  // The store is the server's own: it says nothing about ClickUp.
+  const anyOk = Object.entries(status || {}).some(([name, s]) => name !== 'store' && s.state === 'ok');
   const anyLoading = values.some((s) => s.state === 'loading');
   const anyFailed = values.some((s) => s.state === 'failed');
 

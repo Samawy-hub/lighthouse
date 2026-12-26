@@ -62,6 +62,22 @@ test('a saved copy that breaks the page is dropped once, what the lead typed sta
   expect(await page.evaluate(() => localStorage.getItem('lh-invented'))).toBe('typed');
 });
 
+test('a second broken copy, much later in the same window, is dropped as well', async ({ page }) => {
+  await openOnce(page);
+  await page.route('**/blank', (route) => route.fulfill({ contentType: 'text/html', body: '' }));
+  const loads = countLoads(page);
+  for (let i = 0; i < 2; i += 1) {
+    await page.goto('/blank'); // an open Lighthouse could save a good copy over the broken one
+    await editSaved(page, { members: { data: [null] } });
+    loads.count = 0;
+    await page.goto('/settings');
+    await expect.poll(() => loads.count).toBe(2);
+    await expect(page.locator('#n-goal')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await page.clock.fastForward('02:00:00');
+  }
+});
+
 test('a page that breaks again says so with a Reload button, and does not go round', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openOnce(page);

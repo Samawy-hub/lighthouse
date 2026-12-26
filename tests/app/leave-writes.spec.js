@@ -37,10 +37,10 @@ async function settle(page, ready) {
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2000);
 }
 
-async function start(page, { path = '/', ready = '.cd', workspace = withLeave, answers, fail, delay, routes } = {}) {
+async function start(page, { path = '/', ready = '.cd', workspace = withLeave, answers, fail, delay, routes, serverAhead } = {}) {
   await page.clock.install({ time: DEFAULT_NOW });
   const server = leaveServer(answers);
-  const api = await installFakeApi(page, { workspace, fail, delay, ...server.routes, ...routes });
+  const api = await installFakeApi(page, { workspace, fail, delay, serverAhead, ...server.routes, ...routes });
   await page.goto(path);
   await settle(page, ready);
   return { ...server, ws: api.workspace };
@@ -352,6 +352,65 @@ test.describe('Until leave was read again after an answer', () => {
       expect(paths(calls).filter((path) => path === LOG)).toEqual([LOG]);
     });
   }
+
+  /** Reads of leave that hang while `isHeld`: if they failed, nothing could be sent at all. */
+  const holdReads = () => {
+    const held = { is: false };
+    const isRead = ({ pathname, searchParams }) =>
+      ['/api/live', '/api/read/changes'].includes(pathname) || (pathname === '/api/read/tasks' && searchParams.get('key') === 'leave');
+    return { held, delay: (url) => (held.is && isRead(url) ? new Promise(() => {}) : null) };
+  };
+
+  const HOUR = 3_600_000;
+  for (const [state, serverAhead] of [['sent', 0], ['sent', HOUR], ['sent', -HOUR], ['unknown', 0], ['unknown', HOUR]]) {
+    test(`a slow write, ${state}, server ${serverAhead / HOUR} h ahead: what was read before it ended does not count`, async ({ page }) => {
+      let end;
+      const { held, delay } = holdReads();
+      const slow = () => new Promise((resolve) => { end = () => resolve(state === 'sent' ? {} : { state, code: 'clickup_down' }); });
+      const { calls } = await startLeaves(page, { delay, serverAhead, answers: { [ANSWER]: slow } });
+      const tessa = request(page, 'Tessa Holt');
+      const live = [];
+      page.on('response', (one) => { if (one.url().includes('/api/live')) live.push(one); });
+      await press(tessa, "Approve Tessa's leave");
+      await pass(page, 5100);
+      await expect(tessa).toContainText('Approving…');
+      await pass(page, 35_000);
+      expect(live.length).toBeGreaterThan(3); // each says that nothing changed
+      held.is = true;
+      end();
+      const words = state === 'sent' ? 'Approved' : 'Not sure';
+      await expect(tessa).toContainText(words);
+      await pass(page, 1000);
+      await expect(tessa).toContainText(words);
+      await expect(tessa.getByRole('button')).toHaveCount(0);
+      held.is = false;
+      await pass(page, 100_000); // the questions that hang are given up first
+      if (state === 'sent') await expect(tessa).toHaveCount(0);
+      else await expect(tessa.getByRole('button')).toHaveCount(2);
+      expect(paths(calls)).toEqual([ANSWER]);
+    });
+  }
+
+  test('after a reload the kept list can not be answered until leave was read', async ({ page }) => {
+    const { held, delay } = holdReads();
+    const { calls } = await startLeaves(page, { delay });
+    held.is = true;
+    await press(request(page, 'Tessa Holt'), "Approve Tessa's leave");
+    await pass(page, 5100);
+    await expect(request(page, 'Tessa Holt')).toContainText('Approved');
+    await page.clock.resume();
+    await page.reload();
+    const again = request(page, 'Tessa Holt').getByRole('button', { name: "Approve Tessa's leave" });
+    await expect(again).toHaveAttribute('aria-disabled', 'true');
+    await expect(again).toHaveAttribute('title', 'Leave is still being read.');
+    await again.click({ force: true });
+    await expect(toast(page)).toBeHidden();
+    held.is = false;
+    await page.reload();
+    await expect(request(page, 'Sanaa Fikry').getByRole('button', { name: "Approve Sanaa's leave" })).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(request(page, 'Tessa Holt')).toHaveCount(0);
+    expect(paths(calls)).toEqual([ANSWER]);
+  });
 
   test('Log leave, other dates: days that may be logged already can not be logged a second time', async ({ page }) => {
     let isHeld = false; // the reads hang: if they failed, nothing could be sent at all

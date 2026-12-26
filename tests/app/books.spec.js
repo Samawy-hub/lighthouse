@@ -434,6 +434,41 @@ test.describe('Today: stuck books, projects, and services', () => {
     await expect(page.locator('.sb')).not.toContainText('Nothing is stuck');
   });
 
+  test('stuck services are a least count while the projects are missing, also before the books are there', async ({ page }) => {
+    await setup(page, { fail: { projects: 'clickup_down', books: 'clickup_down' } });
+    await page.goto('/');
+    await expect(page.locator('.cd')).toHaveCount(8);
+    await openTabIfNarrow(page, 'svc');
+    const counts = page.locator('.svs .sh2 em');
+    await expect(counts.first()).toHaveText(/^at least \d+ stuck$/);
+    for (const text of await counts.allInnerTexts()) expect(text).toMatch(/^at least \d+ stuck$/);
+  });
+
+  for (const [missing, here, services] of [
+    ['since', /^At least \d+ books? (is|are) stuck here\. \d+ more (is|are) in Services\.$/, /^\d+ stuck$/],
+    ['projects', /^\d+ books? (is|are) stuck here\. At least \d+ more (is|are) in Services\.$/, /^at least \d+ stuck$/],
+  ]) {
+    test(`without ${missing}, only the stuck count that rests on it is a least count`, async ({ page }) => {
+      await setup(page, { workspace: withRichBooks, fail: { [missing]: 'clickup_down' } });
+      await page.goto('/');
+      await expect(page.locator('.cd')).toHaveCount(8);
+      await openTabIfNarrow(page, 'proj');
+      await expect(page.locator('.pjs .pjn')).toHaveText(here);
+      await expect(page.locator('.pjs .ps small').first()).toHaveText(missing === 'since' ? /^at least \d+ stuck$/ : /^\d+ stuck$/);
+      await openTabIfNarrow(page, 'svc');
+      await expect(page.locator('.svs .sh2 em').first()).toHaveText(services);
+    });
+  }
+
+  test('a search while some are not known says that only the known ones were searched', async ({ page }) => {
+    await setup(page, { fail: { since: 'clickup_down' } });
+    await page.goto('/?list=stuck');
+    await page.fill('#sq', 'copper');
+    await expect(page.locator('#sn')).toHaveText('2 match among the known ones');
+    await page.fill('#sq', 'no such book');
+    await expect(page.locator('#sn')).toHaveText('0 match among the known ones');
+  });
+
   test('a service has one waiting time, in working days, on Today and in the panel of its person', async ({ page }) => {
     // From Thursday 17 to Sunday 20: four days by the calendar, one working day. Its limit is 3.
     await setup(page, {

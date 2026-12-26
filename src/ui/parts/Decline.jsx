@@ -7,7 +7,7 @@ import { offProps } from './Compose.jsx';
 import { SendIcon, TickIcon } from './Icons.jsx';
 import { LeaveState, LeaveWindow, WindowPerson } from './LogLeave.jsx';
 import { formatDateRange, formatDays } from './format.js';
-import { isLeaveReadSince, messageAction, queueFrom, useWriting } from './writing.js';
+import { isLeaveReadSince, leaveOffReason, messageAction, queueFrom, useWriting } from './writing.js';
 
 const MAX_TEXT = 2000; // the server refuses more
 
@@ -39,7 +39,8 @@ function answerState(outbox, leave, status) {
 }
 
 function DeclineWindow({ person, leave, days, onClose, onAnswer }) {
-  const { now, settings, off } = useWriting();
+  const { now, settings, status, off: allOff } = useWriting();
+  const off = leaveOffReason(allOff, status);
   const draftKey = `decline|${leave.id}`;
   const [draft, setDraft] = useState(() => readDraft(draftKey));
   const [reason, setReason] = useState('');
@@ -142,7 +143,8 @@ function DeclineWindow({ person, leave, days, onClose, onAnswer }) {
 
 /** Approve and Decline. `onAnswer` runs before the answer is queued. */
 export function AnswerButtons({ person, leave, days, suggested = 'approve', onAnswer }) {
-  const { status, off, outbox } = useWriting();
+  const { status, off: allOff, outbox } = useWriting();
+  const off = leaveOffReason(allOff, status);
   const [isDeclining, setIsDeclining] = useState(false);
   const state = answerState(outbox, leave, status);
   const className = (name) => `bt${suggested === name ? ' go' : ''}`;
@@ -194,7 +196,8 @@ export function AnswerButtons({ person, leave, days, suggested = 'approve', onAn
 
 /** For leave logged here only. Asks once. */
 export function CancelLeave({ person, leave, days }) {
-  const { status, off, outbox } = useWriting();
+  const { status, off: allOff, outbox } = useWriting();
+  const off = leaveOffReason(allOff, status);
   const [isAsking, setIsAsking] = useState(false);
   const slotRef = useRef(null);
   const wasAsking = useRef(false);
