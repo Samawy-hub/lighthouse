@@ -99,8 +99,23 @@ or the page. The workspace, the leave list and the services folder are server co
 - Each source stands alone. One failing source never blanks the others.
 - The page keeps the last good data of each source on the device, with its time. It opens on that data, marked as old,
   while new data loads. `Sign out` deletes it.
-- When ClickUp says "slow down", the page waits as told and shows the age of its data. Normal use of two devices
-  together must stay under 60 requests a minute.
+- When ClickUp says "slow down", the page waits as told and shows the age of its data. ClickUp allows 100 requests a minute
+  for the key. With live updates (below) 7 people take about 60 a minute, however many devices are open. Until the page
+  uses them, every open device adds its own reads.
+
+**Live updates (`GET /api/live`).** The server part is ready. The page still uses the reads above until the next task moves it.
+
+- One Durable Object reads ClickUp once for all open devices and keeps the last answer in memory, never in storage. Only a
+  question from a page makes it read, at most every 6 seconds: today's entries, the changed tasks, and half of the running timers.
+- When a timer and the entries disagree, the ended entry wins and the missing half is read again in the same tick.
+- Changed tasks are kept for 10 minutes. Each look begins 2 minutes before the last good one, because ClickUp may list a change late.
+- Every answer says when to ask again and for whom today's entries were read, and leaves out what the page already has.
+- When too many tasks changed at once, the set begins anew and the page reads the changes itself.
+- 7 people take 60 requests in a steady minute. The first tick reads every timer (3 more), and a start or stop can add one or two.
+- When ClickUp says "slow down" nothing is asked until the time has passed, 5 minutes at most. When a whole tick fails, the next
+  ones come after 12, 24, 48, then 60 seconds.
+- Before a standing rule or a count, which may send 45 requests at once, the ticks come every 20 seconds for 2 minutes. If
+  ClickUp was read in the last minute, that run first waits 45 seconds, so that any 60 seconds stay under 100 requests.
 
 ### 5.4 What the server records on its own
 A run every 10 minutes does one small job:
@@ -120,6 +135,7 @@ A run every 10 minutes does one small job:
 | Route | Does |
 |---|---|
 | `GET /api/read/:source` | One named source from ClickUp, page by page |
+| `GET /api/live?since=<version>` | Timers, today's entries and changed tasks for all devices, only what changed since that version. Not used by the page yet |
 | `GET /api/store` | Settings, action history, counts, dismissed days, recent writes |
 | `PUT /api/settings` | Saves settings, validated on the server |
 | `POST /api/message` | Sends a private chat message |

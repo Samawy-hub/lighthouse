@@ -548,6 +548,36 @@ test('scheduled does one job and logs one line about it', async () => {
   assert.deepEqual(lastLine(), { where: 'scheduled', job: 'count:scans:backlog', ok: true, code: null, requests: 1 });
 });
 
+test('a count asks the live object to go slowly, and goes on when that is missing or fails', async () => {
+  await env.DB.batch(readAt(NIGHT - HOUR).map(({ name, last_ok }) => env.DB
+    .prepare('INSERT INTO jobs (name, last_ok) VALUES (?, ?)').bind(name, last_ok)));
+  const told = [];
+  const binding = (fetch) => ({ idFromName: (name) => name, get: () => ({ fetch }) });
+  const bindings = {
+    good: binding(async (address, { method }) => { told.push([method, address, asked.length]); return Response.json({ wasReading: true }); }),
+    'no page is open': binding(async () => Response.json({ wasReading: false })),
+    missing: undefined,
+    'fails at once': { idFromName() { throw new Error(`private ${KEY}`); } },
+    'does not answer': binding(async () => { throw new Error(`private ${KEY}`); }),
+    'answers with an error': binding(async () => Response.json({ error: {} }, { status: 500 })),
+    'answers with nonsense': binding(async () => new Response('private')),
+  };
+  serve([]);
+  for (const [name, LIVE] of Object.entries(bindings)) {
+    await env.DB.prepare('DELETE FROM counts').run();
+    asked = [];
+    const waits = [];
+    const wait = async (ms) => { waits.push([ms, asked.length]); };
+    assert.deepEqual(await runScheduled({ ...env, LIVE }, NIGHT, wait), { job: 'count:scans:backlog', ok: true, code: null, requests: 1 }, name);
+    assert.deepEqual(waits, name === 'good' ? [[45_000, 0]] : [], name);
+    assert.equal((await job('count:scans:backlog')).last_ok, NIGHT + (name === 'good' ? 45_000 : 0), name);
+  }
+  assert.deepEqual(told, [['POST', 'https://live/slow', 0]], 'before the first request');
+  assert.deepEqual(logged, []);
+  await runScheduled({ ...env, LIVE: bindings.good }, NOON, () => assert.fail('no wait'));
+  assert.equal(told.length, 1, 'reading actions is no burst');
+});
+
 test('a run that fails says so and never throws', async () => {
   const many = Array.from({ length: 150 }, (_, i) => service(`t${i}`, 'opt-w'));
   stubFetch((url) => (url.searchParams.get('page') === '0' ? page(many, 0) : new Response(KEY, { status: 401 })));

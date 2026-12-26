@@ -3,7 +3,7 @@
 import { addDays, cairoDay, dayStart } from '../../src/rules/time.js';
 import { withDefaults } from '../../src/rules/settings.js';
 import { clickup, ClickUpError } from './clickup.js';
-import { listByKey, readConfig } from './config.js';
+import { listByKey, NotSetUp, readConfig } from './config.js';
 import { fail, json } from './guard.js';
 import { readStore } from './store.js';
 
@@ -48,6 +48,26 @@ function takeParams(search, { names, repeated }) {
   }
   if (repeated) params[repeated] = search.getAll(repeated);
   return params;
+}
+
+// Errors
+
+/** `file:line` of the first stack frame. The message comes before the frames and is skipped: it may hold data. */
+function placeOf({ stack = '', message = '' }) {
+  const frames = stack.slice(stack.indexOf(message) + message.length);
+  return /^\s+at .*?([^/\\\s()]+:\d+):\d+\)?$/m.exec(frames)?.[1] ?? null;
+}
+
+export function logError(error, where) {
+  console.log(JSON.stringify({ where, error: error.name, at: placeOf(error) }));
+}
+
+/** The answer to a request that threw. Only an error nobody expected is logged. */
+export function failFor(error, where) {
+  if (error instanceof NotSetUp) return fail('not_set_up');
+  if (error instanceof ClickUpError) return fail(error.code, { retryAfter: error.retryAfter });
+  logError(error, where);
+  return fail('clickup_down');
 }
 
 // Answers that are not passed through as they come
@@ -153,6 +173,9 @@ const SOURCES = {
   },
 };
 
+/** What a source asks ClickUp: {path, query, answer?}, or null when a value is not allowed. Every value in `params` is text. */
+export const requestFor = (name, params, config, now) => SOURCES[name].ask(params, config, now);
+
 /** Not parsed: a full page would take more than the 10 ms of processor time a request has. */
 function passOn(res) {
   return new Response(res.body, {
@@ -164,10 +187,9 @@ function passOn(res) {
 /** `search` is the URLSearchParams of the page's request. Throws ClickUpError. */
 export async function readSource(env, now, name, search) {
   if (!Object.hasOwn(SOURCES, name)) return fail('not_found');
-  const source = SOURCES[name];
   const config = readConfig(env);
-  const params = takeParams(search, source);
-  const request = params && source.ask(params, config, now);
+  const params = takeParams(search, SOURCES[name]);
+  const request = params && requestFor(name, params, config, now);
   if (!request) return fail('bad_request');
   const res = await clickup(env, 'GET', request.path, { query: request.query });
   return request.answer ? json(200, await request.answer(res, config)) : passOn(res);

@@ -321,6 +321,27 @@ test('one person who cannot be read does not stop the others', async () => {
   assert.deepEqual(sent.map(({ to }) => to), [OMAR, NOUR]);
 });
 
+test('after "slow down" or a refused key nobody else is tried, and the next run goes on there', async () => {
+  const { ids, people } = manyPeople(4);
+  for (const [path, status, code] of [[TIMER, 429, 'slow_down'], [LEAVES, 403, 'key_refused'], [`${CHAT}/direct_message`, 429, 'slow_down']]) {
+    await clearDay();
+    await save({ people });
+    sent = [];
+    asked = [];
+    let calls = 0;
+    broken = { [path]: () => { calls += 1; return calls > 1 ? fails(status)() : undefined; } };
+    const { job, ok, code: named } = await runScheduled(env, SEEN);
+    assert.deepEqual([job, ok, named], ['rule:seen', false, code], path);
+    assert.equal(calls, 2, path);
+    assert.equal(paths().at(-1), path, 'nothing is asked after it');
+    assert.deepEqual([sent.map(({ to }) => to), await checks()], [ids.slice(0, 1), ids.slice(0, 1)], path);
+    assert.equal((await jobRow('rule:seen')).last_error, code);
+    broken = {};
+    await runScheduled(env, SEEN + 10 * MINUTE);
+    assert.deepEqual(sent.map(({ to }) => to), ids, path);
+  }
+});
+
 test('two runs at once send one message each', async () => {
   const { ids, people } = manyPeople(3);
   await save({ people });
@@ -469,8 +490,9 @@ test('a message that failed for a while is sent once by the next run, on the tri
 
 test('one message that fails does not stop those of the others', async () => {
   await save({ people: { [NOUR]: person(), [OMAR]: person({ nameAr: 'عمر', form: 'm' }) } });
-  broken[SAY] = fails(429);
-  await assert.rejects(runRule(env, SEEN, 'seen'), { code: 'slow_down' });
+  let calls = 0;
+  broken[OPEN_CHAT] = () => { calls += 1; return calls === 1 ? fails(500)() : undefined; };
+  await assert.rejects(runRule(env, SEEN, 'seen'), { code: 'clickup_down' });
   assert.deepEqual([sent.map(({ to }) => to), await checks()], [[OMAR], [OMAR]]);
 });
 

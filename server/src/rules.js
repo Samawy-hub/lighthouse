@@ -24,6 +24,7 @@ const MAX_PEOPLE = 8; // a run
 const PERSON_REQUESTS = 6; // a timer, entries, up to two pages of leave, and two for the message
 const MESSAGE_REQUESTS = 2;
 const PASSING = ['clickup_down', 'slow_down', 'key_refused']; // causes that may be gone at the next run
+const FOR_ALL = ['slow_down', 'key_refused']; // causes that the next person would meet too
 const KEEP_CHECKS_DAYS = 30;
 
 export const ruleJob = (rule) => `rule:${rule}`;
@@ -156,7 +157,7 @@ async function checkPerson(env, now, config, run, { rule, user, subject, member 
   return true;
 }
 
-/** True when nobody is left to decide about today. Throws when it went wrong for someone, after trying the others. */
+/** True when nobody is left to decide about today. Throws when it went wrong for someone, after trying the others if they may go well. */
 async function checkPeople(env, now, config, run, { rule, settings, version }) {
   const today = cairoDay(now);
   const subject = ruleSubject(rule, today, settings);
@@ -189,6 +190,7 @@ async function checkPeople(env, now, config, run, { rule, settings, version }) {
     } catch (error) {
       if (!(error instanceof ClickUpError)) throw error;
       failure = error;
+      if (FOR_ALL.includes(error.code)) break;
     }
   }
   if (failure) throw failure;

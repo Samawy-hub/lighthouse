@@ -1,17 +1,19 @@
 /** The Lighthouse Worker. Only signing in and out work without a session: every other request is checked first. */
 
-import { ClickUpError } from './clickup.js';
-import { NotSetUp } from './config.js';
 import { fail, guardWrite, json } from './guard.js';
-import { readSource, storeForPage } from './read.js';
+import { askLive } from './live.js';
+import { failFor, readSource, storeForPage } from './read.js';
 import { runScheduled } from './record.js';
 import { postSkip, sendRuleMessage } from './rules.js';
 import { putSettings } from './settings.js';
 import { endSession, finishLogin, readSession, signInIsSetUp, startLogin } from './signin.js';
 import { postDismiss, postLeaveAnswer, postLeaveLog, postMessage } from './writes.js';
 
+export { LiveHub } from './live.js'; // Cloudflare looks for the class here
+
 const ROUTES = {
   'GET /api/health': () => json(200, { ok: true }),
+  'GET /api/live': askLive,
   'POST /api/message': (request, env, now) => postMessage(request, env, now, sendRuleMessage),
   'POST /api/leave/answer': postLeaveAnswer,
   'POST /api/leave/log': postLeaveLog,
@@ -43,21 +45,12 @@ async function handle(request, env) {
   return route ? route(request, env, Date.now()) : fail('not_found');
 }
 
-/** `file:line` of the first stack frame. The message comes before the frames and is skipped: it may hold data. */
-function placeOf({ stack = '', message = '' }) {
-  const frames = stack.slice(stack.indexOf(message) + message.length);
-  return /^\s+at .*?([^/\\\s()]+:\d+):\d+\)?$/m.exec(frames)?.[1] ?? null;
-}
-
 /** Never rejects. */
 async function answerTo(request, env) {
   try {
     return await handle(request, env);
   } catch (error) {
-    if (error instanceof NotSetUp) return fail('not_set_up');
-    if (error instanceof ClickUpError) return fail(error.code, { retryAfter: error.retryAfter });
-    console.log(JSON.stringify({ where: 'fetch', error: error.name, at: placeOf(error) }));
-    return fail('clickup_down');
+    return failFor(error, 'fetch');
   }
 }
 

@@ -5,12 +5,16 @@ import { RULES } from '../../src/rules/standing.js';
 import { cairoDay, cairoMinutes } from '../../src/rules/time.js';
 import { clickup, ClickUpError } from './clickup.js';
 import { listsOfKind, NotSetUp, readConfig } from './config.js';
+import { goSlowly } from './live.js';
 import { settingsFor } from './read.js';
 import { isServerDue, ruleJob, runRule } from './rules.js';
 import { readRecorded, readRunState, saveActions, saveCount, saveFailure } from './store.js';
 import { countRequest } from './writes.js';
 
 const RUN_MS = 10 * 60 * 1000;
+// The live ticks of the last minute and a burst are more than ClickUp's 100 requests a minute. A run may last 15 minutes:
+// https://developers.cloudflare.com/workers/platform/limits/#wall-time-limits-by-invocation-type
+const BURST_WAIT_MS = 45 * 1000;
 const EXACT_MS = 3 * 60 * 60 * 1000;
 const FALSE_GAP_MS = 3 * 60 * 60 * 1000;
 const STALE_MS = 2 * 60 * 60 * 1000;
@@ -211,8 +215,11 @@ export async function countStatus(env, now, list, status, run = { requests: 0 })
   });
 }
 
-/** Never throws: the answer is what the log line says. */
-export async function runScheduled(env, now) {
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** Never throws: the answer is what the log line says. `wait` is replaced in tests. */
+export async function runScheduled(env, startedAt, wait = sleep) {
+  let now = startedAt;
   const run = { requests: 0 };
   let job = null;
   try {
@@ -221,6 +228,11 @@ export async function runScheduled(env, now) {
     const chosen = pickJob(now, { config, settings: settingsFor(config, saved), ...state });
     if (chosen) {
       job = jobName(chosen);
+      // These two may send 45 requests in a burst.
+      if (chosen.job !== 'actions' && await goSlowly(env)) {
+        await wait(BURST_WAIT_MS);
+        now += BURST_WAIT_MS;
+      }
       if (chosen.job === 'rule') await recorded(env, job, () => runRule(env, now, chosen.rule, run));
       else if (chosen.job === 'count') await countStatus(env, now, chosen.list, chosen.status, run);
       else await recordActions(env, now, chosen.list, run);
